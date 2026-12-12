@@ -14,15 +14,49 @@ struct GastoLocalExtraido {
 
 enum InterpretadorComprovante {
 
-    static let rotulosDeTotal = [
-        "valor total", "total a pagar", "valor pago", "vlr pago",
-        "total r$", "total rs", "total"
+    private struct CandidatoTotal {
+        var valor: Decimal
+        var nivel: Int
+    }
+
+    private struct DinheiroTroco {
+        var dinheiro: Decimal
+        var esperado: Decimal
+    }
+
+    /// Nível 1 da hierarquia do total (mais forte). O texto é comparado por
+    /// palavra inteira; `r$` vira `rs` antes de quebrar em palavras.
+    private static let rotulosNivel1 = [
+        "total a pagar", "valor a pagar", "valor total", "total geral",
+        "total da compra", "total r$", "total rs"
     ]
 
-    
-    static let rotulosProibidos = [
-        "subtotal", "sub total", "troco", "desconto", "acrescimo",
-        "taxa", "gorjeta", "servico", "dinheiro", "recebido"
+    /// Nível 3: rótulos fracos, válidos só fora do bloco de pagamento em
+    /// dinheiro (nele, "valor pago" costuma ser o dinheiro entregue).
+    private static let rotulosNivel3 = [
+        "valor pago", "vlr pago", "valor r$", "venda", "compra"
+    ]
+
+    /// Linhas que não são fonte de valor, nem por rótulo nem no fallback. A
+    /// comparação é por palavra inteira; plurais explícitos cobrem as formas
+    /// comuns sem voltar a casar pedaço de palavra.
+    private static let termosDescartadosDeValor: [[String]] = [
+        ["subtotal"], ["sub", "total"],
+        ["desconto"], ["descontos"],
+        ["acrescimo"], ["acrescimos"],
+        ["taxa"], ["taxas"],
+        ["gorjeta"], ["gorjetas"],
+        ["servico"], ["servicos"],
+        ["troco"], ["trocos"],
+        ["dinheiro"],
+        ["recebido"], ["recebida"],
+        ["tributo"], ["tributos"],
+        ["imposto"], ["impostos"],
+        ["itens"], ["qtd"],
+        ["cnpj"], ["cpf"],
+        ["protocolo"], ["protocolos"],
+        ["chave"],
+        ["lei", "12", "741"]
     ]
 
     static let palavrasPorCategoria: [Categoria: [String]] = [
@@ -52,27 +86,246 @@ enum InterpretadorComprovante {
         )
     }
 
+    /// Escolhe o total da nota sem chutar: primeiro os rótulos fortes, depois
+    /// "total" e só então os rótulos fracos. Se nada disso aparece, o fallback
+    /// é o valor que se repete em linhas confiáveis — nunca o maior valor.
     static func encontrarValor(em linhas: [String]) -> Decimal? {
-        for rotulo in rotulosDeTotal {
-            for (indice, linha) in linhas.enumerated() {
-                let normalizada = normalizar(linha)
+        let descartadas = linhas.map { linhaDescartadaComoFonteDeValor($0) }
+        let inicioPagamento = inicioDoBlocoDePagamentoComDinheiroOuTroco(em: linhas)
+        var candidatos: [CandidatoTotal] = []
 
-                guard normalizada.contains(rotulo),
-                      rotulosProibidos.allSatisfy({ !normalizada.contains($0) })
-                else { continue }
+        for (indice, linha) in linhas.enumerated() {
+            guard !descartadas[indice],
+                  let nivel = nivelDoRotulo(em: linha)
+            else { continue }
 
-                if let valor = valoresMonetarios(em: linha).max() {
-                    return valor
-                }
+            // No bloco "forma de pagamento" com dinheiro/troco, "valor pago"
+            // é o dinheiro entregue, não o total da compra.
+            if nivel == 3, let inicioPagamento, indice >= inicioPagamento {
+                continue
+            }
 
-                if indice + 1 < linhas.count,
-                   let valor = valoresMonetarios(em: linhas[indice + 1]).max() {
-                    return valor
+            guard let valor = valorDoRotulo(naLinha: indice, de: linhas, descartadas: descartadas)
+            else { continue }
+
+            candidatos.append(CandidatoTotal(valor: valor, nivel: nivel))
+        }
+
+        var escolhido: CandidatoTotal?
+        for nivel in 1...3 {
+            if let ultimoDoNivel = candidatos.filter({ $0.nivel == nivel }).last {
+                escolhido = ultimoDoNivel
+                break
+            }
+        }
+
+        if let dinheiroTroco = dinheiroMenosTroco(em: linhas) {
+            // A conta dinheiro − troco é mais forte que a hierarquia: se algum
+            // rótulo chega nesse valor, ele é o total com mais confiança.
+            if candidatos.contains(where: { mesmoValor($0.valor, dinheiroTroco.esperado) }) {
+                return dinheiroTroco.esperado
+            }
+
+            // Se o rótulo escolhido era o dinheiro entregue e a diferença
+            // aparece em outra linha confiável, ela é o total.
+            if let escolhido,
+               mesmoValor(escolhido.valor, dinheiroTroco.dinheiro),
+               valorApareceEmLinhaValida(dinheiroTroco.esperado, em: linhas, descartadas: descartadas) {
+                return dinheiroTroco.esperado
+            }
+        }
+
+        if let escolhido { return escolhido.valor }
+
+        return valorRepetido(em: linhas, descartadas: descartadas)
+    }
+
+    /// O rótulo usa o último valor da própria linha (o mais à direita). Sem
+    /// valor nela, procura na linha seguinte e depois na seguinte àquela,
+    /// ignorando linhas descartadas como fonte de valor.
+    private static func valorDoRotulo(naLinha indice: Int, de linhas: [String], descartadas: [Bool]) -> Decimal? {
+        if let valor = valoresMonetarios(em: linhas[indice]).last {
+            return valor
+        }
+
+        for distancia in 1...2 {
+            let outraLinha = indice + distancia
+            guard outraLinha < linhas.count else { break }
+            guard !descartadas[outraLinha] else { continue }
+
+            if let valor = valoresMonetarios(em: linhas[outraLinha]).last {
+                return valor
+            }
+        }
+
+        return nil
+    }
+
+    /// 1: rótulos fortes; 2: "total" como palavra; 3: rótulos fracos.
+    private static func nivelDoRotulo(em linha: String) -> Int? {
+        let termos = termosNormalizados(de: linha)
+
+        if rotulosNivel1.contains(where: { contemRotulo($0, em: termos) }) {
+            return 1
+        }
+        if termos.contains("total") {
+            return 2
+        }
+        if rotulosNivel3.contains(where: { contemRotulo($0, em: termos) }) {
+            return 3
+        }
+
+        return nil
+    }
+
+    private static func contemRotulo(_ rotulo: String, em termos: [String]) -> Bool {
+        contemSequencia(termosNormalizados(de: rotulo), em: termos)
+    }
+
+    /// Palavras normalizadas para as regras de valor. Além de tirar acento e
+    /// caixa, `R$` vira `rs` para casar os rótulos "total r$"/"valor r$" como
+    /// palavras inteiras.
+    private static func termosNormalizados(de texto: String) -> [String] {
+        let normalizado = normalizar(texto)
+            .replacingOccurrences(of: "r$", with: " rs ")
+        return palavrasDo(normalizado)
+    }
+
+    private static func linhaDescartadaComoFonteDeValor(_ linha: String) -> Bool {
+        let termos = termosNormalizados(de: linha)
+
+        // `aproximad*` cobre "aproximado/a/os/as"; "aprox." é a abreviatura
+        // comum das notas ("valor aprox. dos tributos").
+        if termos.contains(where: { $0.hasPrefix("aproximad") }) || termos.contains("aprox") {
+            return true
+        }
+
+        return termosDescartadosDeValor.contains { contemSequencia($0, em: termos) }
+    }
+
+    /// Início de um bloco "forma(s) de pagamento" que tenha dinheiro ou troco.
+    /// Rótulos fracos a partir daí são ambíguos: em NFC-e, "valor pago" nesse
+    /// bloco costuma ser o dinheiro entregue.
+    private static func inicioDoBlocoDePagamentoComDinheiroOuTroco(em linhas: [String]) -> Int? {
+        for (indice, linha) in linhas.enumerated() {
+            guard contemFormaDePagamento(em: linha) else { continue }
+
+            for indiceRestante in indice..<linhas.count {
+                let termos = termosNormalizados(de: linhas[indiceRestante])
+                if termos.contains("dinheiro") || termos.contains("troco") || termos.contains("trocos") {
+                    return indice
                 }
             }
         }
 
-        return linhas.flatMap { valoresMonetarios(em: $0) }.max()
+        return nil
+    }
+
+    private static func contemFormaDePagamento(em linha: String) -> Bool {
+        let termos = termosNormalizados(de: linha)
+        return contemSequencia(["forma", "de", "pagamento"], em: termos)
+            || contemSequencia(["formas", "de", "pagamento"], em: termos)
+    }
+
+    /// Lê dinheiro entregue e troco mesmo sendo linhas descartadas como fonte
+    /// de valor. Sem uma linha "dinheiro", "valor pago"/"vlr pago" com troco
+    /// cumpre esse papel (layout comum de NFC-e).
+    private static func dinheiroMenosTroco(em linhas: [String]) -> DinheiroTroco? {
+        var dinheiro: Decimal?
+        var troco: Decimal?
+
+        for linha in linhas {
+            let termos = termosNormalizados(de: linha)
+            guard let valor = valoresMonetarios(em: linha).last else { continue }
+
+            if termos.contains("dinheiro") {
+                dinheiro = valor
+            }
+            if termos.contains("troco") || termos.contains("trocos") {
+                troco = valor
+            }
+        }
+
+        guard let troco else { return nil }
+
+        if dinheiro == nil {
+            for linha in linhas {
+                let termos = termosNormalizados(de: linha)
+                guard contemRotulo("valor pago", em: termos) || contemRotulo("vlr pago", em: termos),
+                      let valor = valoresMonetarios(em: linha).last
+                else { continue }
+
+                dinheiro = valor
+            }
+        }
+
+        guard let dinheiro else { return nil }
+        let esperado = dinheiro - troco
+        guard esperado > 0 else { return nil }
+
+        return DinheiroTroco(dinheiro: dinheiro, esperado: esperado)
+    }
+
+    private static func valorApareceEmLinhaValida(_ valor: Decimal, em linhas: [String], descartadas: [Bool]) -> Bool {
+        for (indice, linha) in linhas.enumerated() {
+            guard !descartadas[indice] else { continue }
+            if valoresMonetarios(em: linha).contains(where: { mesmoValor($0, valor) }) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /// Fallback sem rótulo: o total costuma aparecer também na forma de
+    /// pagamento. Contamos uma vez por linha (um valor repetido dentro da
+    /// mesma linha de item não é corroboração) e desempatamos pelo mais abaixo
+    /// na nota. Sem repetição, preferimos campo vazio a chutar o maior valor.
+    private static func valorRepetido(em linhas: [String], descartadas: [Bool]) -> Decimal? {
+        var contagens: [Decimal: Int] = [:]
+        var ultimasPosicoes: [Decimal: (linha: Int, posicao: Int)] = [:]
+
+        for (indice, linha) in linhas.enumerated() {
+            guard !descartadas[indice] else { continue }
+
+            var vistosNaLinha: [Decimal] = []
+            for (posicao, valor) in valoresMonetarios(em: linha).enumerated() {
+                if !vistosNaLinha.contains(where: { mesmoValor($0, valor) }) {
+                    contagens[valor, default: 0] += 1
+                    vistosNaLinha.append(valor)
+                }
+                ultimasPosicoes[valor] = (linha: indice, posicao: posicao)
+            }
+        }
+
+        let repetidos = contagens.filter { $0.value > 1 }
+        guard let maiorRepeticao = repetidos.map({ $0.value }).max() else { return nil }
+
+        var melhor: (valor: Decimal, linha: Int, posicao: Int)?
+        for (valor, contagem) in repetidos where contagem == maiorRepeticao {
+            guard let posicao = ultimasPosicoes[valor] else { continue }
+            let candidato = (valor: valor, linha: posicao.linha, posicao: posicao.posicao)
+
+            guard let atual = melhor else {
+                melhor = candidato
+                continue
+            }
+
+            let maisAbaixo = posicao.linha > atual.linha
+            let mesmaLinha = posicao.linha == atual.linha
+            let maisADireita = posicao.posicao > atual.posicao
+            if maisAbaixo || (mesmaLinha && maisADireita) {
+                melhor = candidato
+            }
+        }
+
+        return melhor?.valor
+    }
+
+    private static func mesmoValor(_ a: Decimal, _ b: Decimal) -> Bool {
+        var esquerda = a
+        var direita = b
+        return NSDecimalCompare(&esquerda, &direita) == .orderedSame
     }
 
     static func encontrarTitulo(em linhas: [String]) -> String? {

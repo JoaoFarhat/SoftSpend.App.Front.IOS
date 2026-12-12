@@ -1,0 +1,149 @@
+{
+  "nome": "nota-15-ruidos-descartados-no-fallback",
+  "cobre": "taxas, gorjeta, tributos, itens, protocolo e chave não entram no fallback",
+  "trechos": [
+    {
+      "texto": "MERCEARIA FLOR DO CAMPO",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 03/08/2026 18:05",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "BISCOITO 6,00",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "REFRIGERANTE 6,00",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.214,
+      "altura": 0.021
+    },
+    {
+      "texto": "12,00",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 12,00",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "TAXA DE SERVICO 99,99",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.256,
+      "altura": 0.021
+    },
+    {
+      "texto": "GORJETA 88,88",
+      "x": 0.08,
+      "y": 0.317,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "ACRESCIMO 77,77",
+      "x": 0.08,
+      "y": 0.351,
+      "largura": 0.193,
+      "altura": 0.021
+    },
+    {
+      "texto": "RECEBIDO 66,66",
+      "x": 0.08,
+      "y": 0.385,
+      "largura": 0.182,
+      "altura": 0.021
+    },
+    {
+      "texto": "TRIBUTOS APROXIMADOS 55,55",
+      "x": 0.08,
+      "y": 0.419,
+      "largura": 0.308,
+      "altura": 0.021
+    },
+    {
+      "texto": "IMPOSTOS 44,44",
+      "x": 0.08,
+      "y": 0.453,
+      "largura": 0.182,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL DE ITENS 33,33",
+      "x": 0.08,
+      "y": 0.487,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "QTD 22,22",
+      "x": 0.08,
+      "y": 0.521,
+      "largura": 0.13,
+      "altura": 0.021
+    },
+    {
+      "texto": "PROTOCOLO 11,11",
+      "x": 0.08,
+      "y": 0.555,
+      "largura": 0.193,
+      "altura": 0.021
+    },
+    {
+      "texto": "CHAVE 10,10",
+      "x": 0.08,
+      "y": 0.589,
+      "largura": 0.151,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "MERCEARIA FLOR DO CAMPO",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 03/08/2026 18:05",
+    "BISCOITO 6,00",
+    "REFRIGERANTE 6,00",
+    "12,00",
+    "CARTAO 12,00",
+    "TAXA DE SERVICO 99,99",
+    "GORJETA 88,88",
+    "ACRESCIMO 77,77",
+    "RECEBIDO 66,66",
+    "TRIBUTOS APROXIMADOS 55,55",
+    "IMPOSTOS 44,44",
+    "TOTAL DE ITENS 33,33",
+    "QTD 22,22",
+    "PROTOCOLO 11,11",
+    "CHAVE 10,10"
+  ],
+  "gabarito": {
+    "valor": "12.00",
+    "data": "2026-08-03",
+    "loja_contem": "mercearia flor do campo"
+  }
+}

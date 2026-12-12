@@ -1,0 +1,61 @@
+{
+  "nome": "nota-08-valor-pago-sem-troco",
+  "cobre": "valor pago é rótulo fraco válido quando não há troco",
+  "trechos": [
+    {
+      "texto": "LIVRARIA CAMPINAS",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.214,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 27/07/2026 15:00",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "LIVRO 54,90",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALOR PAGO 54,90",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.203,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO CREDITO 54,90",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.245,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "LIVRARIA CAMPINAS",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 27/07/2026 15:00",
+    "LIVRO 54,90",
+    "VALOR PAGO 54,90",
+    "CARTAO CREDITO 54,90"
+  ],
+  "gabarito": {
+    "valor": "54.90",
+    "data": "2026-07-27",
+    "loja_contem": "livraria campinas"
+  }
+}

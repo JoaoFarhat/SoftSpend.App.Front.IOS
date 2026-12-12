@@ -88,10 +88,10 @@ struct InterpretadorComprovanteTests {
     }
 
     @Test func cnpjNaoGanhaDoValorReal() {
-        // Sem rótulo de "total", o fallback pega o maior valor da nota — e os
+        // Sem rótulo de "total", o fallback procura um valor repetido — e os
         // pedaços "12,34"/"5,67" do CNPJ não podem entrar nessa disputa.
         let valor = InterpretadorComprovante.encontrarValor(em: [
-            "CNPJ 12.345.678/0001-90", "Pagamento 8,50"
+            "CNPJ 12.345.678/0001-90", "Pagamento 8,50", "8,50"
         ])
         #expect(valor == d("8.50"))
     }
@@ -102,6 +102,144 @@ struct InterpretadorComprovanteTests {
     }
 
     @Test func pontoFinalDeFraseEhAceito() {
-        #expect(InterpretadorComprovante.encontrarValor(em: ["R$ 12,50."]) == d("12.50"))
+        #expect(InterpretadorComprovante.valoresMonetarios(em: "R$ 12,50.") == [d("12.50")])
+    }
+
+    // MARK: Valor — hierarquia e último valor da linha
+
+    @Test func ultimoValorDaLinhaDoRotuloNaoOMaior() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "TOTAL 0,400KG X 89,90/KG 35,96"
+        ])
+
+        #expect(valor == d("35.96"))
+    }
+
+    @Test func rotuloSemValorOlhaAteDuasLinhasIgnorandoDescartada() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "TOTAL A PAGAR",
+            "DESCONTO 5,00",
+            "32,70"
+        ])
+
+        #expect(valor == d("32.70"))
+    }
+
+    @Test func tributosAproximadosNaoSaoTotalNemFallback() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "TOTAL DE TRIBUTOS APROXIMADOS R$ 12,30",
+            "VALOR A PAGAR 58,40"
+        ])
+
+        #expect(valor == d("58.40"))
+    }
+
+    @Test func ultimaLinhaDoMesmoNivelDeRotuloVence() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "TOTAL DO ITEM 12,00",
+            "TOTAL 34,00"
+        ])
+
+        #expect(valor == d("34.00"))
+    }
+
+    @Test func rotuloForteVenceRotuloFracoMesmoMaisAbaixo() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "VALOR TOTAL 41,30",
+            "VALOR PAGO 50,00"
+        ])
+
+        #expect(valor == d("41.30"))
+    }
+
+    // MARK: Valor — dinheiro, troco e bloco de pagamento
+
+    @Test func valorPagoDepoisDeFormaDePagamentoComTrocoNaoEhTotal() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "TOTAL DA COMPRA 64,20",
+            "FORMA DE PAGAMENTO",
+            "VALOR PAGO 80,00",
+            "DINHEIRO 80,00",
+            "TROCO 15,80"
+        ])
+
+        #expect(valor == d("64.20"))
+    }
+
+    @Test func valorPagoSemTrocoPodeSerTotal() {
+        #expect(InterpretadorComprovante.encontrarValor(em: [
+            "VALOR PAGO 54,90", "CARTAO 54,90"
+        ]) == d("54.90"))
+    }
+
+    @Test func reconciliacaoPrefereRotuloIgualADinheiroMenosTroco() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "TOTAL 91,50",
+            "VENDA 87,70",
+            "VALOR PAGO 100,00",
+            "TROCO 12,30"
+        ])
+
+        #expect(valor == d("87.70"))
+    }
+
+    @Test func reconciliacaoUsaValorSoltoQuandoRotuloEhDinheiroEntregue() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "86,80",
+            "VALOR PAGO 100,00",
+            "TROCO 13,20"
+        ])
+
+        #expect(valor == d("86.80"))
+    }
+
+    // MARK: Valor — fallback por repetição
+
+    @Test func fallbackUsaValorQueMaisSeRepeteNaoOMaior() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "CAFE 0,25KG X 82,00/KG 20,50",
+            "20,50",
+            "CARTAO 20,50"
+        ])
+
+        #expect(valor == d("20.50"))
+    }
+
+    @Test func fallbackEmpatadoUsaValorRepetidoMaisAbaixo() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "CAFE 12,00",
+            "PONTOS USADOS 12,00",
+            "COMPRAS DO DIA 30,00",
+            "CARTAO 30,00"
+        ])
+
+        #expect(valor == d("30.00"))
+    }
+
+    @Test func fallbackSemRepeticaoFicaVazio() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "QUEIJO 0,15KG X 83,00/KG 12,45"
+        ])
+
+        #expect(valor == nil)
+    }
+
+    @Test func linhasDescartadasNaoEntramNoFallback() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "12,00",
+            "CARTAO 12,00",
+            "TAXA DE SERVICO 99,99",
+            "GORJETA 88,88",
+            "ACRESCIMO 77,77",
+            "RECEBIDO 66,66",
+            "TRIBUTOS APROXIMADOS 55,55",
+            "IMPOSTOS 44,44",
+            "TOTAL DE ITENS 33,33",
+            "QTD 22,22",
+            "PROTOCOLO 11,11",
+            "CHAVE 10,10"
+        ])
+
+        #expect(valor == d("12.00"))
     }
 }

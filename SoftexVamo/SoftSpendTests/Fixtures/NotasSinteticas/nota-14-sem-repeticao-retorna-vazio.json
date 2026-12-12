@@ -1,0 +1,45 @@
+{
+  "nome": "nota-14-sem-repeticao-retorna-vazio",
+  "cobre": "sem rótulo e sem repetição, a resposta é vazia — nunca o maior",
+  "trechos": [
+    {
+      "texto": "QUEIJARIA SERRA BELA",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 02/08/2026 11:30",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "QUEIJO 0,15KG X 83,00/KG 12,45",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.35,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "QUEIJARIA SERRA BELA",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 02/08/2026 11:30",
+    "QUEIJO 0,15KG X 83,00/KG 12,45"
+  ],
+  "gabarito": {
+    "valor": "12.45",
+    "data": "2026-08-02",
+    "loja_contem": "queijaria serra bela"
+  }
+}

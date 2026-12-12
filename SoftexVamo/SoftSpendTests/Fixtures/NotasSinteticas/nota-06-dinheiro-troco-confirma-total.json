@@ -1,0 +1,114 @@
+{
+  "nome": "nota-06-dinheiro-troco-confirma-total",
+  "cobre": "dinheiro menos troco confirma o total rotulado",
+  "trechos": [
+    {
+      "texto": "MERCADO CAMINHO CERTO",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.256,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 25/07/2026 16:45",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "CAFE 20,00",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "LEITE 7,70",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "QUEIJO 60,00",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "87,70",
+      "x": 0.76,
+      "y": 0.249,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL RS",
+      "x": 0.1,
+      "y": 0.253,
+      "largura": 0.119,
+      "altura": 0.021
+    },
+    {
+      "texto": "FORMA DE PAGAMENTO",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.224,
+      "altura": 0.021
+    },
+    {
+      "texto": "DINHEIRO",
+      "x": 0.1,
+      "y": 0.317,
+      "largura": 0.119,
+      "altura": 0.021
+    },
+    {
+      "texto": "100,00",
+      "x": 0.74,
+      "y": 0.321,
+      "largura": 0.098,
+      "altura": 0.021
+    },
+    {
+      "texto": "12,30",
+      "x": 0.76,
+      "y": 0.351,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "TROCO",
+      "x": 0.1,
+      "y": 0.355,
+      "largura": 0.088,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "MERCADO CAMINHO CERTO",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 25/07/2026 16:45",
+    "CAFE 20,00",
+    "LEITE 7,70",
+    "QUEIJO 60,00",
+    "TOTAL RS 87,70",
+    "FORMA DE PAGAMENTO",
+    "DINHEIRO 100,00",
+    "TROCO 12,30"
+  ],
+  "gabarito": {
+    "valor": "87.70",
+    "data": "2026-07-25",
+    "loja_contem": "mercado caminho certo"
+  }
+}

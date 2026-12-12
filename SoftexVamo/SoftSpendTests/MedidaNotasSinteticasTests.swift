@@ -1,0 +1,88 @@
+import Testing
+import Foundation
+@testable import SoftSpend
+
+/// Medida sintética da T2 (`docs/leitura-local-notas.md` §6). O interpretador
+/// antigo fica congelado em `InterpretadorComprovanteLegado` só para a régua:
+/// o conjunto inteiro roda nos dois e o CI impede regressão de erro caso a
+/// caso.
+struct MedidaNotasSinteticasTests {
+
+    @Test func fixturesSaoVinteCasosSinteticosCompletosESemDadosPessoais() throws {
+        let casos = try CarregadorNotasSinteticas.carregar()
+
+        #expect(casos.count == 20)
+        #expect(Set(casos.map(\.nome)).count == 20)
+
+        for caso in casos {
+            #expect(!caso.linhas.isEmpty, "\(caso.nome)")
+            #expect(!caso.trechos.isEmpty, "\(caso.nome)")
+            #expect(caso.gabarito.valorDecimal != nil, "\(caso.nome)")
+            #expect((caso.gabarito.loja_contem?.isEmpty) == false, "\(caso.nome)")
+
+            #expect(caso.gabarito.data != nil, "\(caso.nome)")
+            if let data = caso.gabarito.data {
+                #expect(
+                    data.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil,
+                    "\(caso.nome)"
+                )
+            }
+
+            for trecho in caso.trechos {
+                #expect(!trecho.texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(caso.nome)")
+                #expect((0...1).contains(trecho.x), "\(caso.nome)")
+                #expect((0...1).contains(trecho.y), "\(caso.nome)")
+                #expect(trecho.largura > 0 && trecho.largura <= 1, "\(caso.nome)")
+                #expect(trecho.altura > 0 && trecho.altura <= 1, "\(caso.nome)")
+            }
+
+            // Fixtures do repositório são inventadas: nada de CPF, chave de
+            // acesso de 44 dígitos ou número de cartão. O CNPJ permitido é só
+            // o fictício 00.000.000/0001-00.
+            let texto = (caso.linhas + caso.trechos.map(\.texto)).joined(separator: "\n")
+            #expect(!texto.lowercased().contains("cpf"), "\(caso.nome)")
+            #expect(texto.range(of: #"\d{44}"#, options: .regularExpression) == nil, "\(caso.nome)")
+            #expect(!texto.lowercased().contains("cartao final"), "\(caso.nome)")
+        }
+    }
+
+    @Test func valorSobeSemRegressaoDeErroEmNenhumCaso() throws {
+        let casos = try CarregadorNotasSinteticas.carregar()
+        let base = try MedidaDeAcerto.medirValor(casos: casos) {
+            InterpretadorComprovanteLegado.encontrarValor(em: $0)
+        }
+        let novo = try MedidaDeAcerto.medirValor(casos: casos) {
+            InterpretadorComprovante.encontrarValor(em: $0)
+        }
+
+        // Estas duas linhas são o resumo copiado para o corpo do PR.
+        print(MedidaDeAcerto.resumo(nome: "linha de base", resultado: base))
+        print(MedidaDeAcerto.resumo(nome: "nova leitura", resultado: novo))
+
+        // Linha de base medida com o código anterior nas mesmas 20 fixtures.
+        #expect(base.acertou == 9)
+        #expect(base.vazio == 0)
+        #expect(base.errou == 11)
+
+        // Nova leitura: 19 acertos, um vazio intencional (nota sem rótulo nem
+        // repetição) e nenhum erro confiante.
+        #expect(novo.acertou == 19)
+        #expect(novo.vazio == 1)
+        #expect(novo.errou == 0)
+        #expect(novo.statusPorCaso["nota-14-sem-repeticao-retorna-vazio"] == .vazio)
+
+        #expect(novo.acertou > base.acertou)
+        #expect(novo.errou <= base.errou)
+
+        for caso in casos {
+            let antes = base.statusPorCaso[caso.nome]
+            let depois = novo.statusPorCaso[caso.nome]
+            #expect(antes != nil, "\(caso.nome)")
+            #expect(depois != nil, "\(caso.nome)")
+
+            if antes != .errou {
+                #expect(depois != .errou, "\(caso.nome) passou a errar")
+            }
+        }
+    }
+}
