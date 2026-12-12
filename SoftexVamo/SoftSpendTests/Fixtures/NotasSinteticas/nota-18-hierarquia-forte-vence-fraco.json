@@ -1,0 +1,85 @@
+{
+  "nome": "nota-18-hierarquia-forte-vence-fraco",
+  "cobre": "valor total forte vence um valor pago maior com gorjeta",
+  "trechos": [
+    {
+      "texto": "LOJA DOCE CLIMA",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.193,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 06/08/2026 16:20",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "SORVETE 28,30",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "COBERTURA 13,00",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.193,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALOR TOTAL 41,30",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.214,
+      "altura": 0.021
+    },
+    {
+      "texto": "GORJETA 8,70",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALOR PAGO 50,00",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.203,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 50,00",
+      "x": 0.08,
+      "y": 0.317,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "LOJA DOCE CLIMA",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 06/08/2026 16:20",
+    "SORVETE 28,30",
+    "COBERTURA 13,00",
+    "VALOR TOTAL 41,30",
+    "GORJETA 8,70",
+    "VALOR PAGO 50,00",
+    "CARTAO 50,00"
+  ],
+  "gabarito": {
+    "valor": "41.30",
+    "data": "2026-08-06",
+    "loja_contem": "loja doce clima"
+  }
+}
