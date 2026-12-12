@@ -378,11 +378,8 @@ final class CiclosViewModel: ObservableObject {
     }
 
     private func ciclosLocaisDoUsuario() -> [CicloSoftex] {
-        let userId = currentUser?.id ?? ""
-        let descriptor = FetchDescriptor<CicloSoftex>(
-            predicate: #Predicate { $0.deletadoEm == nil && $0.userId == userId }
-        )
-        return (try? modelContext?.fetch(descriptor)) ?? []
+        guard let modelContext else { return [] }
+        return CiclosLocais.vivos(userId: currentUser?.id ?? "", em: modelContext)
     }
 
     /// Ciclo sincronizado antes da leitura e ausente da lista completa foi apagado

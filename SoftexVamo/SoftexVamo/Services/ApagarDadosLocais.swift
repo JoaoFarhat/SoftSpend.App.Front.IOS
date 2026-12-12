@@ -81,7 +81,7 @@ enum ApagarDadosLocais {
 
         try contexto.save()
 
-        PainelHoje.apagar(em: defaults)
+        PainelHojeApp.apagar(defaults: defaults)
         fila.removerTodos(userId: userId)
         cartoes.removerTodos(userId: userId)
     }

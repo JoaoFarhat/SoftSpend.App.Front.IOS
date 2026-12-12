@@ -330,10 +330,7 @@ enum RegistroApplePay {
     /// Viagens vivas do usuário, lidas do banco local. Interna para a folha
     /// "sem viagem" reaproveitar a lista num fetch só por render (§1.5).
     static func ciclosVivos(userId: String, em contexto: ModelContext) -> [CicloSoftex] {
-        let desc = FetchDescriptor<CicloSoftex>(
-            predicate: #Predicate { $0.userId == userId && $0.deletadoEm == nil }
-        )
-        return (try? contexto.fetch(desc)) ?? []
+        CiclosLocais.vivos(userId: userId, em: contexto)
     }
 
     /// Gravação igual à de `createNewGasto`, sem passar pelo ViewModel (que

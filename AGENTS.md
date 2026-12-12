@@ -584,7 +584,12 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `atualizar` é chamado depois do save em `CiclosViewModel.salvarLocal`, no
   fim da leitura do servidor em `loadCiclos`, ao gravar o gasto do atalho
   (`RegistroApplePay.registrar`) e no `scenePhase == .background` do
-  `MainView`. `ApagarDadosLocais.apagar` limpa a chave na exclusão de conta.
+  `MainView`. No background a leitura é feita de novo no banco
+  (`PainelHojeApp.atualizar(contexto:)`, pela consulta compartilhada
+  `CiclosLocais.vivos`) — nunca `viewModel.allCiclos`, que pode estar vazia
+  ou ter só a primeira página. `ApagarDadosLocais.apagar` limpa a chave na
+  exclusão de conta e `AuthService.logout` chama `PainelHojeApp.apagar` em
+  toda saída de sessão.
 - O App Group ainda não existe no provisioning — sem ele,
   `UserDefaults(suiteName:)` cai no `.standard` (fallback já embutido).
   Testes em `SoftSpendTests/PainelHojeTests.swift`.

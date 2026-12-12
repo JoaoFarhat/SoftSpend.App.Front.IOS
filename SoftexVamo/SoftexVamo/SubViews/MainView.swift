@@ -152,9 +152,10 @@ struct MainView: View {
             if fase == .active { agora = .now }
             // O widget pode recarregar assim que o app sai: o resumo do App
             // Group sai daqui com as últimas alterações (gasto lançado sem
-            // passar pelo `salvarLocal` também entra).
+            // passar pelo `salvarLocal` também entra). O `atualizar` relê as
+            // viagens do banco — `allCiclos` pode estar vazia ou paginada.
             if fase == .background {
-                PainelHojeApp.atualizar(ciclos: viewModel.allCiclos,
+                PainelHojeApp.atualizar(contexto: modelContext,
                                         userId: authService.currentUser?.id ?? "",
                                         hoje: hoje)
             }

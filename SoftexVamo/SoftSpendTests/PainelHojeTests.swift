@@ -216,6 +216,30 @@ struct PainelHojeTests {
         #expect(PainelHoje.ler(de: defaults) == painel)
     }
 
+    /// O caminho do `scenePhase == .background` lê as viagens do banco —
+    /// `allCiclos` pode estar vazia ou ter só a primeira página.
+    @Test func atualizarPeloContextoLeAsViagensDoBanco() throws {
+        let c = viagem()
+        gasto("96", em: diaDo(c, 11))
+        try ctx.save()
+
+        #expect(PainelHojeApp.atualizar(contexto: ctx, userId: userId,
+                                        hoje: d("11/07"), defaults: defaults,
+                                        calendario: cal) == true)
+        #expect(PainelHoje.ler(de: defaults) == montar([c]))
+    }
+
+    /// Logout/exclusão: apagar devolve `true` quando havia resumo e tira a
+    /// chave para o widget não mostrar os gastos da conta que saiu.
+    @Test func apagarTiraOResumoEAvisaMudanca() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+
+        #expect(PainelHojeApp.apagar(defaults: defaults) == true)
+        #expect(PainelHoje.ler(de: defaults) == nil)
+        #expect(PainelHojeApp.apagar(defaults: defaults) == false)
+    }
+
     /// Exclusão de conta: a limpeza local também tira o resumo do App Group.
     @Test func apagarDadosLocaisLimpaAChave() throws {
         let c = viagem()

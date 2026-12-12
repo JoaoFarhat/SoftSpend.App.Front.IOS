@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import SwiftData
 import WidgetKit
 
 /// Fica no isolamento padrão (`MainActor`), como os outros serviços do app:
@@ -47,6 +48,26 @@ enum PainelHojeApp {
                           gasto: $0.gasto)
             }
         )
+    }
+
+    /// Regrava o resumo lendo as viagens vivas do banco. É o caminho dos
+    /// gatilhos que não passaram por uma lista carregada na tela — em
+    /// particular o `scenePhase == .background`.
+    @discardableResult
+    static func atualizar(contexto: ModelContext, userId: String, hoje: Date = .now,
+                          defaults: UserDefaults? = nil, calendario: Calendar = .current) -> Bool {
+        atualizar(ciclos: CiclosLocais.vivos(userId: userId, em: contexto),
+                  userId: userId, hoje: hoje, defaults: defaults, calendario: calendario)
+    }
+
+    /// Apaga o resumo e avisa o widget quando havia algo gravado. Usado no
+    /// logout e na exclusão de conta, para o painel não continuar mostrando
+    /// os gastos da conta que saiu.
+    @discardableResult
+    static func apagar(defaults: UserDefaults? = nil) -> Bool {
+        let apagou = PainelHoje.apagar(em: defaults ?? userDefaults)
+        if apagou { recarregarWidget() }
+        return apagou
     }
 
     /// Regrava o resumo no App Group e pede a recarga das timelines só

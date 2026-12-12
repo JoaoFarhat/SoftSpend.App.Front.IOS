@@ -52,6 +52,12 @@ final class AuthService: ObservableObject {
         try ApagarDadosLocais.apagar(userId: userId, contexto: BancoLocal.container.mainContext)
     }
 
+    /// Costura de teste: a limpeza do resumo "quanto posso gastar hoje" no
+    /// App Group. Roda em toda saída de sessão, não só na exclusão de conta.
+    var apagarResumoDoWidget: () -> Void = {
+        _ = PainelHojeApp.apagar()
+    }
+
     /// Costura de teste: a gravação do par de tokens na entrada (login e
     /// cadastro, §1.2 de docs/keychain-login.md). Refresh primeiro, access
     /// depois — como na renovação; se o refresh recusa, o access nem tenta.
@@ -210,11 +216,12 @@ final class AuthService: ObservableObject {
     /// rede, o usuário continuaria "logado" na UI por até 8s (ou indefinidamente
     /// se estivesse offline).
     /// Toda saída de sessão descarta o par pendente em memória antes de
-    /// apagar o Keychain (§1.1, regra 5), e a revogação no servidor só sai
-    /// quando o refresh token pôde ser lido — `.indisponivel` não tem o que
-    /// mandar (§1.3). A leitura vem ANTES do descarte: o pendente vale como
-    /// o cofre e o refresh que ele guarda é o atual — o do Keychain já foi
-    /// trocado, e revogá-lo contaria como reuso.
+    /// apagar o Keychain (§1.1, regra 5) e apaga o resumo do widget, para o
+    /// painel não mostrar os gastos da conta que saiu. A revogação no
+    /// servidor só sai quando o refresh token pôde ser lido — `.indisponivel`
+    /// não tem o que mandar (§1.3). A leitura vem ANTES do descarte: o
+    /// pendente vale como o cofre e o refresh que ele guarda é o atual — o do
+    /// Keychain já foi trocado, e revogá-lo contaria como reuso.
     func logout(revogandoNoServidor: Bool = true) {
         let refreshToken = lerRefreshTokenParaRevogar()
         descartarTokensEmMemoria()
@@ -222,6 +229,7 @@ final class AuthService: ObservableObject {
         apagarTokensDoKeychain()
         UserDefaults.standard.removeObject(forKey: userKey)
         UserDefaults.standard.removeObject(forKey: "ultimo_ciclo_cache")
+        apagarResumoDoWidget()
         currentUser = nil
         isAuthenticated = false
 
