@@ -51,9 +51,12 @@ private final class RegistroObservador: @unchecked Sendable {
     }
 }
 
+/// O teto é folgado de propósito: a espera sai assim que a condição vale, mas na
+/// suíte inteira a MainActor atende centenas de testes e a publicação leva
+/// dezenas de segundos para chegar (com 2 s os testes falhavam so ali).
 @MainActor
 private func esperarAte(_ condicao: @escaping @Sendable () -> Bool,
-                        teto: TimeInterval = 2) async -> Bool {
+                        teto: TimeInterval = 90) async -> Bool {
     let limite = Date().addingTimeInterval(teto)
     while Date() < limite {
         if condicao() { return true }
