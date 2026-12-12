@@ -113,7 +113,7 @@ struct ObservadorViagensTests {
         return g
     }
 
-    func observador(registro: RegistroObservador) -> ObservadorViagens {
+    private func observador(registro: RegistroObservador) -> ObservadorViagens {
         ObservadorViagens(
             modelContainer: container,
             usuarioAtual: { "u" },
