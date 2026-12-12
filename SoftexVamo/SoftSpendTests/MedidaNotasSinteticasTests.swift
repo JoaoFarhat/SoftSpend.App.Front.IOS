@@ -8,11 +8,11 @@ import Foundation
 /// caso.
 struct MedidaNotasSinteticasTests {
 
-    @Test func fixturesSaoVinteEUmCasosSinteticosCompletosESemDadosPessoais() throws {
+    @Test func fixturesSaoVinteEQuatroCasosSinteticosCompletosESemDadosPessoais() throws {
         let casos = try CarregadorNotasSinteticas.carregar()
 
-        #expect(casos.count == 21)
-        #expect(Set(casos.map(\.nome)).count == 21)
+        #expect(casos.count == 24)
+        #expect(Set(casos.map(\.nome)).count == 24)
 
         for caso in casos {
             #expect(!caso.linhas.isEmpty, "\(caso.nome)")
@@ -46,6 +46,35 @@ struct MedidaNotasSinteticasTests {
         }
     }
 
+    @Test func dataELojaSaoLidasNasFixtures() throws {
+        let casos = try CarregadorNotasSinteticas.carregar()
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let hoje = try #require(calendario.date(from: DateComponents(
+            year: 2026, month: 8, day: 10, hour: 15)))
+
+        let medidaData = try MedidaDeAcerto.medirData(casos: casos) {
+            InterpretadorComprovante.encontrarData(
+                em: $0, calendario: calendario, hoje: hoje
+            )
+        }
+        let medidaLoja = try MedidaDeAcerto.medirLoja(casos: casos) {
+            InterpretadorComprovante.encontrarTitulo(em: $0)
+        }
+
+        print(MedidaDeAcerto.resumo(nome: "nova leitura", campo: "data", resultado: medidaData))
+        print(MedidaDeAcerto.resumo(nome: "nova leitura", campo: "loja", resultado: medidaLoja))
+
+        #expect(medidaData.total == casos.count)
+        #expect(medidaData.acertou == casos.count)
+        #expect(medidaData.vazio == 0)
+        #expect(medidaData.errou == 0)
+        #expect(medidaLoja.total == casos.count)
+        #expect(medidaLoja.acertou == casos.count)
+        #expect(medidaLoja.vazio == 0)
+        #expect(medidaLoja.errou == 0)
+    }
+
     @Test func valorSobeSemRegressaoDeErroEmNenhumCaso() throws {
         let casos = try CarregadorNotasSinteticas.carregar()
         let base = try MedidaDeAcerto.medirValor(casos: casos) {
@@ -59,14 +88,14 @@ struct MedidaNotasSinteticasTests {
         print(MedidaDeAcerto.resumo(nome: "linha de base", resultado: base))
         print(MedidaDeAcerto.resumo(nome: "nova leitura", resultado: novo))
 
-        // Linha de base medida com o código anterior nas mesmas 21 fixtures.
-        #expect(base.acertou == 9)
+        // Linha de base medida com o código anterior nas mesmas 24 fixtures.
+        #expect(base.acertou == 12)
         #expect(base.vazio == 0)
         #expect(base.errou == 12)
 
-        // Nova leitura: 19 acertos, dois vazios intencionais (nota sem rótulo nem
+        // Nova leitura: 22 acertos, dois vazios intencionais (nota sem rótulo nem
         // repetição; despedida sem valor confiável) e nenhum erro confiante.
-        #expect(novo.acertou == 19)
+        #expect(novo.acertou == 22)
         #expect(novo.vazio == 2)
         #expect(novo.errou == 0)
         #expect(novo.statusPorCaso["nota-14-sem-repeticao-retorna-vazio"] == .vazio)

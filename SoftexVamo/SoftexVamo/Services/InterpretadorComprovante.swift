@@ -2,9 +2,16 @@
 
 import Foundation
 
+nonisolated struct DiaMesAno: Equatable {
+    var ano: Int
+    var mes: Int
+    var dia: Int
+}
+
 struct GastoLocalExtraido {
     var titulo: String?
     var valor: Decimal?
+    var data: DiaMesAno?
     var categoria: Categoria?
 
     var temAlgoUtil: Bool {
@@ -59,6 +66,24 @@ enum InterpretadorComprovante {
         ["lei", "12", "741"]
     ]
 
+    private static let termosDescartadosDeData = [
+        "validade", "val", "vencimento", "venc", "fabricacao", "fab"
+    ]
+
+    private static let termosPreferidosDeData = [
+        "emissao", "emitida", "data", "autorizacao"
+    ]
+
+    private static let ruidosDeTitulo: [[String]] = [
+        ["danfe"], ["nfc"], ["nfce"], ["nfe"], ["nf", "e"],
+        ["documento"], ["auxiliar"], ["consumidor"], ["via"],
+        ["eletronica"], ["eletronico"], ["cupom"], ["fiscal"], ["sat"],
+        ["cnpj"], ["cpf"], ["ie"], ["im"],
+        ["nota"], ["extrato"], ["rua"], ["avenida"], ["inscricao"]
+    ]
+
+    private static let ruidosDePedacoDeTitulo = ["www", "http", "av."]
+
     static let palavrasPorCategoria: [Categoria: [String]] = [
         .ALIMENTACAO: ["restaurante", "lanchonete", "mercado", "supermercado",
                        "padaria", "ifood", "rappi", "acougue", "hortifruti",
@@ -76,12 +101,17 @@ enum InterpretadorComprovante {
                    "mercadolivre", "livraria", "perfumaria"]
     ]
 
-    static func interpretar(linhas: [String]) -> GastoLocalExtraido {
+    static func interpretar(
+        linhas: [String],
+        calendario: Calendar = .current,
+        hoje: Date = .now
+    ) -> GastoLocalExtraido {
         guard !linhas.isEmpty else { return GastoLocalExtraido() }
 
         return GastoLocalExtraido(
             titulo: encontrarTitulo(em: linhas),
             valor: encontrarValor(em: linhas),
+            data: encontrarData(em: linhas, calendario: calendario, hoje: hoje),
             categoria: inferirCategoria(de: linhas)
         )
     }
@@ -334,30 +364,163 @@ enum InterpretadorComprovante {
         return NSDecimalCompare(&esquerda, &direita) == .orderedSame
     }
 
-    static func encontrarTitulo(em linhas: [String]) -> String? {
-        // Palavra inteira: "rua" não derruba "Restaurante" nem "nota" derruba
-        // "Notável". Só URL e abreviatura com ponto seguem casando por pedaço.
-        let ruidoPalavra = ["cnpj", "cpf", "cupom", "fiscal", "nota", "extrato",
-                            "rua", "avenida", "inscricao"]
-        let ruidoPedaco = ["www", "http", "av."]
+    static func encontrarData(
+        em linhas: [String],
+        calendario: Calendar = .current,
+        hoje: Date = .now
+    ) -> DiaMesAno? {
+        var primeiraValida: DiaMesAno?
 
-        for linha in linhas.prefix(8) {
-            let limpa = linha.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalizada = normalizar(limpa)
-            let palavras = palavrasDo(normalizada)
-
-            guard limpa.count >= 4,
-                  limpa.contains(where: { $0.isLetter }),
-                  ruidoPedaco.allSatisfy({ !normalizada.contains($0) }),
-                  ruidoPalavra.allSatisfy({ !palavras.contains($0) }),
-                  // Ignora linhas majoritariamente numericas (data, CNPJ, cupom).
-                  limpa.filter({ $0.isNumber }).count * 2 < limpa.count
+        for linha in linhas {
+            guard !linhaDescartadaDeData(linha) else { continue }
+            guard let data = primeiraDataValida(em: linha, calendario: calendario, hoje: hoje)
             else { continue }
 
-            return String(formatarTitulo(limpa).prefix(40))
+            if linhaPreferidaDeData(linha) {
+                return data
+            }
+            if primeiraValida == nil {
+                primeiraValida = data
+            }
+        }
+
+        return primeiraValida
+    }
+
+    private static func primeiraDataValida(
+        em linha: String,
+        calendario: Calendar,
+        hoje: Date
+    ) -> DiaMesAno? {
+        datasCandidatas(em: linha).first {
+            dataValida($0, calendario: calendario, hoje: hoje)
+        }
+    }
+
+    private static func datasCandidatas(em linha: String) -> [DiaMesAno] {
+        let padrao = #"(?<!\d)(\d{2})([/.-])(\d{2})([/.-])(\d{4}|\d{2})(?!\d)"#
+
+        guard let regex = try? NSRegularExpression(pattern: padrao) else { return [] }
+
+        let range = NSRange(linha.startIndex..., in: linha)
+        return regex.matches(in: linha, range: range).compactMap { match in
+            guard let faixaDia = Range(match.range(at: 1), in: linha),
+                  let faixaSeparador1 = Range(match.range(at: 2), in: linha),
+                  let faixaMes = Range(match.range(at: 3), in: linha),
+                  let faixaSeparador2 = Range(match.range(at: 4), in: linha),
+                  let faixaAno = Range(match.range(at: 5), in: linha)
+            else { return nil }
+
+            let separador1 = String(linha[faixaSeparador1])
+            let separador2 = String(linha[faixaSeparador2])
+            let textoAno = String(linha[faixaAno])
+            guard separador1 == separador2,
+                  let dia = Int(linha[faixaDia]),
+                  let mes = Int(linha[faixaMes]),
+                  var ano = Int(textoAno)
+            else { return nil }
+
+            if textoAno.count == 2 {
+                guard separador1 == "/" else { return nil }
+                ano += 2000
+            }
+
+            return DiaMesAno(ano: ano, mes: mes, dia: dia)
+        }
+    }
+
+    private static func dataValida(_ candidata: DiaMesAno, calendario: Calendar, hoje: Date) -> Bool {
+        let componentes = DateComponents(year: candidata.ano, month: candidata.mes, day: candidata.dia)
+        guard let data = calendario.date(from: componentes) else { return false }
+
+        let volta = calendario.dateComponents([.year, .month, .day], from: data)
+        guard volta.year == candidata.ano,
+              volta.month == candidata.mes,
+              volta.day == candidata.dia
+        else { return false }
+
+        let partesDeHoje = calendario.dateComponents([.year, .month, .day], from: hoje)
+        guard let inicioDeHoje = calendario.date(from: partesDeHoje),
+              let amanha = calendario.date(byAdding: .day, value: 1, to: inicioDeHoje),
+              let limiteAntigo = calendario.date(byAdding: .year, value: -5, to: inicioDeHoje)
+        else { return false }
+
+        return data <= amanha && data >= limiteAntigo
+    }
+
+    private static func linhaDescartadaDeData(_ linha: String) -> Bool {
+        let palavras = palavrasDo(normalizar(linha))
+        return palavras.contains { termosDescartadosDeData.contains($0) }
+    }
+
+    private static func linhaPreferidaDeData(_ linha: String) -> Bool {
+        let palavras = palavrasDo(normalizar(linha))
+        return palavras.contains { termosPreferidosDeData.contains($0) }
+    }
+
+    static func encontrarTitulo(em linhas: [String]) -> String? {
+        let limite = min(12, linhas.count)
+        var indiceCnpj: Int?
+
+        for indice in 0..<limite {
+            guard normalizar(linhas[indice]).contains("cnpj") else { continue }
+            indiceCnpj = indice
+            break
+        }
+
+        if let indiceCnpj {
+            guard indiceCnpj > 0 else { return nil }
+            for indice in stride(from: indiceCnpj - 1, through: 0, by: -1) {
+                if let titulo = tituloComCaraDeNome(linhas[indice]) {
+                    return titulo
+                }
+            }
+            return nil
+        }
+
+        for linha in linhas.prefix(8) {
+            if let titulo = tituloComCaraDeNome(linha) {
+                return titulo
+            }
         }
 
         return nil
+    }
+
+    private static func tituloComCaraDeNome(_ linha: String) -> String? {
+        // Palavra inteira: "rua" não derruba "Restaurante" nem "nota" derruba
+        // "Notável". Só URL e abreviatura com ponto seguem casando por pedaço.
+        let limpa = linha.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizada = normalizar(limpa)
+        let palavras = palavrasDo(normalizada)
+        let semSufixo = removerSufixoSocietario(limpa)
+
+        guard ruidosDePedacoDeTitulo.allSatisfy({ !normalizada.contains($0) }),
+              ruidosDeTitulo.allSatisfy({ !contemSequencia($0, em: palavras) }),
+              semSufixo.count >= 4,
+              semSufixo.contains(where: { $0.isLetter }),
+              // Ignora linhas majoritariamente numericas (data, CNPJ, cupom).
+              semSufixo.filter({ $0.isNumber }).count * 2 < semSufixo.count
+        else { return nil }
+
+        return String(formatarTitulo(semSufixo).prefix(40))
+    }
+
+    private static func removerSufixoSocietario(_ texto: String) -> String {
+        let padrao = #"\s+(?:ltda|s\s*[/.]\s*a|sa|me|epp|eireli|ss)[\s\.,;:/–—-]*$"#
+        let opcoes: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        var resultado = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        while let faixa = resultado.range(of: padrao, options: opcoes) {
+            resultado = String(resultado[..<faixa.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            while let ultimo = resultado.last, "-–—:/.,;".contains(ultimo) {
+                resultado.removeLast()
+                resultado = resultado.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        return resultado
     }
 
     static func inferirCategoria(de linhas: [String]) -> Categoria? {

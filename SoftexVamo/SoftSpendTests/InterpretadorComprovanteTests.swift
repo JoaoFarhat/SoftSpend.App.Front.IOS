@@ -9,6 +9,16 @@ struct InterpretadorComprovanteTests {
 
     private func d(_ texto: String) -> Decimal { Decimal(string: texto)! }
 
+    private var calendario: Calendar {
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendario
+    }
+
+    private var hoje: Date {
+        calendario.date(from: DateComponents(year: 2026, month: 8, day: 10, hour: 15))!
+    }
+
     // MARK: Categoria — palavra inteira
 
     @Test func impostoNaoCasaPosto() {
@@ -251,5 +261,151 @@ struct InterpretadorComprovanteTests {
         ])
 
         #expect(valor == d("12.00"))
+    }
+
+    @Test func dataAceitaSeparadoresAnoCurtoEHoraColada() {
+        let casos: [(String, DiaMesAno)] = [
+            ("EMISSAO 20/07/2026 14:32:11", DiaMesAno(ano: 2026, mes: 7, dia: 20)),
+            ("EMISSAO 20/07/2026T14:32:11", DiaMesAno(ano: 2026, mes: 7, dia: 20)),
+            ("EMISSAO 21-07-2026 08:15", DiaMesAno(ano: 2026, mes: 7, dia: 21)),
+            ("EMISSAO 22.07.2026", DiaMesAno(ano: 2026, mes: 7, dia: 22)),
+            ("EMISSAO 23/07/26 19:20", DiaMesAno(ano: 2026, mes: 7, dia: 23))
+        ]
+
+        for (linha, esperado) in casos {
+            #expect(InterpretadorComprovante.encontrarData(
+                em: [linha], calendario: calendario, hoje: hoje
+            ) == esperado)
+        }
+    }
+
+    @Test func dataComAnoCurtoSoValeComBarra() {
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["EMISSAO 23-07-26"], calendario: calendario, hoje: hoje
+        ) == nil)
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["EMISSAO 23.07.26"], calendario: calendario, hoje: hoje
+        ) == nil)
+    }
+
+    @Test func dataRecusaDiaOuMesInexistente() {
+        for linha in ["31/02/2026", "00/08/2026", "10/13/2026", "29/02/2026", "21/07-2026"] {
+            #expect(InterpretadorComprovante.encontrarData(
+                em: [linha], calendario: calendario, hoje: hoje
+            ) == nil)
+        }
+
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["29/02/2024"], calendario: calendario, hoje: hoje
+        ) == DiaMesAno(ano: 2024, mes: 2, dia: 29))
+    }
+
+    @Test func dataDepoisDeAmanhaEhDescartada() {
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["11/08/2026"], calendario: calendario, hoje: hoje
+        ) == DiaMesAno(ano: 2026, mes: 8, dia: 11))
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["12/08/2026"], calendario: calendario, hoje: hoje
+        ) == nil)
+    }
+
+    @Test func dataComMaisDeCincoAnosEhDescartada() {
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["10/08/2021"], calendario: calendario, hoje: hoje
+        ) == DiaMesAno(ano: 2021, mes: 8, dia: 10))
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["09/08/2021"], calendario: calendario, hoje: hoje
+        ) == nil)
+    }
+
+    @Test func dataDeValidadeVencimentoOuFabricacaoEhDescartada() {
+        for rotulo in ["VALIDADE", "VAL.", "VENCIMENTO", "VENC.", "FABRICACAO", "FAB."] {
+            #expect(InterpretadorComprovante.encontrarData(
+                em: ["\(rotulo) 09/08/2026"], calendario: calendario, hoje: hoje
+            ) == nil)
+        }
+    }
+
+    @Test func dataPrefereEmissaoDataOuAutorizacao() {
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["CUPOM 15/07/2026", "EMISSAO 20/07/2026"],
+            calendario: calendario,
+            hoje: hoje
+        ) == DiaMesAno(ano: 2026, mes: 7, dia: 20))
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["CUPOM 15/07/2026", "DATA 21/07/2026"],
+            calendario: calendario,
+            hoje: hoje
+        ) == DiaMesAno(ano: 2026, mes: 7, dia: 21))
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["CUPOM 15/07/2026", "AUTORIZACAO 22/07/2026"],
+            calendario: calendario,
+            hoje: hoje
+        ) == DiaMesAno(ano: 2026, mes: 7, dia: 22))
+    }
+
+    @Test func dataSemLinhaPreferidaUsaAPrimeiraValida() {
+        #expect(InterpretadorComprovante.encontrarData(
+            em: ["CUPOM 15/07/2026", "CARIMBO 16/07/2026"],
+            calendario: calendario,
+            hoje: hoje
+        ) == DiaMesAno(ano: 2026, mes: 7, dia: 15))
+    }
+
+    @Test func dataSozinhaNaoContaComoLeituraUtil() {
+        let extraido = InterpretadorComprovante.interpretar(
+            linhas: ["EMISSAO 20/07/2026"], calendario: calendario, hoje: hoje
+        )
+
+        #expect(extraido.data == DiaMesAno(ano: 2026, mes: 7, dia: 20))
+        #expect(!extraido.temAlgoUtil)
+    }
+
+    @Test func tituloVemDaLinhaComCaraDeNomeMaisProximaAcimaDoCnpj() {
+        let titulo = InterpretadorComprovante.encontrarTitulo(em: [
+            "DANFE NFC-E",
+            "DOCUMENTO AUXILIAR",
+            "VIA DO CONSUMIDOR",
+            "MERCADO BOM DIA LTDA",
+            "RUA DAS FLORES, 10",
+            "IE 123456",
+            "CNPJ 00.000.000/0001-00"
+        ])
+
+        #expect(titulo == "Mercado Bom Dia")
+    }
+
+    @Test func cnpjDepoisDasDozePrimeirasLinhasNaoMudaABusca() {
+        var linhas = ["PADARIA REAL"]
+        linhas += Array(repeating: "123456", count: 10)
+        linhas += ["LOJA FALSA", "CNPJ 00.000.000/0001-00"]
+
+        #expect(InterpretadorComprovante.encontrarTitulo(em: linhas) == "Padaria Real")
+    }
+
+    @Test func tituloDescartaRuidosDeNFCe() {
+        for ruido in [
+            "DANFE", "NFC", "NFCE", "NF-E", "DOCUMENTO", "AUXILIAR",
+            "CONSUMIDOR", "VIA", "ELETRONICA", "ELETRONICO", "CUPOM",
+            "FISCAL", "SAT", "CNPJ", "CPF", "IE", "IM"
+        ] {
+            #expect(InterpretadorComprovante.encontrarTitulo(em: [
+                "LINHA \(ruido)", "PADARIA REAL"
+            ]) == "Padaria Real")
+        }
+    }
+
+    @Test func sufixoSocietarioSaiDoFimDoTitulo() {
+        for sufixo in ["LTDA", "S/A", "S.A.", "SA", "ME", "EPP", "EIRELI", "SS"] {
+            #expect(InterpretadorComprovante.encontrarTitulo(em: [
+                "MERCADO CENTRAL \(sufixo)"
+            ]) == "Mercado Central")
+        }
+    }
+
+    @Test func sufixoSocietarioNoMeioDoTituloFica() {
+        #expect(InterpretadorComprovante.encontrarTitulo(em: [
+            "MERCADO LTDA CENTRO"
+        ]) == "Mercado Ltda Centro")
     }
 }
