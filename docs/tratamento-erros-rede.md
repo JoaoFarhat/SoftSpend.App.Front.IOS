@@ -32,11 +32,13 @@ usuário ter o mesmo resultado nos dois aparelhos.
 - Uma rodada (`sync`) faz até **5 passadas**; cada passada destrava a etapa seguinte da
   cascata. Item alterado pelo usuário durante o envio fica `pending` e entra na próxima
   passada, sem backoff.
-- Gatilhos de uma rodada (HOJE no iOS): abrir o app (`MainView.onAppear`), internet voltando
-  (`CiclosViewModel` observa o `NetworkMonitor`), puxar a lista para atualizar, antes de
-  exportar ou importar fatura e fim de compra de assinatura (os últimos com `forcar: true`). `forcar: true`
-  ignora `proximaTentativaEm`, mas **não** ignora o freio do 429 nem o do token trancado na
-  mesma rodada.
+- Gatilhos de uma rodada (HOJE no iOS), todos com `forcar: true`: **depois de cada alteração
+  local** (criar, editar ou apagar viagem, gasto ou nota: `CiclosViewModel.pedirEnvio`), abrir o
+  app (`SyncManager.configure`), internet voltando (`SyncManager` observa o `NetworkMonitor`), puxar
+  a lista para atualizar, gasto do atalho do Apple Pay ou da fila "sem viagem", antes de exportar ou
+  importar fatura e fim de compra de assinatura. `forcar: true` ignora `proximaTentativaEm` (então
+  qualquer edição retenta na hora os itens em backoff), mas **não** ignora o freio do 429 nem o do
+  token trancado na mesma rodada.
 - **Sem internet** (`NetworkMonitor`): a rodada não chama a API; só publica quantos itens
   estão aguardando ("N alterações aguardando envio"). Não é falha e não gasta tentativa.
 
