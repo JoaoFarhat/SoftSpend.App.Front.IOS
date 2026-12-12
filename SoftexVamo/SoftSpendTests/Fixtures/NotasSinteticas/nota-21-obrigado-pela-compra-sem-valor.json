@@ -1,0 +1,69 @@
+{
+  "nome": "nota-21-obrigado-pela-compra-sem-valor",
+  "cobre": "a despedida \"Obrigado pela compra\" não é rótulo de total e não pode herdar o valor de um item",
+  "trechos": [
+    {
+      "texto": "MERCADINHO CENTRAL",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.241,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 31/07/2026 10:15",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "OBRIGADO PELA COMPRA",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "ARROZ 22,90",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "FEIJAO 8,50",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "CAFE 14,60",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.14,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "MERCADINHO CENTRAL",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 31/07/2026 10:15",
+    "OBRIGADO PELA COMPRA",
+    "ARROZ 22,90",
+    "FEIJAO 8,50",
+    "CAFE 14,60"
+  ],
+  "gabarito": {
+    "valor": "46.00",
+    "data": "2026-07-31",
+    "loja_contem": "mercadinho central"
+  }
+}

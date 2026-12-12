@@ -105,7 +105,9 @@ enum InterpretadorComprovante {
                 continue
             }
 
-            guard let valor = valorDoRotulo(naLinha: indice, de: linhas, descartadas: descartadas)
+            guard let valor = valorDoRotulo(
+                naLinha: indice, de: linhas, descartadas: descartadas, nivel: nivel
+            )
             else { continue }
 
             candidatos.append(CandidatoTotal(valor: valor, nivel: nivel))
@@ -141,12 +143,16 @@ enum InterpretadorComprovante {
     }
 
     /// O rótulo usa o último valor da própria linha (o mais à direita). Sem
-    /// valor nela, procura na linha seguinte e depois na seguinte àquela,
-    /// ignorando linhas descartadas como fonte de valor.
-    private static func valorDoRotulo(naLinha indice: Int, de linhas: [String], descartadas: [Bool]) -> Decimal? {
+    /// valor nela, os níveis 1 e 2 procuram até duas linhas depois; o nível 3
+    /// é fraco demais para isso — "Obrigado pela compra" não pode herdar o
+    /// valor de um item das linhas seguintes.
+    private static func valorDoRotulo(
+        naLinha indice: Int, de linhas: [String], descartadas: [Bool], nivel: Int
+    ) -> Decimal? {
         if let valor = valoresMonetarios(em: linhas[indice]).last {
             return valor
         }
+        guard nivel < 3 else { return nil }
 
         for distancia in 1...2 {
             let outraLinha = indice + distancia

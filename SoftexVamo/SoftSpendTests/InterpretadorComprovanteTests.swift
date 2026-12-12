@@ -224,6 +224,16 @@ struct InterpretadorComprovanteTests {
         #expect(valor == nil)
     }
 
+    @Test func compraSemValorNaLinhaNaoHerdaValorDeItem() {
+        let valor = InterpretadorComprovante.encontrarValor(em: [
+            "OBRIGADO PELA COMPRA",
+            "ARROZ 22,90",
+            "FEIJAO 8,50"
+        ])
+
+        #expect(valor == nil)
+    }
+
     @Test func linhasDescartadasNaoEntramNoFallback() {
         let valor = InterpretadorComprovante.encontrarValor(em: [
             "12,00",

@@ -8,11 +8,11 @@ import Foundation
 /// caso.
 struct MedidaNotasSinteticasTests {
 
-    @Test func fixturesSaoVinteCasosSinteticosCompletosESemDadosPessoais() throws {
+    @Test func fixturesSaoVinteEUmCasosSinteticosCompletosESemDadosPessoais() throws {
         let casos = try CarregadorNotasSinteticas.carregar()
 
-        #expect(casos.count == 20)
-        #expect(Set(casos.map(\.nome)).count == 20)
+        #expect(casos.count == 21)
+        #expect(Set(casos.map(\.nome)).count == 21)
 
         for caso in casos {
             #expect(!caso.linhas.isEmpty, "\(caso.nome)")
@@ -59,17 +59,18 @@ struct MedidaNotasSinteticasTests {
         print(MedidaDeAcerto.resumo(nome: "linha de base", resultado: base))
         print(MedidaDeAcerto.resumo(nome: "nova leitura", resultado: novo))
 
-        // Linha de base medida com o código anterior nas mesmas 20 fixtures.
+        // Linha de base medida com o código anterior nas mesmas 21 fixtures.
         #expect(base.acertou == 9)
         #expect(base.vazio == 0)
-        #expect(base.errou == 11)
+        #expect(base.errou == 12)
 
-        // Nova leitura: 19 acertos, um vazio intencional (nota sem rótulo nem
-        // repetição) e nenhum erro confiante.
+        // Nova leitura: 19 acertos, dois vazios intencionais (nota sem rótulo nem
+        // repetição; despedida sem valor confiável) e nenhum erro confiante.
         #expect(novo.acertou == 19)
-        #expect(novo.vazio == 1)
+        #expect(novo.vazio == 2)
         #expect(novo.errou == 0)
         #expect(novo.statusPorCaso["nota-14-sem-repeticao-retorna-vazio"] == .vazio)
+        #expect(novo.statusPorCaso["nota-21-obrigado-pela-compra-sem-valor"] == .vazio)
 
         #expect(novo.acertou > base.acertou)
         #expect(novo.errou <= base.errou)
