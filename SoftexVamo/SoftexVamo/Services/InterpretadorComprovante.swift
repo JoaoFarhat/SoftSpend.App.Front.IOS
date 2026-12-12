@@ -468,14 +468,12 @@ enum InterpretadorComprovante {
             break
         }
 
-        if let indiceCnpj {
-            guard indiceCnpj > 0 else { return nil }
+        if let indiceCnpj, indiceCnpj > 0 {
             for indice in stride(from: indiceCnpj - 1, through: 0, by: -1) {
                 if let titulo = tituloComCaraDeNome(linhas[indice]) {
                     return titulo
                 }
             }
-            return nil
         }
 
         for linha in linhas.prefix(8) {

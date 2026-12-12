@@ -383,6 +383,22 @@ struct InterpretadorComprovanteTests {
         #expect(InterpretadorComprovante.encontrarTitulo(em: linhas) == "Padaria Real")
     }
 
+    @Test func cnpjNaPrimeiraLinhaCaiNaBuscaAntiga() {
+        #expect(InterpretadorComprovante.encontrarTitulo(em: [
+            "CNPJ 00.000.000/0001-00",
+            "PADARIA REAL"
+        ]) == "Padaria Real")
+    }
+
+    @Test func semNomeAcimaDoCnpjCaiNaBuscaAntiga() {
+        #expect(InterpretadorComprovante.encontrarTitulo(em: [
+            "DANFE NFC-E",
+            "DOCUMENTO AUXILIAR",
+            "CNPJ 00.000.000/0001-00",
+            "PADARIA REAL"
+        ]) == "Padaria Real")
+    }
+
     @Test func tituloDescartaRuidosDeNFCe() {
         for ruido in [
             "DANFE", "NFC", "NFCE", "NF-E", "DOCUMENTO", "AUXILIAR",
