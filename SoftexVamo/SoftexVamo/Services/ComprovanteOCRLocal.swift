@@ -24,11 +24,20 @@ enum ComprovanteOCRLocal {
             let request = VNRecognizeTextRequest { request, _ in
                 let observacoes = request.results as? [VNRecognizedTextObservation] ?? []
 
-                let linhas = observacoes
-                    .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
-                    .compactMap { $0.topCandidates(1).first?.string }
+                let trechos = observacoes.compactMap { observacao -> TrechoOCR? in
+                    guard let texto = observacao.topCandidates(1).first?.string else { return nil }
+                    let caixa = observacao.boundingBox
 
-                continuation.resume(returning: linhas)
+                    return TrechoOCR(
+                        texto: texto,
+                        x: Double(caixa.minX),
+                        y: 1 - Double(caixa.maxY),
+                        largura: Double(caixa.width),
+                        altura: Double(caixa.height)
+                    )
+                }
+
+                continuation.resume(returning: AgrupadorDeLinhas.agrupar(trechos))
             }
 
             request.recognitionLevel = .accurate
