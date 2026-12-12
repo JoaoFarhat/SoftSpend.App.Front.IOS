@@ -43,7 +43,9 @@ nonisolated struct ResumoViagem {
     let total: Decimal
     let gastoTotal: Decimal
     let gastoHoje: Decimal
-    let semComprovante: [GastosDia]
+    /// IDs dos gastos vivos sem comprovante. As telas só precisam da contagem;
+    /// guardar o ID em vez do `@Model` deixa o resumo pronto para virar valor.
+    let semComprovante: [UUID]
     let diasEstourados: Int
 
     var livreHoje: Decimal { diaria - gastoHoje }
@@ -96,13 +98,73 @@ nonisolated struct ResumoViagem {
         gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
         diasEstourados = lista.filter(\.estourou).count
         // Mesma regra de Todos os gastos e Fechar viagem (remoção pendente conta).
-        semComprovante = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }.filter { !temComprovanteValido($0) }
+        semComprovante = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }
+            .filter { !temComprovanteValido($0) }
+            .map(\.id)
+    }
+
+    /// O mesmo resumo montado do valor imutável do observador. Nenhuma linha
+    /// aqui toca no SwiftData: é o cálculo barato que a tela pode repetir quando
+    /// o relógio muda, sem reabrir os relacionamentos da viagem.
+    init(observada viagem: ViagemObservada?, hoje: Date, calendario: Calendar = .current) {
+        guard let viagem, !viagem.dias.isEmpty else {
+            estado = .semViagem; dias = []; diaria = 0; total = 0
+            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            return
+        }
+        let datas = viagem.dias.map { calendario.startOfDay(for: $0.data) }
+        guard let ini = datas.min(), let fim = datas.max() else {
+            estado = .semViagem; dias = []; diaria = 0; total = 0
+            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            return
+        }
+
+        let hojeInicio = calendario.startOfDay(for: hoje)
+        var porDia: [Date: [GastoObservado]] = [:]
+        for dia in viagem.dias {
+            porDia[calendario.startOfDay(for: dia.data), default: []] += dia.gastos
+        }
+
+        var lista: [DiaResumo] = []
+        var cursor = ini
+        while cursor <= fim {
+            let gastos = porDia[cursor] ?? []
+            lista.append(DiaResumo(
+                id: cursor, data: cursor,
+                gasto: gastos.reduce(0) { $0 + $1.valor },
+                diaria: viagem.diaria,
+                ehHoje: cursor == hojeInicio,
+                futuro: cursor > hojeInicio
+            ))
+            guard let prox = calendario.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = calendario.startOfDay(for: prox)
+        }
+
+        if hojeInicio < ini {
+            let faltam = calendario.dateComponents([.day], from: hojeInicio, to: ini).day ?? 0
+            estado = .antes(diasFaltando: faltam)
+        } else if hojeInicio > fim {
+            estado = .encerrada
+        } else {
+            let n = calendario.dateComponents([.day], from: ini, to: hojeInicio).day ?? 0
+            estado = .durante(dia: n + 1, de: lista.count)
+        }
+
+        dias = lista
+        diaria = viagem.diaria
+        total = viagem.valorTotal
+        gastoTotal = lista.reduce(0) { $0 + $1.gasto }
+        gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
+        diasEstourados = lista.filter(\.estourou).count
+        semComprovante = viagem.dias.flatMap(\.gastos)
+            .filter { !$0.comprovanteValido }
+            .map(\.id)
     }
 }
 
 /// Primeiro e último dia da viagem: pelos dias do ciclo; sem dias carregados,
 /// pelo `periodo` ("dd/MM - dd/MM"), no ano em que o ciclo foi criado.
-func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar = .current) -> (ini: Date, fim: Date)? {
+nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar = .current) -> (ini: Date, fim: Date)? {
     if let dias = intervalo(ciclo, calendario) { return dias }
 
     let partes = ciclo.periodo.components(separatedBy: "-").map { $0.trimmingCharacters(in: .whitespaces) }

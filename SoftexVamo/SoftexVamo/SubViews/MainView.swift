@@ -143,6 +143,7 @@ struct MainView: View {
         }
         .onAppear {
             viewModel.modelContext = modelContext
+            viewModel.configurarObservadorViagens(modelContainer: modelContext.container)
             if !caminhoInicial.isEmpty, caminhos.isEmpty { abrirInicial(caminhoInicial) }
             guard sincronizar else { return }
             syncManager.configure(container: modelContext.container)
@@ -337,9 +338,16 @@ private struct DestinoRota: View {
 }
 
 extension CiclosViewModel {
-    /// Como `cicloInicio`, com o "hoje" injetável.
+    /// Como `cicloInicio`, com o "hoje" injetável. Com o observador pronto, a
+    /// escolha usa só os intervalos já resolvidos no resumo leve — como o
+    /// `observarViagemDoInicio` do Android, uma alteração de gasto não faz a
+    /// seleção reler os dias do histórico inteiro.
     func cicloInicioEm(_ hoje: Date) -> CicloSoftex? {
-        cicloDoInicio(allCiclos, hoje: hoje)
+        if viagensObservadasProntas {
+            guard let escolhida = viagemDoInicio(viagensObservadas, hoje: hoje) else { return nil }
+            return ciclo(id: escolhida.id) ?? cicloDoInicio(allCiclos, hoje: hoje)
+        }
+        return cicloDoInicio(allCiclos, hoje: hoje)
     }
 
     /// As ações de gasto do ViewModel trabalham sobre `atualCiclo`; antes de

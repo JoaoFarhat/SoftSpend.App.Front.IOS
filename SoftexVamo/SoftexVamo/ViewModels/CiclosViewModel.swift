@@ -14,6 +14,14 @@ import os
 @MainActor
 final class CiclosViewModel: ObservableObject {
     @Published var allCiclos: [CicloSoftex] = []
+    /// Resumos imutáveis publicados pelo `ObservadorViagens` (background). As
+    /// telas de lista não observam mais os gastos de cada viagem: um gasto novo
+    /// remonta só a viagem dele no ator e chega aqui como valor pronto.
+    @Published private(set) var viagensObservadas: [ViagemObservada] = []
+    /// `false` até a primeira leitura do observador; `true` mesmo com a lista vazia.
+    @Published private(set) var viagensObservadasProntas = false
+    /// `true` quando o `MainView` ligou o observador neste ViewModel.
+    private(set) var observadorViagensConfigurado = false
     @Published var atualCiclo: CicloSoftex = CicloSoftex.vazio
     @Published var gastosInfo: GastosDia = GastosDia.example
     @Published var availableInfo: GastosDia = GastosDia.example
@@ -76,6 +84,8 @@ final class CiclosViewModel: ObservableObject {
     private(set) var loadCiclosTask: Task<Void, Never>?
     private(set) var loadMoreDiasTask: Task<Void, Never>?
     private var networkObservationTask: Task<Void, Never>?
+    private var observadorViagens: ObservadorViagens?
+    private var geracaoViagensObservadas: UInt64 = 0
 
     private var currentUser: UserModel? {
         AuthService.shared.currentUser
@@ -96,6 +106,40 @@ final class CiclosViewModel: ObservableObject {
         networkObservationTask?.cancel()
         loadCiclosTask?.cancel()
         loadMoreDiasTask?.cancel()
+        // O `deinit` do `ObservadorViagens` já remove o ouvinte.
+    }
+
+    /// Liga a observação incremental das viagens no container do app. Pode ser
+    /// chamada mais de uma vez (o `onAppear` do `MainView` repete); só a primeira cria.
+    func configurarObservadorViagens(modelContainer: ModelContainer) {
+        // No iOS 17 o `ModelContext.didSave` não existe e os saves não passam
+        // todos por um só lugar (lançar, editar e apagar gasto, sync): sem o
+        // observador, as telas continuam lendo os modelos, sempre em dia.
+        guard #available(iOS 18.0, *) else { return }
+        observadorViagensConfigurado = true
+        if let observadorViagens {
+            observadorViagens.comecar()
+            return
+        }
+        let observador = ObservadorViagens(
+            modelContainer: modelContainer,
+            publicar: { [weak self] atualizacao in
+                await MainActor.run { [weak self] in
+                    self?.receberAtualizacaoViagens(atualizacao)
+                }
+            }
+        )
+        observadorViagens = observador
+        observador.comecar()
+    }
+
+    private func receberAtualizacaoViagens(_ atualizacao: AtualizacaoViagens) {
+        // Uma publicação mais antiga pode terminar depois de uma mais nova (o
+        // ator espera o fechamento da publicação). A geração impede voltar no tempo.
+        guard atualizacao.geracao > geracaoViagensObservadas else { return }
+        geracaoViagensObservadas = atualizacao.geracao
+        viagensObservadas = atualizacao.viagens
+        viagensObservadasProntas = true
     }
 
     private func observeNetwork() {
@@ -159,6 +203,13 @@ final class CiclosViewModel: ObservableObject {
         self.diasSkip = 0
         self.hasMoreDias = true
         self.leituraDeCiclos = nil
+        self.viagensObservadas = []
+        self.viagensObservadasProntas = false
+        // A geração não zera no reset: ela continua descartando uma publicação
+        // da conta antiga que ainda estava em voo.
+        // Troca de usuário: o observador relê tudo no banco da conta nova,
+        // em vez de aplicar o diff da conta antiga.
+        observadorViagens?.remapearTudo()
     }
 
     func fetchCiclosResumo() {

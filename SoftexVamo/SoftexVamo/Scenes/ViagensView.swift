@@ -30,6 +30,48 @@ func gruposViagens(_ ciclos: [CicloSoftex], agora: CicloSoftex?, hoje: Date,
     return (proximas, anteriores)
 }
 
+/// Versão leve de `gruposViagens`: usa o início/fim já resolvidos no resumo,
+/// sem tocar nos modelos nem nos relacionamentos de gastos.
+func gruposViagens(_ viagens: [ViagemObservada], agora: ViagemObservada?, hoje: Date,
+                   calendario: Calendar = .current) -> (proximas: [ViagemObservada], anteriores: [ViagemObservada]) {
+    let h = calendario.startOfDay(for: hoje)
+    let outras = viagens.filter { $0.id != agora?.id }
+        .map { ($0, intervaloObservado($0)) }
+    let proximas = outras.filter { ($0.1?.ini ?? .distantPast) > h }
+        .sorted { $0.1!.ini < $1.1!.ini }.map(\.0)
+    let anteriores = outras.filter { ($0.1?.ini ?? .distantPast) <= h }
+        .enumerated()
+        .sorted { a, b in
+            switch (a.element.1, b.element.1) {
+            case let (x?, y?): return x.ini == y.ini ? a.offset < b.offset : x.ini > y.ini
+            case (.some, .none): return true
+            case (.none, .some): return false
+            case (.none, .none): return a.offset < b.offset
+            }
+        }
+        .map(\.element.0)
+    return (proximas, anteriores)
+}
+
+private nonisolated func intervaloObservado(_ viagem: ViagemObservada) -> (ini: Date, fim: Date)? {
+    guard let ini = viagem.inicio, let fim = viagem.fim else { return nil }
+    return (ini, fim)
+}
+
+/// Mesmo estado do `ResumoViagem`, calculado do intervalo já resolvido.
+private nonisolated func estadoViagemObservada(_ viagem: ViagemObservada, hoje: Date,
+                                               calendario: Calendar = .current) -> EstadoViagem {
+    guard let (ini, fim) = intervaloObservado(viagem) else { return .semViagem }
+    let h = calendario.startOfDay(for: hoje)
+    if ini <= h && h <= fim {
+        let dia = (calendario.dateComponents([.day], from: ini, to: h).day ?? 0) + 1
+        let de = (calendario.dateComponents([.day], from: ini, to: fim).day ?? 0) + 1
+        return .durante(dia: dia, de: de)
+    }
+    if h < ini { return .antes(diasFaltando: calendario.dateComponents([.day], from: h, to: ini).day ?? 0) }
+    return .encerrada
+}
+
 /// "SAO–CGB" com origem; só "CGB" sem ela.
 private func rotaCodigos(origem: String?, destino: String) -> String {
     guard let origem else { return codigoCidade(destino) }
@@ -42,6 +84,12 @@ private func cidadeEPeriodo(_ ciclo: CicloSoftex) -> String {
     return "\(nomeCidade(ciclo.titulo)), \(periodoPorExtenso(de: ini, ate: fim))"
 }
 
+/// "Cuiabá, 20 a 25 de julho", sem reler o modelo.
+private func cidadeEPeriodo(_ viagem: ViagemObservada) -> String {
+    guard let (ini, fim) = intervaloObservado(viagem) else { return nomeCidade(viagem.titulo) }
+    return "\(nomeCidade(viagem.titulo)), \(periodoPorExtenso(de: ini, ate: fim))"
+}
+
 /// Tela 16: a viagem de agora e as anteriores, com acesso ao PDF de cada uma.
 /// Abrir uma viagem não troca a viagem do início.
 struct ViagensView: View {
@@ -52,15 +100,29 @@ struct ViagensView: View {
     @Environment(\.abrirRota) private var abrirRota
 
     var body: some View {
-        let agora = viewModel.cicloInicioEm(hoje)
-        let grupos = gruposViagens(viewModel.allCiclos, agora: agora, hoje: hoje)
+        // Sem observador (pré-visualizações e testes de tela antigos) a lista cai
+        // no caminho anterior. No app ele é configurado pelo `MainView` e os
+        // resumos chegam prontos do background.
+        let viagens = viewModel.observadorViagensConfigurado
+            ? viewModel.viagensObservadas
+            : viewModel.allCiclos.map { ViagemObservada(ciclo: $0) }
+        let agora = viagemDoInicio(viagens, hoje: hoje)
+        let grupos = gruposViagens(viagens, agora: agora, hoje: hoje)
+        let carregandoObservador = viewModel.observadorViagensConfigurado && !viewModel.viagensObservadasProntas
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if agora == nil && grupos.proximas.isEmpty && grupos.anteriores.isEmpty {
+                if carregandoObservador {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                    .padding(.top, 44)
+                } else if agora == nil && grupos.proximas.isEmpty && grupos.anteriores.isEmpty {
                     vazio
                 }
-                if let agora {
+                if !carregandoObservador, let agora {
                     secao("Agora")
                     cartaoAgora(agora)
                 }
@@ -91,9 +153,13 @@ struct ViagensView: View {
         }
     }
 
-    private func abrir(_ ciclo: CicloSoftex) {
-        viewModel.abrirViagem(ciclo)
-        abrirRota(.viagem(ciclo.id))
+    private func abrir(_ viagem: ViagemObservada) {
+        // O resumo não é o modelo: a navegação continua abrindo o ciclo real,
+        // que carrega dias e gastos só na tela de detalhe.
+        if let ciclo = viewModel.ciclo(id: viagem.id) {
+            viewModel.abrirViagem(ciclo)
+        }
+        abrirRota(.viagem(viagem.id))
     }
 
     // MARK: Partes
@@ -108,12 +174,12 @@ struct ViagensView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func cartaoAgora(_ ciclo: CicloSoftex) -> some View {
-        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje)
-        let proporcao: Double = resumo.total > 0
-            ? min(max(NSDecimalNumber(decimal: resumo.gastoTotal / resumo.total).doubleValue, 0), 1) : 0
+    private func cartaoAgora(_ viagem: ViagemObservada) -> some View {
+        let estadoViagem = estadoViagemObservada(viagem, hoje: hoje)
+        let proporcao: Double = viagem.valorTotal > 0
+            ? min(max(NSDecimalNumber(decimal: viagem.gastoTotal / viagem.valorTotal).doubleValue, 0), 1) : 0
         let estado: String = {
-            switch resumo.estado {
+            switch estadoViagem {
             case .durante(let dia, let de): return "dia \(dia)/\(de)"
             case .antes(let faltam): return faltam == 1 ? "amanhã" : "em \(faltam) dias"
             case .encerrada: return "encerrada"
@@ -121,15 +187,15 @@ struct ViagensView: View {
             }
         }()
         let estadoAcessivel: String = {
-            if case .durante(let dia, let de) = resumo.estado { return "dia \(dia) de \(de)" }
+            if case .durante(let dia, let de) = estadoViagem { return "dia \(dia) de \(de)" }
             return estado
         }()
-        let gasto = "\(formatarBRLCurto(resumo.gastoTotal)) de \(formatarBRLCurto(resumo.total))"
+        let gasto = "\(formatarBRLCurto(viagem.gastoTotal)) de \(formatarBRLCurto(viagem.valorTotal))"
 
-        return Button { abrir(ciclo) } label: {
+        return Button { abrir(viagem) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(rotaCodigos(origem: origem, destino: ciclo.titulo))
+                    Text(rotaCodigos(origem: origem, destino: viagem.titulo))
                         .font(.headline)
                         .foregroundStyle(Tema.texto)
                     Spacer(minLength: Espaco.p)
@@ -138,7 +204,7 @@ struct ViagensView: View {
                         .monospacedDigit()
                         .foregroundStyle(Tema.textoFraco)
                 }
-                Text(cidadeEPeriodo(ciclo))
+                Text(cidadeEPeriodo(viagem))
                     .font(.subheadline)
                     .foregroundStyle(Tema.textoFraco)
                     .padding(.top, 2)
@@ -170,20 +236,20 @@ struct ViagensView: View {
         .buttonStyle(.plain)
         .padding(.horizontal, Espaco.g + 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(cidadeEPeriodo(ciclo)), \(estadoAcessivel). Gastou \(gasto)")
+        .accessibilityLabel("\(cidadeEPeriodo(viagem)), \(estadoAcessivel). Gastou \(gasto)")
         .accessibilityAddTraits(.isButton)
-        .contextMenu { acoes(ciclo) }
+        .contextMenu { acoes(viagem) }
     }
 
-    private func lista(_ ciclos: [CicloSoftex], futuras: Bool) -> some View {
+    private func lista(_ viagens: [ViagemObservada], futuras: Bool) -> some View {
         VStack(spacing: 0) {
-            ForEach(ciclos, id: \.id) { ciclo in
-                if ciclo.id != ciclos.first?.id {
+            ForEach(viagens, id: \.id) { viagem in
+                if viagem.id != viagens.first?.id {
                     Rectangle().fill(Tema.borda).frame(height: 0.5).padding(.leading, Espaco.g)
                 }
-                linha(ciclo, futura: futuras)
+                linha(viagem, futura: futuras)
                     .onAppear {
-                        if !futuras, ciclo.id == ciclos.last?.id { viewModel.loadMoreCiclos() }
+                        if !futuras, viagem.id == viagens.last?.id { viewModel.loadMoreCiclos() }
                     }
             }
         }
@@ -193,15 +259,15 @@ struct ViagensView: View {
     }
 
     /// Anteriores mostram o que foi gasto; próximas, o total da viagem.
-    private func linha(_ ciclo: CicloSoftex, futura: Bool) -> some View {
-        let valor = futura ? ciclo.valor_total : ciclo.gasto_total
+    private func linha(_ viagem: ViagemObservada, futura: Bool) -> some View {
+        let valor = futura ? viagem.valorTotal : viagem.gastoTotalGravado
         return HStack(alignment: .center, spacing: Espaco.m) {
-            Button { abrir(ciclo) } label: {
+            Button { abrir(viagem) } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(rotaCodigos(origem: origem, destino: ciclo.titulo))
+                    Text(rotaCodigos(origem: origem, destino: viagem.titulo))
                         .font(.headline)
                         .foregroundStyle(Tema.texto)
-                    Text(cidadeEPeriodo(ciclo))
+                    Text(cidadeEPeriodo(viagem))
                         .font(.subheadline)
                         .foregroundStyle(Tema.textoFraco)
                         .lineLimit(2)
@@ -210,7 +276,7 @@ struct ViagensView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(cidadeEPeriodo(ciclo)), \(futura ? "total de" : "gastou") \(formatarBRLCurto(valor))")
+            .accessibilityLabel("\(cidadeEPeriodo(viagem)), \(futura ? "total de" : "gastou") \(formatarBRLCurto(valor))")
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(formatarBRLCurto(valor))
@@ -219,23 +285,23 @@ struct ViagensView: View {
                     .foregroundStyle(Tema.texto)
                     .accessibilityHidden(true)
                 if !futura {
-                    Button("PDF") { abrirRota(.fecharViagem(ciclo.id)) }
+                    Button("PDF") { abrirRota(.fecharViagem(viagem.id)) }
                         .font(.subheadline)
                         .foregroundStyle(Tema.marcaTexto)
                         .buttonStyle(.plain)
-                        .accessibilityLabel("PDF de \(nomeCidade(ciclo.titulo))")
+                        .accessibilityLabel("PDF de \(nomeCidade(viagem.titulo))")
                 }
             }
         }
         .padding(.horizontal, Espaco.g)
         .padding(.vertical, Espaco.m)
-        .contextMenu { acoes(ciclo) }
+        .contextMenu { acoes(viagem) }
     }
 
     @ViewBuilder
-    private func acoes(_ ciclo: CicloSoftex) -> some View {
-        Button { abrir(ciclo) } label: { Label("Abrir viagem", systemImage: "list.bullet") }
-        Button { abrirRota(.fecharViagem(ciclo.id)) } label: { Label("Fechar viagem e PDF", systemImage: "doc.text") }
+    private func acoes(_ viagem: ViagemObservada) -> some View {
+        Button { abrir(viagem) } label: { Label("Abrir viagem", systemImage: "list.bullet") }
+        Button { abrirRota(.fecharViagem(viagem.id)) } label: { Label("Fechar viagem e PDF", systemImage: "doc.text") }
     }
 
     private var vazio: some View {

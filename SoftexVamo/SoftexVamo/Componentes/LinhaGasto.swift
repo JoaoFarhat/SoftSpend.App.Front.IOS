@@ -13,41 +13,74 @@ nonisolated func horaCurta(_ data: Date, fuso: TimeZone = .current) -> String {
 /// O apoio segue a tela aprovada: selo neutro com a categoria, ou selo de
 /// alerta "Falta a foto"; ao lado, a hora em texto fraco quando couber.
 struct LinhaGasto: View {
-    let gasto: GastosDia
+    let titulo: String
+    let valor: Decimal
+    let categoria: Categoria
+    let criadoEm: Date
+    let faltaFoto: Bool
+    let estadoEnvio: EstadoEnvio
+
+    init(gasto: GastosDia) {
+        self.init(
+            titulo: gasto.titulo,
+            valor: gasto.valor,
+            categoria: gasto.categoria,
+            criadoEm: gasto.criadoEm,
+            faltaFoto: gasto.comprovanteUrl == nil && gasto.comprovanteDataCriptografado == nil,
+            estadoEnvio: EstadoEnvio.de(gasto)
+        )
+    }
+
+    init(observado: GastoObservado) {
+        self.init(
+            titulo: observado.titulo,
+            valor: observado.valor,
+            categoria: observado.categoria,
+            criadoEm: observado.criadoEm,
+            faltaFoto: !observado.comprovantePresente,
+            estadoEnvio: observado.estadoEnvio
+        )
+    }
+
+    private init(titulo: String, valor: Decimal, categoria: Categoria, criadoEm: Date,
+                 faltaFoto: Bool, estadoEnvio: EstadoEnvio) {
+        self.titulo = titulo
+        self.valor = valor
+        self.categoria = categoria
+        self.criadoEm = criadoEm
+        self.faltaFoto = faltaFoto
+        self.estadoEnvio = estadoEnvio
+    }
 
     @ScaledMetric(relativeTo: .body) private var tamanhoIcone: CGFloat = 36
 
-    private var faltaFoto: Bool {
-        gasto.comprovanteUrl == nil && gasto.comprovanteDataCriptografado == nil
-    }
-
-    private var hora: String { horaCurta(gasto.criadoEm) }
+    private var hora: String { horaCurta(criadoEm) }
 
     private var selo: Selo {
         faltaFoto
             ? Selo(texto: "Falta a foto", estilo: .alerta)
-            : Selo(texto: gasto.categoria.localizedName, estilo: .neutro)
+            : Selo(texto: categoria.localizedName, estilo: .neutro)
     }
 
     private var rotuloAcessivel: String {
         let apoio = faltaFoto
-            ? "\(gasto.categoria.localizedName), \(hora), falta a foto"
-            : "\(gasto.categoria.localizedName), \(hora)"
-        let envio = EstadoEnvio.de(gasto).rotuloAcessivel.map { ", \($0)" } ?? ""
-        return "\(gasto.titulo), \(apoio), \(formatarBRL(gasto.valor))\(envio)"
+            ? "\(categoria.localizedName), \(hora), falta a foto"
+            : "\(categoria.localizedName), \(hora)"
+        let envio = estadoEnvio.rotuloAcessivel.map { ", \($0)" } ?? ""
+        return "\(titulo), \(apoio), \(formatarBRL(valor))\(envio)"
     }
 
     var body: some View {
         HStack(spacing: Espaco.m) {
-            IconeCategoria(gasto.categoria, tamanho: tamanhoIcone)
+            IconeCategoria(categoria, tamanho: tamanhoIcone)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(gasto.titulo)
+                    Text(titulo)
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Tema.texto)
                         .lineLimit(1)
-                    IconeEstadoEnvio(estado: EstadoEnvio.de(gasto))
+                    IconeEstadoEnvio(estado: estadoEnvio)
                 }
 
                 ViewThatFits(in: .horizontal) {
@@ -65,7 +98,7 @@ struct LinhaGasto: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            ValorMonetario(gasto.valor, simbolo: false)
+            ValorMonetario(valor, simbolo: false)
                 .font(.body)
                 .foregroundStyle(Tema.texto)
                 .layoutPriority(1)
