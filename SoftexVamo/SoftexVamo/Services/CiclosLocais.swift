@@ -5,6 +5,7 @@
 //  Consultas locais de viagens compartilhadas pelas telas e serviços.
 //
 
+import Foundation
 import SwiftData
 
 /// Leituras locais de `CicloSoftex` usadas fora da lista paginada do
