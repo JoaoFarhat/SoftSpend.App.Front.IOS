@@ -112,6 +112,10 @@ final class CiclosViewModel: ObservableObject {
     /// Liga a observação incremental das viagens no container do app. Pode ser
     /// chamada mais de uma vez (o `onAppear` do `MainView` repete); só a primeira cria.
     func configurarObservadorViagens(modelContainer: ModelContainer) {
+        // No iOS 17 o `ModelContext.didSave` não existe e os saves não passam
+        // todos por um só lugar (lançar, editar e apagar gasto, sync): sem o
+        // observador, as telas continuam lendo os modelos, sempre em dia.
+        guard #available(iOS 18.0, *) else { return }
         observadorViagensConfigurado = true
         if let observadorViagens {
             observadorViagens.comecar()
@@ -163,17 +167,9 @@ final class CiclosViewModel: ObservableObject {
 
     private func salvarLocal() {
         guard let modelContext else { return }
-        let viagensAfetadas = viagensAfetadasNaoSalvas(no: modelContext)
         do {
             try modelContext.save()
             atualizarPainelHoje()
-            if #available(iOS 18.0, *) {
-                // O `ModelContext.didSave` avisa o observador seletivamente.
-            } else {
-                // No iOS 17 esse aviso nem sempre chega; o save local, que já
-                // sabe as viagens tocadas, aciona a mesma releitura incremental.
-                observadorViagens?.remapearViagens(viagensAfetadas)
-            }
         } catch {
             showError(APIError.serverError(
                 message: "Erro ao salvar dados localmente: \(error.localizedDescription)",
@@ -181,24 +177,6 @@ final class CiclosViewModel: ObservableObject {
                 statusCode: 500
             ))
         }
-    }
-
-    /// Viagens donas dos modelos com mudança ainda não salva neste contexto.
-    /// Serve só ao fallback do iOS 17; no iOS 18 os identificadores do `didSave`
-    /// fazem esse trabalho sem depender das telas.
-    private func viagensAfetadasNaoSalvas(no contexto: ModelContext) -> Set<UUID> {
-        let modelos = contexto.insertedModelsArray + contexto.changedModelsArray + contexto.deletedModelsArray
-        var ids: Set<UUID> = []
-        for modelo in modelos {
-            if let ciclo = modelo as? CicloSoftex {
-                ids.insert(ciclo.id)
-            } else if let dia = modelo as? DiaSoftex, let ciclo = dia.ciclo {
-                ids.insert(ciclo.id)
-            } else if let gasto = modelo as? GastosDia, let ciclo = gasto.dia?.ciclo {
-                ids.insert(ciclo.id)
-            }
-        }
-        return ids
     }
 
     /// Regrava o resumo "quanto posso gastar hoje" do widget no App Group

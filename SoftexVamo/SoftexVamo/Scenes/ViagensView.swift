@@ -68,7 +68,7 @@ private nonisolated func estadoViagemObservada(_ viagem: ViagemObservada, hoje: 
         let de = (calendario.dateComponents([.day], from: ini, to: fim).day ?? 0) + 1
         return .durante(dia: dia, de: de)
     }
-    if h < ini { return .antes(faltam: calendario.dateComponents([.day], from: h, to: ini).day ?? 0) }
+    if h < ini { return .antes(diasFaltando: calendario.dateComponents([.day], from: h, to: ini).day ?? 0) }
     return .encerrada
 }
 

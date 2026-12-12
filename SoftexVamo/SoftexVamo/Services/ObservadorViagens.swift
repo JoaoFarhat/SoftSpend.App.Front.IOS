@@ -254,8 +254,8 @@ final class ObservadorViagens {
     /// Começa a ouvir o banco e dispara a leitura inicial em background.
     func comecar() {
         guard observacao == nil else { return }
-        // `ModelContext.didSave` só existe no iOS 18; no 17 as telas acionam a
-        // releitura por `remapearViagens`.
+        // `ModelContext.didSave` só existe no iOS 18 (no 17 o observador nem é
+        // criado: `configurarObservadorViagens`).
         if #available(iOS 18.0, *) {
             observacao = NotificationCenter.default.addObserver(
                 forName: ModelContext.didSave,
@@ -287,16 +287,6 @@ final class ObservadorViagens {
         Task {
             let userId = await usuarioId()
             await mapeador.remapearTudo(userId: userId)
-        }
-    }
-
-    /// Relê só viagens sabidas pela tela que salvou. É o caminho de segurança
-    /// do iOS 17, em que o `ModelContext.didSave` nem sempre é entregue.
-    func remapearViagens(_ ids: Set<UUID>) {
-        guard !ids.isEmpty else { return }
-        Task {
-            let userId = await usuarioId()
-            await mapeador.remapearViagens(ids, userId: userId)
         }
     }
 
@@ -432,24 +422,6 @@ actor MapeadorViagens {
         usuarioDaObservacao = userId
         pendentes.formUnion(mudancas)
         agendarDrenagem()
-    }
-
-    /// Caminho direto para quando o save do `ModelContext` não publica
-    /// notificação: a tela já sabe quais viagens tocaram no save.
-    func remapearViagens(_ ids: Set<UUID>, userId: String?) async {
-        guard leituraInicialConcluida, !ids.isEmpty else { return }
-        guard let userId else {
-            limparTudo()
-            await publicarSaida([], forcar: false)
-            return
-        }
-        let contexto = ModelContext(modelContainer)
-        var processou = false
-        for id in ids {
-            processou = recarregarViagem(id, no: contexto, userId: userId) || processou
-        }
-        guard processou else { return }
-        await publicarSaida(saidaAtual(), forcar: false)
     }
 
     private func agendarDrenagem() {
