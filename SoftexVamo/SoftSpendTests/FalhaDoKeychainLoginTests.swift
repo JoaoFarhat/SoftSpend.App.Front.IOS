@@ -369,6 +369,27 @@ struct FalhaDoKeychainLoginTests {
         #expect(descartadas == 3)
     }
 
+    @MainActor
+    @Test func logoutApagaResumoDoWidgetEmTodaSaida() async {
+        let auth = AuthService()
+        var apagadas = 0
+        auth.apagarResumoDoWidget = { apagadas += 1 }
+        auth.descartarTokensEmMemoria = {}
+        auth.apagarTokensDoKeychain = {}
+        auth.lerRefreshTokenParaRevogar = { nil }
+
+        auth.logout()
+        #expect(apagadas == 1)
+
+        auth.logout(revogandoNoServidor: false)
+        #expect(apagadas == 2)
+
+        auth.deletarContaNoServidor = {}
+        auth.apagarDadosLocais = { _ in }
+        await auth.deleteAccount()
+        #expect(apagadas == 3)
+    }
+
     // MARK: - §4.6: `.ilegivel` no access
 
     @Test func acessoIlegivelNaoSaiEDeslogaUmaVezSo() async throws {

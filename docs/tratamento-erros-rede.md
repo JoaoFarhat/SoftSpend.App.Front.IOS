@@ -1,0 +1,190 @@
+# Tratamento de erros de rede e retransmissão da fila (sync offline)
+
+Data: 12/12/2026. Vale para o app iOS (este repositório) e para o app Android
+(`SoftSpend.App.Android`, mesma tarefa): o Android deve se comportar igual, para o mesmo
+usuário ter o mesmo resultado nos dois aparelhos.
+
+**Como foi feito:** leitura de código (`SyncManager.swift`: `SyncActor`, `marcarFalha`,
+`calcularBackoff`, `deveEsperarSemFalhar`, `isNotFoundError`; `NetworkManager.swift`:
+`execute`, `deveRenovarToken`; `APIError.swift`) e dos docs `assinatura.md`,
+`keychain-login.md` e `revisao-sync-offline-ios.md`. Nada foi executado. Cada regra diz se é
+**HOJE** (já está no iOS) ou **PROPOSTA** (ainda não existe; vira tarefa).
+
+## 1. Princípios
+
+1. **O banco local manda.** Toda escrita vai primeiro para o banco do aparelho; a rede só
+   descarrega a fila. Erro de rede nunca apaga nem desfaz o que o usuário fez.
+2. **Reenviar nunca duplica.** Todo item tem um `client_id` gerado no aparelho; o servidor
+   devolve o item existente quando o `POST` repete (é isso que torna seguro reenviar depois de
+   uma resposta perdida). O `PUT`/`DELETE` são idempotentes por natureza.
+3. **Só falha de verdade conta tentativa.** Esperar (sem internet, limite por minuto, iPhone
+   trancado, assinatura pendente) deixa o item `pending`, sem somar tentativa e sem mensagem de
+   erro na tela.
+4. **Erro que repetir não resolve não deve ser repetido para sempre.** Ver §5 (lacuna).
+5. **Nunca mexer na sessão por erro que não é de sessão.** Só `401` renova token ou desloga.
+
+## 2. A fila
+
+- Cada item (viagem, dia, gasto, nota) tem `syncStatus` (`pending`, `syncing`, `synced`,
+  `failed`), `syncError`, `tentativas` e `proximaTentativaEm`.
+- Ordem de envio e dependência: viagem → dias (em lote por viagem, máx. 60) → gastos → notas
+  → exclusões. Item cujo pai ainda não tem `backendId` espera (`continue`), sem tentativa.
+- Uma rodada (`sync`) faz até **5 passadas**; cada passada destrava a etapa seguinte da
+  cascata. Item alterado pelo usuário durante o envio fica `pending` e entra na próxima
+  passada, sem backoff.
+- Gatilhos de uma rodada (HOJE no iOS), todos com `forcar: true`: **depois de cada alteração
+  local** (criar, editar ou apagar viagem, gasto ou nota: `CiclosViewModel.pedirEnvio`), abrir o
+  app (`SyncManager.configure`), internet voltando (`SyncManager` observa o `NetworkMonitor`), puxar
+  a lista para atualizar, gasto do atalho do Apple Pay ou da fila "sem viagem", antes de exportar ou
+  importar fatura e fim de compra de assinatura. `forcar: true` ignora `proximaTentativaEm` (então
+  qualquer edição retenta na hora os itens em backoff), mas **não** ignora o freio do 429 nem o do
+  token trancado na mesma rodada.
+- **Sem internet** (`NetworkMonitor`): a rodada não chama a API; só publica quantos itens
+  estão aguardando ("N alterações aguardando envio"). Não é falha e não gasta tentativa.
+
+## 3. Backoff exponencial (HOJE)
+
+Só para **falha real** (`marcarFalha`):
+
+```
+tentativas += 1
+espera = 60 s × min(2^tentativas, 60)      // teto 3600 s
+proximaTentativaEm = agora + espera
+```
+
+| Falha nº | 1 | 2 | 3 | 4 | 5 | 6 em diante |
+|---|---|---|---|---|---|---|
+| Espera | 2 min | 4 min | 8 min | 16 min | 32 min | 60 min |
+
+Observações:
+
+- "Base 60 s" é a unidade, mas a **primeira** espera já é 120 s (o expoente é aplicado depois
+  de somar a tentativa). O Android deve reproduzir a tabela, não só a fórmula.
+- `deveTentar` só libera o item quando `proximaTentativaEm <= agora`.
+- Sucesso zera `tentativas` e `proximaTentativaEm`. Mudança durante o envio também zera.
+- O backoff é **por item**: um gasto falhando não segura os outros.
+
+**Esperas fixas, sem backoff (HOJE):**
+
+| Situação | Item fica | Tentativa | Espera |
+|---|---|---|---|
+| `429` do limite por minuto | `pending`, `syncError = nil` | não soma | 60 s e a rodada inteira para |
+| Token trancado (iPhone bloqueado, `chaveIndisponivel`) | `pending`, `syncError = nil` | não soma | 60 s e a rodada para |
+| Chave das notas indisponível (iPhone trancado) | `pending` | não soma | 60 s (só a nota) |
+| `403 subscription_required` na viagem nova | `pending`, `syncError` = "Assinatura necessária…" | não soma | sem relógio: sobe na compra (`forcar`) |
+| Sem internet | como estava | não soma | até a rede voltar |
+
+**PROPOSTAS de ajuste do backoff (valem para iOS e Android):**
+
+- **P1 — jitter:** somar ±20% aleatório na espera, para vários aparelhos (ou vários itens da
+  mesma rodada) não baterem juntos no servidor depois de uma queda.
+- **P2 — respeitar `Retry-After`:** se o `429`/`503` trouxer o cabeçalho, usar o maior entre ele
+  e a espera da tabela (hoje o `429` é fixo em 60 s e o cabeçalho é ignorado). Depende de
+  conferir se o slowapi/nginx do servidor manda o cabeçalho; sem ele, vale o fixo.
+- **P3 — freio por rodada em `5xx`/timeout em série:** 3 falhas de rede/5xx seguidas na mesma
+  rodada indicam servidor ou rede fora; parar a rodada (como no 429) em vez de bater em cada
+  item restante e levar todos ao backoff.
+
+## 4. Códigos HTTP e erros de transporte — o que fazer
+
+Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFalha` (backoff);
+**Descartar** = apagar o item no aparelho; **Parar** = interromper a rodada.
+
+| Resposta | O que significa | Ação | Estado |
+|---|---|---|---|
+| Sem rede / `URLError` offline | sem conexão | Esperar (rodada nem sai) | HOJE |
+| Timeout (8 s comum, 90 s/300 s upload) | rede lenta ou servidor preso; **não se sabe se o servidor gravou** | Falha. Reenviar é seguro (`client_id`) | HOJE |
+| `2xx` | ok | `marcarSucesso` (se o item não mudou durante o envio) | HOJE |
+| `400` / `422` | o servidor recusou o conteúdo; repetir igual dá o mesmo erro | Falha hoje; **PROPOSTA P4** (§5) | lacuna |
+| `401` | token vencido | Renovar uma vez e reenviar; se o refresh falha de vez, deslogar. Token de outra conta: `sessaoTrocada`, sem renovar nem deslogar | HOJE |
+| `403 subscription_required` | sem assinatura | Esperar (viagem nova); sem logout; sem descarte | HOJE |
+| Outro `403` | recusa de permissão | Falha | HOJE |
+| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** (gasto/dia no POST/PUT; exclusão já feita no DELETE) | HOJE |
+| `404` sem `request_id` (`"-"`) | rota inexistente: servidor velho ou deploy quebrado, não prova que o item sumiu | Falha, nunca descartar | HOJE |
+| `409` | conflito (ex.: `email_in_use` no cadastro) | Falha hoje; **P4** | lacuna |
+| `413` / `415` | arquivo grande ou tipo não aceito (nota/foto) | Falha hoje; **P4** | lacuna |
+| `429` limite por minuto | excesso de pedidos | Esperar 60 s e **Parar** a rodada | HOJE |
+| `429 daily_ai_limit` | cota diária de IA (só libera amanhã) | Falha (não é de sync de fila; aparece na leitura por IA) | HOJE |
+| `500` / `502` / `503` / `504` | servidor ou nginx com problema | Falha com backoff (e **P3**) | HOJE (sem P3) |
+| Resposta ilegível / `unknown` | corpo inesperado | Falha | HOJE |
+| Keychain/Keystore recusa leitura de token (`chaveIndisponivel`) | aparelho trancado | Esperar 60 s e Parar; **nunca** deslogar | HOJE |
+| Login ilegível (`loginIlegivel`) | token corrompido, desbloqueio não resolve | Logout local, tela de entrada com mensagem | HOJE |
+
+Regras que valem para todas as linhas:
+
+- O **resultado** de uma chamada só vale se a conta continua a mesma (`mesmoUsuario()` antes e
+  depois de cada chamada). Troca de conta no meio: ignora a resposta, não marca nada.
+- A resposta que chega com o item já alterado pelo usuário grava o que o servidor devolveu
+  (ids, URLs), mas **não** marca `synced`.
+- Mensagem ao usuário: `syncError` guarda o texto; a tela mostra só para `failed`. Os estados
+  de espera (limite, trancado, assinatura) têm texto próprio ou nenhum — nunca "Erro".
+
+## 5. Lacuna: erro permanente em loop (PROPOSTA P4)
+
+Hoje **todo** erro que não é 401, 404-da-API, 429 por minuto ou 403 de assinatura cai em
+`marcarFalha` e é retentado **para sempre**, no máximo a cada 1 h. Isso é certo para rede,
+timeout e `5xx`, mas errado para `400`/`422`/`413`/`409` (o mesmo corpo vai dar o mesmo erro):
+o item fica para sempre `failed`, tentando de hora em hora, e o contador "N aguardando envio"
+nunca zera. Proposta, a decidir pelo produto:
+
+- Erros **de conteúdo** (`400`, `409`, `413`, `415`, `422`): depois de **3** falhas seguidas com
+  o mesmo status, o item para de ser retentado sozinho e fica `failed` **"precisa de você"**:
+  a tela mostra o motivo (já existe, via `syncError`) e um botão "Tentar de novo" (zera
+  `tentativas`) e, onde couber, "Editar" ou "Descartar". Sai da contagem de "aguardando envio"
+  e entra num aviso próprio ("N itens precisam de ajuda").
+- Erros **transitórios** (timeout, rede, `5xx`): sem teto de tentativas, mantém a espera de 1 h.
+  Tentar mais que isso não custa nada, e perder o gasto custa muito.
+- O `422` do total da viagem acima do limite (`total_da_viagem_acima_do_limite`) já tem texto
+  próprio; seria o primeiro caso da lista.
+
+## 6. Como o Android deve implementar
+
+(O Android usa Room; a fase 3 está em `docs/sync-android.md` do repositório dele.)
+
+- Os campos da fila são os mesmos (`syncStatus`, `syncError`, `tentativas`,
+  `proximaTentativaEm`, `clientId`) e a regra de backoff é **a tabela da §3**, calculada no
+  código do app, **não** pelo backoff do WorkManager (o do WorkManager é por trabalho, não por
+  item, e não conhece esperas sem tentativa). Usar o WorkManager só como gatilho (rede
+  disponível, periódico, app aberto) que chama uma `sync()` única e serializada (um só
+  trabalho em andamento por vez).
+- Os mesmos 5 estados de espera da §3 existem no Android: sem rede (`ConnectivityManager`),
+  429 por minuto, aparelho sem credencial legível (Keystore com o aparelho trancado), nota sem
+  chave, assinatura necessária. Nenhum soma tentativa.
+- O cliente HTTP deve devolver o **status** e o `request_id` ao `SyncActor` equivalente (para
+  `404` com `request_id` ≠ `404` sem), o texto do código do corpo (`subscription_required`,
+  `daily_ai_limit`, `total_da_viagem_acima_do_limite`) e o `Retry-After`, se vier. Timeouts
+  iguais aos do iOS: 8 s para JSON comum, 90 s por pedido e 300 s no total para upload.
+- `401`: renovar uma vez, com trava para só uma renovação em voo; comparar o token enviado com
+  o atual antes de renovar (troca de conta). Detalhe no AGENTS.md do iOS, seção "Troca de conta".
+
+## 7. Casos de teste (iguais nos dois apps)
+
+Com um servidor falso que devolve o status configurado e uma hora controlada:
+
+1. Falha 1 a 7 seguidas: `proximaTentativaEm` = +2, +4, +8, +16, +32, +60, +60 min.
+2. Sucesso depois de falhas zera `tentativas` e `proximaTentativaEm`.
+3. Item com `proximaTentativaEm` no futuro não é enviado; com `forcar` é.
+4. `429` por minuto: item `pending`, `tentativas` igual, `syncError` nulo, +60 s, e nenhum
+   outro pedido na mesma rodada, nem com `forcar`.
+5. `429 daily_ai_limit`: segue como falha.
+6. `404` com `request_id`: gasto/dia descartado sem pedido extra. `404` sem `request_id`:
+   falha, item preservado.
+7. `403 subscription_required` na viagem nova: `pending`, sem tentativa, sem logout; dias e
+   gastos esperam; `forcar` depois da compra sobe tudo.
+8. `5xx` e timeout: falha com backoff; reenviar o `POST` com o mesmo `client_id` não duplica.
+9. Resposta de `POST` perdida (timeout depois de o servidor gravar): a rodada seguinte não
+   cria segundo item.
+10. Sem internet: nenhuma chamada, contador de pendentes publicado.
+11. `401`: renova uma vez e reenvia; refresh recusado desloga; token de outra conta não renova
+    nem desloga.
+12. Troca de conta durante o envio: resposta ignorada, item intacto.
+13. Item editado durante o envio: grava ids do servidor, fica `pending` sem backoff, sobe na
+    passada seguinte.
+14. (se P4 for aprovada) `422` três vezes seguidas: para de retentar, mostra o motivo, sai da
+    contagem de aguardando; "Tentar de novo" zera.
+
+## 8. Decisões que não são só técnicas
+
+- **P4** muda o que o usuário vê (um estado novo "precisa de ajuda" e um botão): decidir se
+  entra agora ou depois do Android alcançar o iOS.
+- **P1 a P3** são só técnicas e baratas; podem entrar nos dois apps na mesma rodada.
