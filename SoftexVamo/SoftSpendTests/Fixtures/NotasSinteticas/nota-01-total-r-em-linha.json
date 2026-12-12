@@ -1,0 +1,100 @@
+{
+  "nome": "nota-01-total-r-em-linha",
+  "cobre": "rótulo forte total r$ com valor na mesma linha",
+  "trechos": [
+    {
+      "texto": "DANFE NFC-E",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "DOCUMENTO AUXILIAR",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.224,
+      "altura": 0.021
+    },
+    {
+      "texto": "MERCADO BOM DIA LTDA",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 20/07/2026 14:32:11",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.319,
+      "altura": 0.021
+    },
+    {
+      "texto": "CAFE TORRADO 18,50",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.224,
+      "altura": 0.021
+    },
+    {
+      "texto": "PAO DE QUEIJO 12,40",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.235,
+      "altura": 0.021
+    },
+    {
+      "texto": "SUCO 15,00",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "R$ 45,90",
+      "x": 0.72,
+      "y": 0.317,
+      "largura": 0.119,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL",
+      "x": 0.1,
+      "y": 0.321,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 45,90",
+      "x": 0.08,
+      "y": 0.351,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "DANFE NFC-E",
+    "DOCUMENTO AUXILIAR",
+    "MERCADO BOM DIA LTDA",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 20/07/2026 14:32:11",
+    "CAFE TORRADO 18,50",
+    "PAO DE QUEIJO 12,40",
+    "SUCO 15,00",
+    "TOTAL R$ 45,90",
+    "CARTAO 45,90"
+  ],
+  "gabarito": {
+    "valor": "45.90",
+    "data": "2026-07-20",
+    "loja_contem": "mercado bom dia"
+  }
+}

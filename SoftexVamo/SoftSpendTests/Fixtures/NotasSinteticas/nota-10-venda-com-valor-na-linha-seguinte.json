@@ -1,0 +1,77 @@
+{
+  "nome": "nota-10-venda-com-valor-na-linha-seguinte",
+  "cobre": "venda é rótulo fraco e o valor pode estar na linha seguinte",
+  "trechos": [
+    {
+      "texto": "LOJA UTILIDADES DO BAIRRO",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.297,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 29/07/2026 09:22",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "PANO 7,50",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.13,
+      "altura": 0.021
+    },
+    {
+      "texto": "DETERGENTE 20,00",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.203,
+      "altura": 0.021
+    },
+    {
+      "texto": "VENDA",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALOR R$ 27,50",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.182,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 27,50",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "LOJA UTILIDADES DO BAIRRO",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 29/07/2026 09:22",
+    "PANO 7,50",
+    "DETERGENTE 20,00",
+    "VENDA",
+    "VALOR R$ 27,50",
+    "CARTAO 27,50"
+  ],
+  "gabarito": {
+    "valor": "27.50",
+    "data": "2026-07-29",
+    "loja_contem": "loja utilidades do bairro"
+  }
+}
