@@ -121,21 +121,20 @@ struct CompraAguardandoViagem: Codable, Identifiable {
 
 `ComoLigarApplePayView`, aberta por uma linha **"Apple Pay (atalho)"** na seção Preferências de `PerfilView`. Curta, texto simples, estilo do `Tema`:
 
-1. Abra o app **Atalhos** → aba **Automação** → **+** → **Transação** (no iOS 26 aparece como **Carteira**).
-2. Em **Cartões**, marque só os cartões que devem gravar gasto no SoftSpend. Com **Qualquer cartão** marcado, **todas as compras entram** — inclusive as de cartões que você não quer no app.
-3. Marque **Executar imediatamente**.
-4. Toque em **Criar novo atalho**, procure **SoftSpend → Registrar gasto** e preencha: Valor = **Valor**, Estabelecimento = **Estabelecimento**, Cartão = **Cartão ou passe**. (Usar os nomes que o iOS mostra; ver §1.2.)
-5. Desligue **Notificar quando executar** (opcional, para não receber um aviso a cada compra).
-6. Pague algo com o Apple Pay e confira no app.
+Um botão **Abrir o app Atalhos** e um cartão por passo (uma ação cada):
 
-Seção **"O que esperar"**, com as limitações honestas, sem enfeite:
-- Só vale para compras pelo **Apple Pay** no iPhone ou no Apple Watch (não pega cartão físico, compra online sem Apple Pay, boleto, Pix).
-- **Pode atrasar**, e o iPhone precisa ter sido desbloqueado ao menos uma vez desde que ligou.
-- **Alguns bancos e cartões não disparam** a automação. Se a sua compra não aparecer, lance à mão ou escaneie o comprovante.
-- Só reais; compra em outra moeda é recusada com aviso.
-- O app escolhe a categoria pelo nome do local; confira e troque se precisar.
-- Os cartões que já compraram aparecem em **Perfil → Cartões do Apple Pay**, cada um com uma chave liga/desliga (§1.10). Desligado, a compra é ignorada — e os gastos já lançados ficam.
-- "Nada sai do seu iPhone para outro serviço: o gasto é gravado no app e sobe só para o servidor do SoftSpend, como qualquer gasto."
+1. **Automação** → **+**. (No iOS 27, em vez disso: criar um atalho e tocar em **Editar → Automação**; nomes ainda não conferidos em aparelho.)
+2. Escolher **Carteira** (versões antigas: **Transação**).
+3. Marcar os cartões (**Qualquer cartão** grava todas as compras).
+4. **Executar imediatamente** → **Seguinte**; desligar **Notificar quando executar** é opcional.
+5. **Criar novo atalho** → **Registrar gasto**.
+6. Nos três campos, **Entrada do Atalho** e depois Valor, Estabelecimento, Cartão ou passe. (Usar os nomes que o iOS mostra; ver §1.2.)
+7. **OK**. Testar pagando: o ▶ do Atalhos não manda os dados da compra.
+
+Seção **"Bom saber"**:
+- Só compras com Apple Pay, em reais.
+- Pode atrasar, e alguns bancos não funcionam: lançar à mão.
+- Cartões ligam e desligam em **Perfil → Cartões do Apple Pay** (§1.10).
 
 A tela fica atrás da linha de Perfil e também aparece uma vez como dica no primeiro uso do aviso da fila (opcional). Sem botão "criar automação": a Apple não permite.
 

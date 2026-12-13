@@ -9,45 +9,52 @@
 import SwiftUI
 
 struct ComoLigarApplePayView: View {
+    @Environment(\.openURL) private var abrirURL
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Pague com o Apple Pay e o SoftSpend grava o gasto sozinho, sem abrir o app. A automação é sua, no app Atalhos — o SoftSpend não cria nada por você.")
+                Text("Pague com Apple Pay e o gasto aparece sozinho.")
                     .font(.body)
                     .foregroundStyle(Tema.textoFraco)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Espaco.p)
                     .padding(.top, Espaco.p)
 
+                BotaoPrincipal("Abrir o app Atalhos") {
+                    if let atalhos = URL(string: "shortcuts://") { abrirURL(atalhos) }
+                }
+                .padding(.top, Espaco.g)
+
                 secao("Como ligar")
-                grupo {
-                    passo(1, "Abra o app **Atalhos** → aba **Automação** → **+** → **Transação** (no iOS 26 aparece como **Carteira**).")
-                    divisoria
-                    passo(2, "Em **Cartões**, marque só os cartões que devem gravar gasto no SoftSpend. Com **Qualquer cartão** marcado, **todas as compras entram** — inclusive as de cartões que você não quer no app.")
-                    divisoria
-                    passo(3, "Marque **Executar imediatamente**.")
-                    divisoria
-                    passo(4, "Toque em **Criar novo atalho**, procure **SoftSpend → Registrar gasto** e preencha: Valor = **Valor**, Estabelecimento = **Estabelecimento**, Cartão = **Cartão ou passe**.")
-                    divisoria
-                    passo(5, "Desligue **Notificar quando executar** (opcional, para não receber um aviso a cada compra).")
-                    divisoria
-                    passo(6, "Pague algo com o Apple Pay e confira no app.")
+                VStack(spacing: Espaco.p) {
+                    // No iOS 27 a automação passou a ficar dentro do atalho.
+                    if #available(iOS 27, *) {
+                        grupo {
+                            item("**iOS 27:** em vez do passo 1, crie um atalho e toque em **Editar → Automação**.")
+                        }
+                    }
+                    passo(1, "Toque em **Automação** e depois em **+**")
+                    passo(2, "Escolha **Carteira**", "Em versões antigas, se chama **Transação**.")
+                    passo(3, "Marque os cartões", "Só os que entram no SoftSpend. **Qualquer cartão** grava todas as compras.")
+                    passo(4, "Marque **Executar imediatamente** e toque em **Seguinte**", "Não quer aviso? Desligue **Notificar quando executar**.")
+                    passo(5, "Toque em **Criar novo atalho**", "Busque **Registrar gasto**, do SoftSpend.")
+                    passo(6, "Preencha os três campos", """
+                    Em cada um, escolha **Entrada do Atalho**, toque nela e escolha:
+                    Valor → **Valor**
+                    Estabelecimento → **Estabelecimento**
+                    Cartão → **Cartão ou passe**
+                    """)
+                    passo(7, "Toque em **OK**", "Para testar, pague com o Apple Pay. O botão ▶ do Atalhos não testa.")
                 }
 
-                secao("O que esperar")
+                secao("Bom saber")
                 grupo {
-                    item("Só vale para compras pelo **Apple Pay** no iPhone ou no Apple Watch (não pega cartão físico, compra online sem Apple Pay, boleto, Pix).")
+                    item("Só compras com Apple Pay, em reais.")
                     divisoria
-                    item("**Pode atrasar**, e o iPhone precisa ter sido desbloqueado ao menos uma vez desde que ligou.")
+                    item("Pode atrasar, e alguns bancos não funcionam. Faltou? Lance à mão.")
                     divisoria
-                    item("**Alguns bancos e cartões não disparam** a automação. Se a sua compra não aparecer, lance à mão ou escaneie o comprovante.")
-                    divisoria
-                    item("Só reais; compra em outra moeda é recusada com aviso.")
-                    divisoria
-                    item("O app escolhe a categoria pelo nome do local; confira e troque se precisar.")
-                    divisoria
-                    item("Os cartões que já compraram aparecem em **Perfil → Cartões do Apple Pay**, cada um com uma chave liga/desliga. Desligado, a compra é ignorada — e os gastos já lançados ficam.")
-                    divisoria
-                    item("Nada sai do seu iPhone para outro serviço: o gasto é gravado no app e sobe só para o servidor do SoftSpend, como qualquer gasto.")
+                    item("Ligue ou desligue cartões em **Perfil → Cartões do Apple Pay**.")
                 }
             }
             .padding(.horizontal, Espaco.g + 2)
@@ -80,24 +87,33 @@ struct ComoLigarApplePayView: View {
         Rectangle().fill(Tema.borda).frame(height: 0.5).padding(.leading, Espaco.g)
     }
 
-    private func passo(_ numero: Int, _ texto: LocalizedStringKey) -> some View {
-        HStack(alignment: .top, spacing: Espaco.m) {
-            Text("\(numero)")
-                .font(.footnote.weight(.bold))
-                .foregroundStyle(Tema.marcaTexto)
-                .frame(width: 22, height: 22)
-                .background(Tema.marcaFundo, in: Circle())
-                .accessibilityHidden(true)
-            Text(texto)
-                .font(.body)
-                .foregroundStyle(Tema.texto)
+    /// Um cartão por passo: a ação em destaque e, se precisar, o detalhe.
+    private func passo(_ numero: Int, _ acao: LocalizedStringKey, _ detalhe: LocalizedStringKey? = nil) -> some View {
+        grupo {
+            HStack(alignment: .top, spacing: Espaco.m) {
+                Text("\(numero)")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(Tema.marcaTexto)
+                    .frame(width: 22, height: 22)
+                    .background(Tema.marcaFundo, in: Circle())
+                    .accessibilityLabel("Passo \(numero)")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(acao)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Tema.texto)
+                    if let detalhe {
+                        Text(detalhe)
+                            .font(.subheadline)
+                            .foregroundStyle(Tema.textoFraco)
+                    }
+                }
                 .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Espaco.g)
+            .padding(.vertical, Espaco.m)
+            .accessibilityElement(children: .combine)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Espaco.g)
-        .padding(.vertical, Espaco.m)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Passo \(numero)")
     }
 
     private func item(_ texto: LocalizedStringKey) -> some View {

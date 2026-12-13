@@ -26,10 +26,13 @@ struct ConsentimentoLeituraView: View {
                     .padding(.top, 28)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("A foto ou arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura (Claude (Anthropic)) que preenche valor, local, data e categoria ou lê as compras. O comprovante continua guardado só na sua conta; a fatura não fica guardada — só as compras que você confirmar.")
+                Text("A foto ou o arquivo vai para o Claude (Anthropic), uma IA que lê os dados.")
                     .padding(.top, Espaco.m)
 
-                Text("Você pode mudar isso depois em Perfil e ajustes.")
+                Text("Da fatura, só fica o que você confirmar.")
+                    .padding(.top, Espaco.m)
+
+                Text("Dá para mudar em Perfil e ajustes.")
                     .padding(.top, Espaco.m)
             }
             .font(.body)
