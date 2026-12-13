@@ -45,6 +45,8 @@ final class CiclosViewModel: ObservableObject {
     /// injetável para os testes — produção usa `NetworkManager.shared`
     /// (padrão do `init`). Ver `Network/ListasAPI.swift`.
     private let api: ListasAPI
+    /// Cifra da nota; injetável para os testes não dependerem do Keychain.
+    private let crypto: ComprovanteCrypto
 
     /// Conectividade consultada antes de chamar a rede; injetável para os
     /// testes — produção usa `NetworkMonitor.shared.isConnected` (padrão do
@@ -103,8 +105,10 @@ final class CiclosViewModel: ObservableObject {
          estaConectado: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
          semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco },
          observarRede: Bool = true,
-         registrarFetch: (@MainActor (String) -> Void)? = nil) {
+         registrarFetch: (@MainActor (String) -> Void)? = nil,
+         crypto: ComprovanteCrypto = .shared) {
         self.api = api
+        self.crypto = crypto
         self.estaConectado = estaConectado
         self.semEspaco = semEspaco
         self.registrarFetch = registrarFetch
@@ -1309,7 +1313,7 @@ final class CiclosViewModel: ObservableObject {
         guard let gasto = encontrarGasto(id: gastoId) else {
             throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
         }
-        try gasto.gravarComprovante(imageData)
+        try gasto.gravarComprovante(imageData, crypto: crypto)
         gasto.comprovanteMime = mime
         gasto.comprovanteParaRemover = false
         gasto.syncStatus = .pending
