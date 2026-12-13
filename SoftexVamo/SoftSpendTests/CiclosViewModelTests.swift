@@ -1,6 +1,8 @@
 import Testing
 import Foundation
+import Combine
 import SwiftData
+import os
 @testable import SoftSpend
 
 @MainActor
@@ -181,6 +183,40 @@ struct CiclosViewModelTests {
         #expect(pedidos == [0, 100])
         #expect(try diasNoBanco().count == 150)
         #expect(vm.atualCiclo.dias?.count == 150)
+    }
+
+    @Test func tresPaginasDeDiasSalvamENotificamUmaVezNoFim() async throws {
+        let c = viagem(backendId: 7)
+        try ctx.save()
+        let inicio = Calendar.current.startOfDay(for: .now)
+        let diasServidor = (0..<250).map { i in
+            let dia = DiaSoftex(data: Calendar.current.date(byAdding: .day, value: i, to: inicio)!, saldo: 100)
+            dia.backendId = 1000 + i
+            dia.syncStatus = .synced
+            return dia
+        }
+        let api = FakeListasAPI(paginas: [], dias: diasServidor)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true }, observarRede: false)
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+        vm.allCiclos = [c]
+        vm.atualCiclo = c
+        let saves = OSAllocatedUnfairLock(initialState: 0)
+        vm.depoisDeSalvarLocal = { saves.withLock { $0 += 1 } }
+        let mudancas = OSAllocatedUnfairLock(initialState: 0)
+        let assinatura = vm.objectWillChange.sink { _ in
+            mudancas.withLock { $0 += 1 }
+        }
+
+        await vm.loadMoreDias(cicloId: 7)
+        assinatura.cancel()
+
+        #expect(api.diasBuscados.count == 3)
+        #expect(saves.withLock { $0 } == 1)
+        #expect(mudancas.withLock { $0 } == 1)
+        #expect(try diasNoBanco().count == 250)
+        #expect(vm.atualCiclo.dias?.count == 250)
     }
 
     /// Um dia sincronizado que sumiu do servidor deixa de aparecer; um dia

@@ -69,6 +69,8 @@ final class CiclosViewModel: ObservableObject {
         await SyncManager.shared.sync(forcar: true)
     }
 
+    var depoisDeSalvarLocal: @MainActor () -> Void = {}
+
     private var diasSkip = 0
     /// Teto do `limit` de `GET /ciclos/{id}/dias` (`le=100` no servidor).
     /// Com 100, a leitura por `skip` só tem mais de uma página em viagem com
@@ -95,11 +97,12 @@ final class CiclosViewModel: ObservableObject {
 
     init(api: ListasAPI = NetworkManager.shared,
          estaConectado: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
-         semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco }) {
+         semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco },
+         observarRede: Bool = true) {
         self.api = api
         self.estaConectado = estaConectado
         self.semEspaco = semEspaco
-        observeNetwork()
+        if observarRede { observeNetwork() }
     }
 
     deinit {
@@ -170,6 +173,7 @@ final class CiclosViewModel: ObservableObject {
         do {
             try modelContext.save()
             atualizarPainelHoje()
+            depoisDeSalvarLocal()
         } catch {
             showError(APIError.serverError(
                 message: "Erro ao salvar dados localmente: \(error.localizedDescription)",
@@ -247,30 +251,21 @@ final class CiclosViewModel: ObservableObject {
             }
             
             let userId = currentUser?.id ?? ""
-            var descriptor = FetchDescriptor<CicloSoftex>(
-                predicate: #Predicate { $0.deletadoEm == nil && $0.userId == userId },
-                sortBy: [SortDescriptor(\.criadoEm, order: .reverse)]
-            )
-            descriptor.relationshipKeyPathsForPrefetching = [\.dias]
-
-            let ciclosLocais: [CicloSoftex]
-            if let context = modelContext {
+            var ciclosLocais: [CicloSoftex] = []
+            if !append, let context = modelContext {
+                var descriptor = FetchDescriptor<CicloSoftex>(
+                    predicate: #Predicate { $0.deletadoEm == nil && $0.userId == userId },
+                    sortBy: [SortDescriptor(\.criadoEm, order: .reverse)]
+                )
+                descriptor.relationshipKeyPathsForPrefetching = [\.dias]
                 ciclosLocais = (try? context.fetch(descriptor)) ?? []
-            } else {
-                ciclosLocais = []
             }
-            
+
             if !ciclosLocais.isEmpty {
-                if !append {
-                    self.allCiclos = ciclosLocais
-                    let inicio = cicloDoInicio(ciclosLocais, hoje: .now) ?? ciclosLocais[0]
-                    self.atualCiclo = inicio
-                    self.index = ciclosLocais.firstIndex(where: { $0.id == inicio.id }) ?? 0
-                } else {
-                    let idsExistentes = Set(self.allCiclos.map { $0.id })
-                    let novos = ciclosLocais.filter { !idsExistentes.contains($0.id) }
-                    self.allCiclos.append(contentsOf: novos)
-                }
+                self.allCiclos = ciclosLocais
+                let inicio = cicloDoInicio(ciclosLocais, hoje: .now) ?? ciclosLocais[0]
+                self.atualCiclo = inicio
+                self.index = ciclosLocais.firstIndex(where: { $0.id == inicio.id }) ?? 0
                 self.isLoading = false
             }
 
@@ -297,21 +292,15 @@ final class CiclosViewModel: ObservableObject {
 
                 // Lido antes: depois do delete, o `atualCiclo` pode ser um objeto apagado.
                 let idAberto = self.atualCiclo.id
-                let removidos = registrarPaginaDeCiclos(ciclos, antesDe: antesDeDaPagina, limit: limit)
+                let pagina = registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDeDaPagina, limit: limit)
+                let removidos = pagina.removidos
 
                 salvarLocal()
-                
-                let ciclosAtualizados: [CicloSoftex]
-                if let context = modelContext {
-                    ciclosAtualizados = (try? context.fetch(descriptor)) ?? []
-                } else {
-                    ciclosAtualizados = []
-                }
-                
+                mesclarCiclosNaLista(upsertados: pagina.upsertados, removidos: removidos, userId: userId)
+
                 if !append {
-                    self.allCiclos = ciclosAtualizados
                     self.index = 0
-                    
+
                     if let inicio = self.cicloInicio ?? self.allCiclos.first {
                         self.atualCiclo = inicio
                         self.index = self.allCiclos.firstIndex(where: { $0.id == inicio.id }) ?? 0
@@ -319,7 +308,6 @@ final class CiclosViewModel: ObservableObject {
                         self.atualCiclo = CicloSoftex.vazio
                     }
                 } else {
-                    self.allCiclos = ciclosAtualizados
                     // A viagem aberta foi apagada em outro aparelho (T5): abre a do início.
                     if removidos.contains(idAberto) {
                         if let inicio = self.cicloInicio ?? self.allCiclos.first {
@@ -358,7 +346,6 @@ final class CiclosViewModel: ObservableObject {
                     self.atualCiclo = CicloSoftex.vazio
                 }
 
-                atualizarPainelHoje()
                 isLoading = false
                 hasLoadedOnce = true
 
@@ -408,24 +395,48 @@ final class CiclosViewModel: ObservableObject {
     /// Interno para os testes.
     @discardableResult
     func registrarPaginaDeCiclos(_ ciclos: [CicloSoftex], antesDe: Int?, limit: Int) -> Set<UUID> {
+        let pagina = registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDe, limit: limit)
+        if !pagina.removidos.isEmpty { salvarLocal() }
+        return pagina.removidos
+    }
+
+    private func registrarPaginaDeCiclosDetalhada(
+        _ ciclos: [CicloSoftex], antesDe: Int?, limit: Int
+    ) -> (removidos: Set<UUID>, upsertados: [CicloSoftex]) {
         let ids = ciclos.compactMap(\.backendId)
+        var upsertados: [CicloSoftex] = []
         for ciclo in ciclos {
-            salvarOuAtualizarCicloLocal(ciclo)
+            if modelContext != nil, let salvo = salvarOuAtualizarCicloLocal(ciclo) {
+                upsertados.append(salvo)
+            }
         }
         // Página fora de ordem (outra pulada por falha, cancelamento ou offline):
         // a leitura não serve mais para apagar nada até recomeçar do zero.
         guard var leitura = leituraDeCiclos, leitura.antesDe == antesDe else {
             leituraDeCiclos = nil
-            return []
+            return ([], upsertados)
         }
         leitura.vistos.formUnion(ids)
         leitura.antesDe = ids.min()
         guard ciclos.count < limit else {
             leituraDeCiclos = leitura
-            return []
+            return ([], upsertados)
         }
         leituraDeCiclos = nil
-        return removerCiclosSumidos(candidatos: leitura.candidatos, mantendo: leitura.vistos)
+        let removidos = removerCiclosSumidos(candidatos: leitura.candidatos, mantendo: leitura.vistos)
+        return (removidos, upsertados)
+    }
+
+    private func mesclarCiclosNaLista(upsertados: [CicloSoftex], removidos: Set<UUID>, userId: String) {
+        var porId = Dictionary(
+            allCiclos.filter { $0.deletadoEm == nil && $0.userId == userId }.map { ($0.id, $0) },
+            uniquingKeysWith: { atual, _ in atual }
+        )
+        for ciclo in upsertados where ciclo.deletadoEm == nil && ciclo.userId == userId {
+            porId[ciclo.id] = ciclo
+        }
+        for id in removidos { porId.removeValue(forKey: id) }
+        allCiclos = porId.values.sorted { $0.criadoEm > $1.criadoEm }
     }
 
     private func ciclosLocaisDoUsuario() -> [CicloSoftex] {
@@ -445,7 +456,6 @@ final class CiclosViewModel: ObservableObject {
         guard !sumidos.isEmpty else { return [] }
         let removidos = Set(sumidos.map(\.id))
         for ciclo in sumidos { modelContext?.delete(ciclo) }
-        salvarLocal()
         return removidos
     }
 
@@ -512,8 +522,8 @@ final class CiclosViewModel: ObservableObject {
         salvarLocal()
     }
     
-    /// Mostra os dias locais do `atualCiclo` e busca no servidor todas as
-    /// páginas de dias (viagens com mais de `diasLimit` dias inclusive).
+    /// Busca no servidor todas as páginas de dias (viagens com mais de
+    /// `diasLimit` dias inclusive); sem conexão, mostra os dias locais.
     func loadMoreDias(cicloId: Int) async {
         guard estaConectado() else {
             carregarDiasLocais()
@@ -532,7 +542,6 @@ final class CiclosViewModel: ObservableObject {
         buscar: @escaping @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
     ) async {
         guard !Task.isCancelled else { return }
-        carregarDiasLocais()
 
         loadMoreDiasTask?.cancel()
         let ciclo = atualCiclo
@@ -546,7 +555,14 @@ final class CiclosViewModel: ObservableObject {
         let gastosSincronizadosAntes = idsDeGastosSincronizados(de: ciclo)
         let tarefa = Task {
             isLoadingDias = true
-            defer { isLoadingDias = false }
+            var precisaSalvar = false
+            defer {
+                isLoadingDias = false
+                if precisaSalvar {
+                    salvarLocal()
+                    if atualCiclo.id == ciclo.id { carregarDiasLocais() }
+                }
+            }
             var skip = 0
             var idsServidor = Set<Int>()
             var idsGastosServidor = Set<Int>()
@@ -564,8 +580,7 @@ final class CiclosViewModel: ObservableObject {
                         salvarOuAtualizarDiaLocal(dia, no: ciclo)
                     }
                     skip += dias.count
-                    salvarLocal()
-                    carregarDiasLocais()
+                    precisaSalvar = true
                     if dias.count < limite {
                         listaCompleta = true
                         break
@@ -625,7 +640,7 @@ final class CiclosViewModel: ObservableObject {
     /// - Dia: só sai se todos os gastos dele também sumiram (o delete em cascata
     ///   nunca leva um gasto que ainda existe ou que tem alteração local).
     /// Nada com alteração local (`pending`/`failed`/`deletadoEm`) é apagado.
-    /// Tudo é decidido antes do primeiro delete e salvo uma vez só.
+    /// Tudo é decidido antes do primeiro delete; o chamador salva uma vez só.
     private func removerSumidos(de ciclo: CicloSoftex, dias: Candidatos, gastos: Candidatos) {
         let todosOsDias = ciclo.dias ?? []
         let gastosSumidos = todosOsDias.flatMap(\.gastos).filter {
@@ -644,8 +659,6 @@ final class CiclosViewModel: ObservableObject {
             modelContext?.delete(gasto)
         }
         for dia in diasSumidos { modelContext?.delete(dia) }
-        salvarLocal()
-        carregarDiasLocais()
     }
 
     /// Viagem mostrada no início: a que contém hoje, senão a próxima, senão a última encerrada.
