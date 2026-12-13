@@ -60,6 +60,15 @@ enum PainelHojeApp {
                   userId: userId, hoje: hoje, defaults: defaults, calendario: calendario)
     }
 
+    /// A chave "Bloquear o app" mudou: regrava (ligado, apaga o resumo;
+    /// desligado, monta de novo com as viagens do banco) e recarrega o widget
+    /// sempre — o conteúdo dele depende da chave mesmo sem resumo gravado.
+    static func bloqueioMudou(contexto: ModelContext, userId: String,
+                              defaults: UserDefaults? = nil) {
+        atualizar(contexto: contexto, userId: userId, defaults: defaults)
+        recarregarWidget()
+    }
+
     /// Apaga o resumo e avisa o widget quando havia algo gravado. Usado no
     /// logout e na exclusão de conta, para o painel não continuar mostrando
     /// os gastos da conta que saiu.
@@ -81,7 +90,12 @@ enum PainelHojeApp {
                           defaults: UserDefaults? = nil, calendario: Calendar = .current) -> Bool {
         let destino = defaults ?? userDefaults
         let mudou: Bool
-        if let painel = montar(ciclos: ciclos, userId: userId, hoje: hoje, calendario: calendario) {
+        // Com "Bloquear o app" ligado nenhum valor da viagem sai do app: o
+        // resumo é apagado e o widget mostra só "Abra o app para ver"
+        // (`PainelHoje.conteudoDoWidget`; docs/bloqueio-do-app.md).
+        if PainelHoje.bloqueioAtivo(em: destino) {
+            mudou = PainelHoje.apagar(em: destino)
+        } else if let painel = montar(ciclos: ciclos, userId: userId, hoje: hoje, calendario: calendario) {
             mudou = PainelHoje.gravar(painel, em: destino)
         } else {
             mudou = PainelHoje.apagar(em: destino)
