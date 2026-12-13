@@ -3,7 +3,7 @@ import Foundation
 
 /// API de listas falsa para testar o `CiclosViewModel` sem rede: devolve as
 /// páginas de viagens configuradas na ordem das chamadas, grava o `antes_de`
-/// de cada uma e responde `fetchDias` com a lista configurada.
+/// de cada uma e fatia os dias configurados como um servidor paginado.
 nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
 
     private let lock = NSLock()
@@ -40,6 +40,7 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
         _diasBuscados.append(cicloId)
         let dias = _dias
         lock.unlock()
-        return dias
+        guard skip < dias.count else { return [] }
+        return Array(dias[skip..<min(skip + limit, dias.count)])
     }
 }
