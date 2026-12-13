@@ -217,7 +217,7 @@ struct RedefinirSenhaTests {
         for _ in 1...5 { await vm.redefinir() }
 
         #expect(vm.bloqueado)
-        #expect(vm.erro == "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 24 horas.")
+        #expect(vm.erro == "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 1 hora.")
         #expect(vm.erro == RedefinirSenhaViewModel.Texto.bloqueado)
         #expect(!vm.codigoRecusado)
         #expect(!vm.podeReenviar)
