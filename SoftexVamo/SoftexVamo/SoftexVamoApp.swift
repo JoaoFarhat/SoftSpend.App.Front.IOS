@@ -15,6 +15,9 @@ struct SoftexVamoApp: App {
     @StateObject var authService = AuthService.shared
     @StateObject private var networkMonitor = NetworkMonitor.shared
     @StateObject var errorManager = ErrorManager()
+    /// Bloqueio do app (docs/bloqueio-do-app.md): a cortina é uma janela
+    /// própria por cima da cena (`CortinaNaCena`), ligada pelo próprio bloqueio.
+    @StateObject private var bloqueio = BloqueioDoApp.shared
     /// Tema de Perfil e ajustes (Automático segue o iPhone).
     @AppStorage(PreferenciaTema.chave) private var tema: PreferenciaTema = .automatico
     @Environment(\.scenePhase) private var scenePhase
@@ -90,6 +93,12 @@ struct SoftexVamoApp: App {
                     Task { await AssinaturaViewModel.shared.voltouAoPrimeiroPlano() }
                 }
             }
+            // Bloqueio do app: `initial` porque a primeira abertura (a fase
+            // inicial) é a partida a frio, que tranca com sessão. Ativa =
+            // volta à frente; segundo plano = saída (conta os 30 s).
+            .onChange(of: scenePhase, initial: true) { _, fase in
+                bloqueio.mudouFase(fase)
+            }
         }
         .modelContainer(modelContainer)
     }
@@ -111,6 +120,13 @@ struct SoftexVamoApp: App {
             if BancoLocal.semEspacoNoDisco {
                 avisoSemEspaco
             }
+        }
+        // iPhone sem código: o pedido respondeu "sem trava" e o bloqueio
+        // desligou para a pessoa não ficar presa fora do app.
+        .alert("Bloqueio desligado", isPresented: $bloqueio.avisoSemTrava) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(BloqueioDoApp.mensagemSemTrava)
         }
         .environmentObject(authService)
         .environmentObject(errorManager)
