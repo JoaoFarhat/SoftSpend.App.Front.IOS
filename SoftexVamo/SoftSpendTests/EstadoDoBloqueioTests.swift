@@ -14,9 +14,15 @@ struct EstadoDoBloqueioTests {
         MaquinaDoBloqueio.transicao(estado, evento, podeTrancar: podeTrancar)
     }
 
-    private func pedindo(_ id: Int64 = 1, _ origem: OrigemDoPedido,
+    private func pedindo(_ id: Int64, _ origem: OrigemDoPedido,
                          _ parada: ParadaNoPedido? = nil) -> EstadoDoBloqueio {
         .pedindo(id: id, origem: origem, parada: parada)
+    }
+
+    /// Sem `id`, o pedido 1. Não dá para ser valor padrão do primeiro parâmetro:
+    /// sem rótulo, o Swift casaria `.livre` com o `id`.
+    private func pedindo(_ origem: OrigemDoPedido, _ parada: ParadaNoPedido? = nil) -> EstadoDoBloqueio {
+        pedindo(1, origem, parada)
     }
 
     // MARK: Comecou
