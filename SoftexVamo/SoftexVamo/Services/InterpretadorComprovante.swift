@@ -2,13 +2,13 @@
 
 import Foundation
 
-nonisolated struct DiaMesAno: Equatable {
+nonisolated struct DiaMesAno: Equatable, Sendable {
     var ano: Int
     var mes: Int
     var dia: Int
 }
 
-struct GastoLocalExtraido {
+nonisolated struct GastoLocalExtraido: Sendable {
     var titulo: String?
     var valor: Decimal?
     var data: DiaMesAno?
@@ -19,7 +19,7 @@ struct GastoLocalExtraido {
     }
 }
 
-enum InterpretadorComprovante {
+nonisolated enum InterpretadorComprovante {
 
     private struct CandidatoTotal {
         var valor: Decimal

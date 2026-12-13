@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Fluxo de lançamento
 
@@ -145,6 +146,10 @@ struct ConfirmarGastoView: View {
     @State private var opcoesComprovante = false
     /// Foto anexada antes de o usuário responder sobre a leitura automática (tela 8 em folha).
     @State private var fotoAguardandoConsentimento: ResultadoComprovante?
+#if DEBUG
+    @State private var copiandoLeitura = false
+    @State private var avisoCopiaLeitura: String?
+#endif
 
     @ScaledMetric(relativeTo: .largeTitle) private var tamanhoValor: CGFloat = 38
     @ScaledMetric(relativeTo: .body) private var larguraMiniatura: CGFloat = 52
@@ -157,6 +162,9 @@ struct ConfirmarGastoView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Espaco.m) {
                     cabecalho
+#if DEBUG
+                    botaoCopiarLeitura
+#endif
                     if let erroValor = rascunho.erroValor {
                         Text(erroValor)
                             .font(.footnote)
@@ -475,6 +483,78 @@ struct ConfirmarGastoView: View {
             .padding(.top, Espaco.p)
         }
     }
+
+#if DEBUG
+    @ViewBuilder
+    private var botaoCopiarLeitura: some View {
+        if rascunho.imagem != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    copiarLeituraParaAreaDeTransferencia()
+                } label: {
+                    HStack(spacing: 6) {
+                        if copiandoLeitura {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text("Copiar leitura (JSON)")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Tema.marcaTexto)
+                    .padding(.horizontal, Espaco.m)
+                    .padding(.vertical, Espaco.p)
+                    .background(Tema.marcaFundo, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(copiandoLeitura)
+                .accessibilityHint("Copia os trechos do OCR para montar uma fixture local de nota real")
+
+                if let avisoCopiaLeitura {
+                    Text(avisoCopiaLeitura)
+                        .font(.caption)
+                        .foregroundStyle(Tema.textoFraco)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func copiarLeituraParaAreaDeTransferencia() {
+        guard let imagem = rascunho.imagem, !copiandoLeitura else { return }
+        copiandoLeitura = true
+        avisoCopiaLeitura = nil
+
+        Task {
+            let leitura = await ComprovanteOCRLocal.lerCompleto(de: imagem)
+            guard !leitura.trechos.isEmpty else {
+                avisoCopiaLeitura = "A leitura no aparelho não encontrou texto para copiar."
+                copiandoLeitura = false
+                return
+            }
+
+            let valorGabarito = rascunho.valor > 0 ? rascunho.valor : leitura.extraido.valor
+            let lojaGabarito = leitura.extraido.titulo ?? rascunho.titulo
+
+            do {
+                let nome = LeituraNotaJSON.nomeSugerido()
+                let json = try LeituraNotaJSON.json(
+                    nome: nome,
+                    trechos: leitura.trechos,
+                    linhas: leitura.linhas,
+                    valor: valorGabarito,
+                    data: leitura.extraido.data,
+                    lojaContem: lojaGabarito
+                )
+                UIPasteboard.general.string = json
+                avisoCopiaLeitura = valorGabarito == nil
+                    ? "JSON copiado sem valor no gabarito; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e complete o gabarito."
+                    : "JSON copiado; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e revise o gabarito."
+            } catch {
+                avisoCopiaLeitura = "Não foi possível montar o JSON da leitura."
+            }
+            copiandoLeitura = false
+        }
+    }
+#endif
 
     // MARK: Salvar
 
