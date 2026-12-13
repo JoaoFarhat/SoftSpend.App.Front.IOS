@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import LocalAuthentication
 import SwiftData
+import SwiftUI
 @testable import SoftSpend
 
 /// `Services/BloqueioDoApp.swift`: as fases da cena e os pedidos ao sistema
