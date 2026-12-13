@@ -12,6 +12,7 @@ import Combine
 import Foundation
 import LocalAuthentication
 import os
+import SwiftData
 import SwiftUI
 
 /// O resultado de um pedido de desbloqueio ao sistema (`Biometria`).
