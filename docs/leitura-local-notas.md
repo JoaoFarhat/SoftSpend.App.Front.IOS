@@ -110,7 +110,7 @@ A que mais importa é **errou** do valor: meta **0 regressões** em relação à
 
 Dois conjuntos:
 
-1. **Sintético, no repositório (CI):** `SoftSpendTests/Fixtures/NotasSinteticas/*.json`, escritas à mão, 20 casos cobrindo cada regra das §3–§5 (nota com troco, tributos aproximados, "valor pago" de dinheiro, total sem rótulo repetido, cabeçalho de NFC-e, trechos fora de ordem, data de validade, etc.). Os mesmos JSON vão para o Android (§8) — contrato único.
+1. **Sintético, no repositório (CI):** `SoftSpendTests/Fixtures/NotasSinteticas/*.json`, escritas à mão, 24 casos cobrindo cada regra das §3–§5 (nota com troco, tributos aproximados, "valor pago" de dinheiro, total sem rótulo repetido, cabeçalho de NFC-e, trechos fora de ordem, data de validade, etc.). Os mesmos JSON vão para o Android (§8) — contrato único.
 2. **Real, só local (nunca no CI):** `MedidaNotasReaisTests` (e equivalente no Android) lê a pasta indicada pela variável de ambiente `SOFTSPEND_NOTAS_DIR`; sem a variável, o teste é pulado. Cada nota é um `.json` (trechos + gabarito) que o app em **DEBUG** gera pelo botão "Copiar leitura (JSON)" (`#if DEBUG`, não existe no app da loja). O teste imprime só **contagens e o nome do arquivo** dos que erraram — nunca o texto da nota.
 
 Ordem obrigatória: primeiro rodar o conjunto sintético e o real com o código **atual** (linha de base, registrada no PR), depois com o novo.

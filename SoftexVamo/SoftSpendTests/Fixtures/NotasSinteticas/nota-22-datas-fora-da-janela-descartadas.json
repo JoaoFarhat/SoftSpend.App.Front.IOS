@@ -1,0 +1,141 @@
+{
+  "nome": "nota-22-datas-fora-da-janela-descartadas",
+  "cobre": "validade, vencimento, fabricação, data inválida, antiga e futura são descartadas",
+  "trechos": [
+    {
+      "texto": "MERCADO DATA SEGURA",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.253,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.281,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALIDADE 19/07/2026",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.253,
+      "altura": 0.021
+    },
+    {
+      "texto": "VAL. 18/07/2026",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.225,
+      "altura": 0.021
+    },
+    {
+      "texto": "VENCIMENTO 17/07/2026",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.267,
+      "altura": 0.021
+    },
+    {
+      "texto": "VENC. 16/07/2026",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.232,
+      "altura": 0.021
+    },
+    {
+      "texto": "FABRICACAO 15/07/2026",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.267,
+      "altura": 0.021
+    },
+    {
+      "texto": "FAB. 14/07/2026",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.225,
+      "altura": 0.021
+    },
+    {
+      "texto": "31/02/2026",
+      "x": 0.08,
+      "y": 0.317,
+      "largura": 0.19,
+      "altura": 0.021
+    },
+    {
+      "texto": "09/08/2000",
+      "x": 0.08,
+      "y": 0.351,
+      "largura": 0.19,
+      "altura": 0.021
+    },
+    {
+      "texto": "12/08/2099",
+      "x": 0.08,
+      "y": 0.385,
+      "largura": 0.19,
+      "altura": 0.021
+    },
+    {
+      "texto": "20/07/2026",
+      "x": 0.08,
+      "y": 0.419,
+      "largura": 0.19,
+      "altura": 0.021
+    },
+    {
+      "texto": "CAFE 12,50",
+      "x": 0.08,
+      "y": 0.453,
+      "largura": 0.19,
+      "altura": 0.021
+    },
+    {
+      "texto": "PAO 10,00",
+      "x": 0.08,
+      "y": 0.487,
+      "largura": 0.183,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL R$ 22,50",
+      "x": 0.08,
+      "y": 0.521,
+      "largura": 0.218,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 22,50",
+      "x": 0.08,
+      "y": 0.555,
+      "largura": 0.204,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "MERCADO DATA SEGURA",
+    "CNPJ 00.000.000/0001-00",
+    "VALIDADE 19/07/2026",
+    "VAL. 18/07/2026",
+    "VENCIMENTO 17/07/2026",
+    "VENC. 16/07/2026",
+    "FABRICACAO 15/07/2026",
+    "FAB. 14/07/2026",
+    "31/02/2026",
+    "09/08/2000",
+    "12/08/2099",
+    "20/07/2026",
+    "CAFE 12,50",
+    "PAO 10,00",
+    "TOTAL R$ 22,50",
+    "CARTAO 22,50"
+  ],
+  "gabarito": {
+    "valor": "22.50",
+    "data": "2026-07-20",
+    "loja_contem": "mercado data segura"
+  }
+}

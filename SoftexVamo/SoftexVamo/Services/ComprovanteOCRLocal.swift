@@ -7,17 +7,32 @@ import Foundation
 import UIKit
 import Vision
 
-enum ComprovanteOCRLocal {
+nonisolated struct LeituraLocalComprovante: Sendable {
+    var extraido: GastoLocalExtraido
+    var trechos: [TrechoOCR]
+    var linhas: [String]
+}
+
+nonisolated enum ComprovanteOCRLocal {
 
     static func extrair(de image: UIImage) async -> GastoLocalExtraido {
-        guard let linhas = await reconhecerTexto(em: image) else {
-            return GastoLocalExtraido()
-        }
-
-        return InterpretadorComprovante.interpretar(linhas: linhas)
+        await lerCompleto(de: image).extraido
     }
 
-    private static func reconhecerTexto(em image: UIImage) async -> [String]? {
+    static func lerCompleto(de image: UIImage) async -> LeituraLocalComprovante {
+        guard let trechos = await reconhecerTrechos(em: image) else {
+            return LeituraLocalComprovante(extraido: GastoLocalExtraido(), trechos: [], linhas: [])
+        }
+
+        let linhas = AgrupadorDeLinhas.agrupar(trechos)
+        return LeituraLocalComprovante(
+            extraido: InterpretadorComprovante.interpretar(linhas: linhas),
+            trechos: trechos,
+            linhas: linhas
+        )
+    }
+
+    private static func reconhecerTrechos(em image: UIImage) async -> [TrechoOCR]? {
         guard let cgImage = image.cgImage else { return nil }
 
         return await withCheckedContinuation { continuation in
@@ -37,7 +52,7 @@ enum ComprovanteOCRLocal {
                     )
                 }
 
-                continuation.resume(returning: AgrupadorDeLinhas.agrupar(trechos))
+                continuation.resume(returning: trechos)
             }
 
             request.recognitionLevel = .accurate

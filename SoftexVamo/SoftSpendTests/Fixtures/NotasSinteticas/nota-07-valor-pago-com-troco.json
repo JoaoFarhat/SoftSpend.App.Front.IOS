@@ -1,0 +1,77 @@
+{
+  "nome": "nota-07-valor-pago-com-troco",
+  "cobre": "valor pago com troco é dinheiro entregue; um rótulo conciliado vence",
+  "trechos": [
+    {
+      "texto": "LOJA PEIXE FRESCO",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.214,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 26/07/2026 12:10",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "PEIXE 55,00",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "TEMPERO 5,00",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "VENDA 60,00",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALOR PAGO 100,00",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.214,
+      "altura": 0.021
+    },
+    {
+      "texto": "TROCO 40,00",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.151,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "LOJA PEIXE FRESCO",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 26/07/2026 12:10",
+    "PEIXE 55,00",
+    "TEMPERO 5,00",
+    "VENDA 60,00",
+    "VALOR PAGO 100,00",
+    "TROCO 40,00"
+  ],
+  "gabarito": {
+    "valor": "60.00",
+    "data": "2026-07-26",
+    "loja_contem": "loja peixe fresco"
+  }
+}

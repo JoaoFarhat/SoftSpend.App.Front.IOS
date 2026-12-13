@@ -8,7 +8,7 @@ import Foundation
 /// Trecho reconhecido pelo OCR, já normalizado para a origem no topo da
 /// imagem (`y` cresce para baixo). É a fronteira pura entre Vision/ML Kit e a
 /// montagem das linhas do comprovante.
-nonisolated struct TrechoOCR: Equatable {
+nonisolated struct TrechoOCR: Equatable, Codable, Sendable {
     var texto: String
     var x: Double       // borda esquerda, 0...1
     var y: Double       // borda de cima, 0...1, cresce para baixo

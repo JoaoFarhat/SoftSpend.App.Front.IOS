@@ -1,0 +1,84 @@
+{
+  "nome": "nota-20-reconciliacao-com-valor-solto",
+  "cobre": "se o rótulo escolhido é o dinheiro entregue, dinheiro menos troco achado na nota vence",
+  "trechos": [
+    {
+      "texto": "PADARIA TRIGO LEVE",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.224,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 08/08/2026 07:35",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "PAO 50,00",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.13,
+      "altura": 0.021
+    },
+    {
+      "texto": "BOLO 36,80",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "86,80",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "100,00",
+      "x": 0.74,
+      "y": 0.249,
+      "largura": 0.098,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALOR PAGO",
+      "x": 0.1,
+      "y": 0.253,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "TROCO 13,20",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.151,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "PADARIA TRIGO LEVE",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 08/08/2026 07:35",
+    "PAO 50,00",
+    "BOLO 36,80",
+    "86,80",
+    "VALOR PAGO 100,00",
+    "TROCO 13,20"
+  ],
+  "gabarito": {
+    "valor": "86.80",
+    "data": "2026-08-08",
+    "loja_contem": "padaria trigo leve"
+  }
+}
