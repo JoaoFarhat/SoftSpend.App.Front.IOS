@@ -58,6 +58,10 @@ final class CiclosViewModel: ObservableObject {
     /// decide se a escrita manual pode acontecer (`garantirGravavel`).
     private let semEspaco: @MainActor () -> Bool
 
+    /// Recebe o nome do modelo antes de cada fetch feito pelo ViewModel;
+    /// injetável para o teste de desempenho contar as leituras. Produção usa `nil`.
+    private let registrarFetch: (@MainActor (String) -> Void)?
+
     /// Pedido de envio disparado depois de cada alteração local (criar,
     /// editar ou apagar viagem, gasto ou comprovante); injetável para os
     /// testes — produção usa `SyncManager.shared` (padrão, como o
@@ -95,10 +99,12 @@ final class CiclosViewModel: ObservableObject {
 
     init(api: ListasAPI = NetworkManager.shared,
          estaConectado: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
-         semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco }) {
+         semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco },
+         registrarFetch: (@MainActor (String) -> Void)? = nil) {
         self.api = api
         self.estaConectado = estaConectado
         self.semEspaco = semEspaco
+        self.registrarFetch = registrarFetch
         observeNetwork()
     }
 
@@ -179,6 +185,14 @@ final class CiclosViewModel: ObservableObject {
         }
     }
 
+    /// Único caminho de fetch do ViewModel: além de centralizar a ausência de
+    /// `modelContext`, avisa o contador injetado pelos testes de desempenho.
+    private func executarFetch<T: PersistentModel>(_ descriptor: FetchDescriptor<T>) throws -> [T] {
+        registrarFetch?(String(describing: T.self))
+        guard let modelContext else { return [] }
+        return try modelContext.fetch(descriptor)
+    }
+
     /// Regrava o resumo "quanto posso gastar hoje" do widget no App Group
     /// (`PainelHojeApp.atualizar`), com as viagens vivas do usuário lidas do
     /// banco — `allCiclos` pode estar atrasada em relação ao save.
@@ -253,12 +267,7 @@ final class CiclosViewModel: ObservableObject {
             )
             descriptor.relationshipKeyPathsForPrefetching = [\.dias]
 
-            let ciclosLocais: [CicloSoftex]
-            if let context = modelContext {
-                ciclosLocais = (try? context.fetch(descriptor)) ?? []
-            } else {
-                ciclosLocais = []
-            }
+            let ciclosLocais: [CicloSoftex] = (try? executarFetch(descriptor)) ?? []
             
             if !ciclosLocais.isEmpty {
                 if !append {
@@ -301,12 +310,7 @@ final class CiclosViewModel: ObservableObject {
 
                 salvarLocal()
                 
-                let ciclosAtualizados: [CicloSoftex]
-                if let context = modelContext {
-                    ciclosAtualizados = (try? context.fetch(descriptor)) ?? []
-                } else {
-                    ciclosAtualizados = []
-                }
+                let ciclosAtualizados: [CicloSoftex] = (try? executarFetch(descriptor)) ?? []
                 
                 if !append {
                     self.allCiclos = ciclosAtualizados
@@ -429,8 +433,8 @@ final class CiclosViewModel: ObservableObject {
     }
 
     private func ciclosLocaisDoUsuario() -> [CicloSoftex] {
-        guard let modelContext else { return [] }
-        return CiclosLocais.vivos(userId: currentUser?.id ?? "", em: modelContext)
+        let descriptor = CiclosLocais.descritorVivos(userId: currentUser?.id ?? "")
+        return (try? executarFetch(descriptor)) ?? []
     }
 
     /// Ciclo sincronizado antes da leitura e ausente da lista completa foi apagado
@@ -458,7 +462,7 @@ final class CiclosViewModel: ObservableObject {
         )
         let todos: [CicloSoftex]
         do {
-            todos = try context.fetch(descriptor)
+            todos = try executarFetch(descriptor)
         } catch {
             showError(APIError.serverError(
                 message: "Deduplicação: falha ao buscar ciclos: \(error.localizedDescription)",
@@ -556,16 +560,19 @@ final class CiclosViewModel: ObservableObject {
                 for _ in 0..<100 {
                     let dias = try await buscar(skip, limite)
                     guard !Task.isCancelled, atualCiclo.id == ciclo.id else { return }
-                    for dia in dias {
-                        if let id = dia.backendId { idsServidor.insert(id) }
-                        // `GET /dias` traz todos os gastos de cada dia (joinedload).
-                        // Lidos antes do upsert, que move os objetos para o dia local.
-                        idsGastosServidor.formUnion(dia.gastos.compactMap(\.backendId))
-                        salvarOuAtualizarDiaLocal(dia, no: ciclo)
+                    if !dias.isEmpty {
+                        let indice = try carregarIndiceDaPagina(dias)
+                        for dia in dias {
+                            if let id = dia.backendId { idsServidor.insert(id) }
+                            // `GET /dias` traz todos os gastos de cada dia (joinedload).
+                            // Lidos antes do upsert, que move os objetos para o dia local.
+                            idsGastosServidor.formUnion(dia.gastos.compactMap(\.backendId))
+                            salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice)
+                        }
+                        salvarLocal()
+                        carregarDiasLocais()
                     }
                     skip += dias.count
-                    salvarLocal()
-                    carregarDiasLocais()
                     if dias.count < limite {
                         listaCompleta = true
                         break
@@ -680,19 +687,15 @@ final class CiclosViewModel: ObservableObject {
         )
         descriptor.relationshipKeyPathsForPrefetching = [\.ciclo]
         var diasAtualizados: [DiaSoftex]
-        if let context = modelContext {
-            do {
-                diasAtualizados = try context.fetch(descriptor)
-            } catch {
-                showError(APIError.serverError(
-                    message: "Erro ao buscar dias locais: \(error.localizedDescription)",
-                    requestId: "-",
-                    statusCode: 500
-                ))
-                return
-            }
-        } else {
-            diasAtualizados = []
+        do {
+            diasAtualizados = try executarFetch(descriptor)
+        } catch {
+            showError(APIError.serverError(
+                message: "Erro ao buscar dias locais: \(error.localizedDescription)",
+                requestId: "-",
+                statusCode: 500
+            ))
+            return
         }
 
         // Recuperação defensiva: ciclos antigos/corrompidos podem ter perdido
@@ -747,75 +750,182 @@ final class CiclosViewModel: ObservableObject {
         return dias
     }
     
-    private func salvarOuAtualizarDiaLocal(_ dia: DiaSoftex, no ciclo: CicloSoftex) {
+    private final class IndiceDiasGastos {
+        private var diasPorBackendId: [Int: [DiaSoftex]] = [:]
+        private var diasPorClientId: [String: [DiaSoftex]] = [:]
+        private var backendIdIndexadoDeDia: [UUID: Int] = [:]
+        private var gastosPorBackendId: [Int: [GastosDia]] = [:]
+        private var gastosPorClientId: [String: [GastosDia]] = [:]
+        private var backendIdIndexadoDeGasto: [UUID: Int] = [:]
+
+        init(dias: [DiaSoftex], gastos: [GastosDia]) {
+            for dia in dias { adicionarDia(dia) }
+            for gasto in gastos { adicionarGasto(gasto) }
+        }
+
+        func adicionarDia(_ dia: DiaSoftex) {
+            if let anterior = backendIdIndexadoDeDia[dia.id], anterior != dia.backendId {
+                diasPorBackendId[anterior]?.removeAll { $0.id == dia.id }
+                backendIdIndexadoDeDia.removeValue(forKey: dia.id)
+            }
+            if let backendId = dia.backendId {
+                var iguais = diasPorBackendId[backendId] ?? []
+                if !iguais.contains(where: { $0.id == dia.id }) { iguais.append(dia) }
+                diasPorBackendId[backendId] = iguais
+                backendIdIndexadoDeDia[dia.id] = backendId
+            }
+            var porClientId = diasPorClientId[dia.clientId] ?? []
+            if !porClientId.contains(where: { $0.id == dia.id }) { porClientId.append(dia) }
+            diasPorClientId[dia.clientId] = porClientId
+        }
+
+        func removerDia(_ dia: DiaSoftex) {
+            if let backendId = backendIdIndexadoDeDia.removeValue(forKey: dia.id) {
+                diasPorBackendId[backendId]?.removeAll { $0.id == dia.id }
+            }
+            diasPorClientId[dia.clientId]?.removeAll { $0.id == dia.id }
+        }
+
+        func dia(backendId: Int?) -> DiaSoftex? {
+            guard let backendId else { return nil }
+            return diasPorBackendId[backendId]?.first
+        }
+
+        func dia(clientId: String) -> DiaSoftex? {
+            let dias = diasPorClientId[clientId] ?? []
+            return dias.first(where: { $0.deletadoEm == nil }) ?? dias.first
+        }
+
+        func duplicatas(de dia: DiaSoftex) -> [DiaSoftex] {
+            (diasPorClientId[dia.clientId] ?? []).filter { $0.id != dia.id }
+        }
+
+        func adicionarGasto(_ gasto: GastosDia) {
+            if let anterior = backendIdIndexadoDeGasto[gasto.id], anterior != gasto.backendId {
+                gastosPorBackendId[anterior]?.removeAll { $0.id == gasto.id }
+                backendIdIndexadoDeGasto.removeValue(forKey: gasto.id)
+            }
+            if let backendId = gasto.backendId {
+                var iguais = gastosPorBackendId[backendId] ?? []
+                if !iguais.contains(where: { $0.id == gasto.id }) { iguais.append(gasto) }
+                gastosPorBackendId[backendId] = iguais
+                backendIdIndexadoDeGasto[gasto.id] = backendId
+            }
+            var porClientId = gastosPorClientId[gasto.clientId] ?? []
+            if !porClientId.contains(where: { $0.id == gasto.id }) { porClientId.append(gasto) }
+            gastosPorClientId[gasto.clientId] = porClientId
+        }
+
+        func removerGasto(_ gasto: GastosDia) {
+            if let backendId = backendIdIndexadoDeGasto.removeValue(forKey: gasto.id) {
+                gastosPorBackendId[backendId]?.removeAll { $0.id == gasto.id }
+            }
+            gastosPorClientId[gasto.clientId]?.removeAll { $0.id == gasto.id }
+        }
+
+        func gasto(backendId: Int?) -> GastosDia? {
+            guard let backendId else { return nil }
+            return gastosPorBackendId[backendId]?.first
+        }
+
+        func gasto(clientId: String, no dia: DiaSoftex) -> GastosDia? {
+            let gastos = (gastosPorClientId[clientId] ?? []).filter { $0.dia?.id == dia.id }
+            return gastos.first(where: { $0.deletadoEm == nil }) ?? gastos.first
+        }
+
+        func gastos(backendId: Int) -> [GastosDia] {
+            gastosPorBackendId[backendId] ?? []
+        }
+    }
+
+    private func carregarIndiceDaPagina(_ dias: [DiaSoftex]) throws -> IndiceDiasGastos {
+        let diasLocais = try buscarDiasDaPagina(dias)
+        let gastosLocais = try buscarGastosDaPagina(diasServidor: dias, diasLocais: diasLocais)
+        return IndiceDiasGastos(dias: diasLocais, gastos: gastosLocais)
+    }
+
+    private func buscarDiasDaPagina(_ dias: [DiaSoftex]) throws -> [DiaSoftex] {
+        let backendIds = Array(Set(dias.compactMap(\.backendId)))
+        let clientIds = Array(Set(dias.map(\.clientId)))
+        var descriptor = FetchDescriptor<DiaSoftex>(
+            predicate: #Predicate { dia in
+                (dia.backendId.flatMap { id in backendIds.contains(id) } ?? false)
+                    || clientIds.contains(dia.clientId)
+            }
+        )
+        descriptor.relationshipKeyPathsForPrefetching = [\.gastos]
+        return try executarFetch(descriptor)
+    }
+
+    private func buscarGastosDaPagina(diasServidor: [DiaSoftex], diasLocais: [DiaSoftex]) throws -> [GastosDia] {
+        let backendIdsServidor = diasServidor.flatMap { $0.gastos.compactMap(\.backendId) }
+        let backendIdsLocais = diasLocais.flatMap { $0.gastos.compactMap(\.backendId) }
+        let backendIds = Array(Set(backendIdsServidor + backendIdsLocais))
+        let clientIds = Array(Set(diasServidor.flatMap { $0.gastos.map(\.clientId) }))
+        guard !backendIds.isEmpty || !clientIds.isEmpty else { return [] }
+        var descriptor = FetchDescriptor<GastosDia>(
+            predicate: #Predicate { gasto in
+                (gasto.backendId.flatMap { id in backendIds.contains(id) } ?? false)
+                    || clientIds.contains(gasto.clientId)
+            }
+        )
+        descriptor.relationshipKeyPathsForPrefetching = [\.dia]
+        return try executarFetch(descriptor)
+    }
+
+    private func salvarOuAtualizarDiaLocal(_ dia: DiaSoftex, no ciclo: CicloSoftex, indice: IndiceDiasGastos) {
         // Casa pelo backendId e, sem ele, pelo clientId: um dia criado no iPhone que ainda não tinha
         // recebido o backendId não era reconhecido e o do servidor entrava como outro dia (10/11:
         // cada data aparecia duas vezes ao escolher a data do gasto).
-        if let existente = diaLocal(backendId: dia.backendId) ?? diaLocal(clientId: dia.clientId) {
+        if let existente = indice.dia(backendId: dia.backendId) ?? indice.dia(clientId: dia.clientId) {
             // T1: com alteração local ainda não enviada, o servidor traz a versão antiga.
             // Só completa o que falta para casar; campos e status ficam como o usuário deixou.
             if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm) {
-                if existente.backendId == nil { existente.backendId = dia.backendId }
+                if existente.backendId == nil {
+                    existente.backendId = dia.backendId
+                    indice.adicionarDia(existente)
+                }
                 if existente.ciclo == nil { existente.ciclo = ciclo }
                 // Dia com exclusão pendente: nada do servidor entra nele (não revive).
                 guard existente.deletadoEm == nil else { return }
                 for gasto in dia.gastos {
-                    salvarOuAtualizarGastoLocal(gasto, no: existente)
+                    salvarOuAtualizarGastoLocal(gasto, no: existente, indice: indice)
                 }
-                absorverDuplicatas(de: existente)
-                absorverDuplicatasDeGasto(no: existente)
+                absorverDuplicatas(de: existente, indice: indice)
+                absorverDuplicatasDeGasto(no: existente, indice: indice)
                 return
             }
             existente.backendId = dia.backendId ?? existente.backendId
+            indice.adicionarDia(existente)
             existente.data = dia.data
             existente.saldo = dia.saldo
             existente.ciclo = ciclo
             for gasto in dia.gastos {
-                salvarOuAtualizarGastoLocal(gasto, no: existente)
+                salvarOuAtualizarGastoLocal(gasto, no: existente, indice: indice)
             }
             existente.syncStatus = .synced
             existente.syncError = nil
-            absorverDuplicatas(de: existente)
-            absorverDuplicatasDeGasto(no: existente)
+            absorverDuplicatas(de: existente, indice: indice)
+            absorverDuplicatasDeGasto(no: existente, indice: indice)
             return
         }
         dia.syncStatus = .synced
         dia.syncError = nil
         dia.ciclo = ciclo
         modelContext?.insert(dia)
+        indice.adicionarDia(dia)
         for gasto in dia.gastos {
-            salvarOuAtualizarGastoLocal(gasto, no: dia)
+            salvarOuAtualizarGastoLocal(gasto, no: dia, indice: indice)
         }
-    }
-
-    private func diaLocal(backendId: Int?) -> DiaSoftex? {
-        guard let backendId else { return nil }
-        let descriptor = FetchDescriptor<DiaSoftex>(predicate: #Predicate { $0.backendId == backendId })
-        return try? modelContext?.fetch(descriptor).first
-    }
-
-    /// Prefere o dia vivo; sem ele, devolve o que tem exclusão pendente. Sem isso, um dia apagado
-    /// no aparelho antes de receber o `backendId` voltava como dia novo no próximo refresh (T1).
-    private func diaLocal(clientId: String) -> DiaSoftex? {
-        let descriptor = FetchDescriptor<DiaSoftex>(
-            predicate: #Predicate { $0.clientId == clientId }
-        )
-        let dias = (try? modelContext?.fetch(descriptor)) ?? []
-        return dias.first(where: { $0.deletadoEm == nil }) ?? dias.first
     }
 
     /// Duplicatas que já ficaram no aparelho (mesmo clientId, outro registro): os gastos delas
     /// passam para o dia que ficou e elas saem. Roda a cada carga dos dias do servidor.
-    private func absorverDuplicatas(de dia: DiaSoftex) {
-        let clientId = dia.clientId
-        let id = dia.id
-        let descriptor = FetchDescriptor<DiaSoftex>(
-            predicate: #Predicate { $0.clientId == clientId && $0.id != id }
-        )
-        guard let outros = try? modelContext?.fetch(descriptor), !outros.isEmpty else { return }
-        for outro in outros {
+    private func absorverDuplicatas(de dia: DiaSoftex, indice: IndiceDiasGastos) {
+        for outro in indice.duplicatas(de: dia) {
             for gasto in Array(outro.gastos) { gasto.dia = dia }
             modelContext?.delete(outro)
+            indice.removerDia(outro)
         }
     }
 
@@ -828,12 +938,10 @@ final class CiclosViewModel: ObservableObject {
     /// saem tem, os bytes cifrados migram para ela (sem decifrar) antes do
     /// delete, para a nota não se perder. Roda a cada carga dos dias do
     /// servidor, junto com a dedup de dia (T6).
-    private func absorverDuplicatasDeGasto(no dia: DiaSoftex) {
+    private func absorverDuplicatasDeGasto(no dia: DiaSoftex, indice: IndiceDiasGastos) {
         for backendId in Set(dia.gastos.compactMap(\.backendId)) {
-            let descriptor = FetchDescriptor<GastosDia>(
-                predicate: #Predicate { $0.backendId == backendId }
-            )
-            guard let iguais = try? modelContext?.fetch(descriptor), iguais.count > 1 else { continue }
+            let iguais = indice.gastos(backendId: backendId)
+            guard iguais.count > 1 else { continue }
             let comAlteracao = iguais.filter {
                 CicloSoftex.temAlteracaoLocal($0.syncStatus, deletadoEm: $0.deletadoEm)
             }
@@ -847,24 +955,29 @@ final class CiclosViewModel: ObservableObject {
             }
             for outro in iguais where outro.id != fica.id {
                 modelContext?.delete(outro)
+                indice.removerGasto(outro)
             }
         }
     }
 
-    private func salvarOuAtualizarGastoLocal(_ gasto: GastosDia, no dia: DiaSoftex) {
+    private func salvarOuAtualizarGastoLocal(_ gasto: GastosDia, no dia: DiaSoftex, indice: IndiceDiasGastos) {
         // Casa pelo backendId e, sem ele, pelo clientId dentro do mesmo dia: um gasto criado
         // no iPhone cujo POST o servidor já processou mas que ainda não tinha o backendId
         // gravado (resposta perdida ou refresh com o POST em voo) entrava como segundo
         // gasto, duplicando o lançamento na lista (T6).
-        if let existente = gastoLocal(backendId: gasto.backendId)
-            ?? gastoLocal(clientId: gasto.clientId, no: dia) {
+        if let existente = indice.gasto(backendId: gasto.backendId)
+            ?? indice.gasto(clientId: gasto.clientId, no: dia) {
             // T1: edição ou exclusão pendente vence a versão do servidor; só completa
             // o `backendId` para o próximo sync fazer PUT/DELETE em vez de POST.
             if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm) {
-                if existente.backendId == nil { existente.backendId = gasto.backendId }
+                if existente.backendId == nil {
+                    existente.backendId = gasto.backendId
+                    indice.adicionarGasto(existente)
+                }
                 return
             }
             existente.backendId = gasto.backendId ?? existente.backendId
+            indice.adicionarGasto(existente)
             existente.titulo = gasto.titulo
             existente.valor = gasto.valor
             existente.categoria = gasto.categoria
@@ -887,26 +1000,9 @@ final class CiclosViewModel: ObservableObject {
         gasto.syncError = nil
         gasto.dia = dia
         modelContext?.insert(gasto)
+        indice.adicionarGasto(gasto)
     }
 
-    private func gastoLocal(backendId: Int?) -> GastosDia? {
-        guard let backendId else { return nil }
-        let descriptor = FetchDescriptor<GastosDia>(
-            predicate: #Predicate { $0.backendId == backendId }
-        )
-        return try? modelContext?.fetch(descriptor).first
-    }
-
-    /// Prefere o gasto vivo; sem ele, devolve o que tem exclusão pendente (como `diaLocal(clientId:)`).
-    private func gastoLocal(clientId: String, no dia: DiaSoftex) -> GastosDia? {
-        let diaId = dia.id
-        let descriptor = FetchDescriptor<GastosDia>(
-            predicate: #Predicate { $0.clientId == clientId && $0.dia?.id == diaId }
-        )
-        let gastos = (try? modelContext?.fetch(descriptor)) ?? []
-        return gastos.first(where: { $0.deletadoEm == nil }) ?? gastos.first
-    }
-    
     /// Upsert de um ciclo vindo do servidor: casa pelo `backendId` e, sem ele, pelo `clientId`.
     /// Interno (não `private`) para os testes.
     @discardableResult
@@ -947,14 +1043,14 @@ final class CiclosViewModel: ObservableObject {
         let descriptor = FetchDescriptor<CicloSoftex>(
             predicate: #Predicate { $0.backendId == backendId && $0.userId == userId }
         )
-        return try? modelContext?.fetch(descriptor).first
+        return (try? executarFetch(descriptor))?.first
     }
 
     private func buscarCicloLocal(clientId: String, userId: String) -> CicloSoftex? {
         let descriptor = FetchDescriptor<CicloSoftex>(
             predicate: #Predicate { $0.clientId == clientId && $0.userId == userId }
         )
-        return try? modelContext?.fetch(descriptor).first
+        return (try? executarFetch(descriptor))?.first
     }
     
     func createNewCiclo(startDate: Date, endDate: Date, totalValue: Decimal, titulo: String) async throws {
@@ -1219,11 +1315,10 @@ final class CiclosViewModel: ObservableObject {
     }
     
     private func encontrarGasto(id: UUID) -> GastosDia? {
-        guard let context = modelContext else { return nil }
         let descriptor = FetchDescriptor<GastosDia>(
             predicate: #Predicate { $0.id == id }
         )
-        return (try? context.fetch(descriptor).first)
+        return (try? executarFetch(descriptor))?.first
     }
     
     func deleteGasto(gastoID: UUID) async throws {
