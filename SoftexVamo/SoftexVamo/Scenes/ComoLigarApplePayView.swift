@@ -98,7 +98,7 @@ struct ComoLigarApplePayView: View {
     // MARK: Tutorial
 
     /// Atalho "Registrar gasto" pronto, com a automação da Carteira (iOS 27).
-    static let atalhoPronto = URL(string: "https://www.icloud.com/shortcuts/adb9fe177e5e41ac810c807f33ad8947")!
+    static let atalhoPronto = URL(string: "https://www.icloud.com/shortcuts/690cbf2647744bf1a0cee11ecf4ab256")!
 
     @ViewBuilder private var tutorial: some View {
         Text("Pague com Apple Pay e o gasto aparece sozinho.")
