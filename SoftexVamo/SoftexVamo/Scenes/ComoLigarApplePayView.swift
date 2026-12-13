@@ -97,6 +97,9 @@ struct ComoLigarApplePayView: View {
 
     // MARK: Tutorial
 
+    /// Atalho "Registrar gasto" pronto, com a automação da Carteira (iOS 27).
+    static let atalhoPronto = URL(string: "https://www.icloud.com/shortcuts/adb9fe177e5e41ac810c807f33ad8947")!
+
     @ViewBuilder private var tutorial: some View {
         Text("Pague com Apple Pay e o gasto aparece sozinho.")
             .font(.body)
@@ -105,26 +108,53 @@ struct ComoLigarApplePayView: View {
             .padding(.horizontal, Espaco.p)
             .padding(.top, Espaco.p)
 
-        BotaoPrincipal("Configurar no app Atalhos") {
-            if let atalhos = URL(string: "shortcuts://") { abrirURL(atalhos) }
-        }
-        .padding(.top, Espaco.g)
-
-        secao("Como ligar")
-        VStack(spacing: Espaco.p) {
-            // No iOS 27 a automação passou a ficar dentro do atalho.
-            if #available(iOS 27, *) {
-                grupo {
-                    item("**iOS 27:** em vez do passo 1, crie um atalho e toque em **Editar → Automação**.")
-                }
+        if #available(iOS 27, *) {
+            // Atalho pronto (com a automação dentro): só falta escolher os cartões.
+            BotaoPrincipal("Adicionar atalho pronto") {
+                abrirURL(Self.atalhoPronto)
             }
-            passo(1, "Toque em **Automação** e depois em **+**")
-            passo(2, "Escolha **Carteira**", "Ou **Transação**, em versões antigas.")
-            passoCartoes
-            passo(4, "Marque **Executar imediatamente**", "Depois, toque em **Seguinte**.")
-            passo(5, "Toque em **Criar novo atalho**", "Busque **Registrar gasto**, do SoftSpend.")
-            passoCampos
-            passo(7, "Toque em **OK**", "Teste pagando com Apple Pay.")
+            .padding(.top, Espaco.g)
+
+            secao("Como ligar")
+            VStack(spacing: Espaco.p) {
+                passo(1, "Toque em **Adicionar atalho**", "No Atalhos, na tela do **Registrar gasto**.")
+                passoCartoes(2, onde: "Abra o atalho e toque no cartão em **Quando … for aproximado**.")
+                passo(3, "Toque em **‹** para salvar", "Teste pagando com Apple Pay. O ▶ do Atalhos não tem compra e mostra erro.")
+            }
+
+            DisclosureGroup("Prefere montar à mão?") {
+                VStack(spacing: Espaco.p) {
+                    passo(1, "No Atalhos, toque no **X** e em **Editar**", "Ele abre em **Descrever um atalho**. Não escreva nada.")
+                    passo(2, "Toque em **Automação**", "Desça até **Carteira** e escolha **Quando cartão for aproximado**.")
+                    passoCartoes(3, onde: "Toque em **Qualquer Cartão** e marque só os que quer acompanhar no SoftSpend.")
+                    passo(4, "Toque na seta **⌄** e deixe **Automação** ligado", "Não quer aviso? Deixe **Notificar** desligado.")
+                    passo(5, "Em **Buscar**, escolha **Registrar gasto**", "É a ação do SoftSpend.")
+                    passoCampos(6, titulo: "Em cada campo: **Selecionar Variável → Entrada do Atalho**. Toque nela, troque o **Tipo** para a compra e escolha:",
+                                linhas: [("Valor", "Valor"), ("Estabelecimento", "Comerciante"), ("Cartão", "Cartão ou Tíquete")])
+                    passo(7, "Toque em **‹** para salvar")
+                }
+                .padding(.top, Espaco.m)
+            }
+            .font(.subheadline.weight(.medium))
+            .tint(Tema.marcaTexto)
+            .padding(.horizontal, Espaco.p)
+            .padding(.top, Espaco.g)
+        } else {
+            BotaoPrincipal("Configurar no app Atalhos") {
+                if let atalhos = URL(string: "shortcuts://") { abrirURL(atalhos) }
+            }
+            .padding(.top, Espaco.g)
+
+            secao("Como ligar")
+            VStack(spacing: Espaco.p) {
+                passo(1, "Toque em **Automação** e depois em **+**")
+                passo(2, "Escolha **Carteira**", "Ou **Transação**, em versões antigas.")
+                passoCartoes(3, onde: nil)
+                passo(4, "Marque **Executar imediatamente**", "Depois, toque em **Seguinte**.")
+                passo(5, "Toque em **Criar novo atalho**", "Busque **Registrar gasto**, do SoftSpend.")
+                passoCampos(6)
+                passo(7, "Toque em **OK**", "Teste pagando com Apple Pay. O ▶ do Atalhos não tem compra e mostra erro.")
+            }
         }
 
         secao("Bom saber")
@@ -138,16 +168,21 @@ struct ComoLigarApplePayView: View {
     }
 
     /// Passo 3 em destaque: é a escolha que decide o que entra no app.
-    private var passoCartoes: some View {
+    private func passoCartoes(_ n: Int, onde: LocalizedStringKey?) -> some View {
         HStack(alignment: .top, spacing: Espaco.m) {
-            numero(3, destaque: true)
+            numero(n, destaque: true)
             VStack(alignment: .leading, spacing: 6) {
                 Label("Escolha os cartões", systemImage: "creditcard.fill")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Tema.texto)
+                if let onde {
+                    Text(onde)
+                        .font(.subheadline)
+                        .foregroundStyle(Tema.texto)
+                }
                 Text("Selecione os cartões que deseja acompanhar no SoftSpend. As compras realizadas com eles poderão gerar registros automáticos.")
                     .font(.subheadline)
-                    .foregroundStyle(Tema.texto)
+                    .foregroundStyle(onde == nil ? Tema.texto : Tema.textoFraco)
             }
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -163,12 +198,13 @@ struct ComoLigarApplePayView: View {
     }
 
     /// Passo 6: tabelinha "Campo do atalho → Entrada".
-    private var passoCampos: some View {
+    private func passoCampos(_ n: Int, titulo: LocalizedStringKey = "Preencha os campos com a **Entrada do Atalho**",
+                             linhas: [(String, String)] = [("Valor", "Valor"), ("Estabelecimento", "Estabelecimento"), ("Cartão", "Cartão ou passe")]) -> some View {
         grupo {
             HStack(alignment: .top, spacing: Espaco.m) {
-                numero(6)
+                numero(n)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Preencha os campos com a **Entrada do Atalho**")
+                    Text(titulo)
                         .font(.body.weight(.medium))
                         .foregroundStyle(Tema.texto)
                     Grid(alignment: .leading, horizontalSpacing: Espaco.m, verticalSpacing: 6) {
@@ -178,7 +214,7 @@ struct ComoLigarApplePayView: View {
                         }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Tema.textoFraco)
-                        ForEach([("Valor", "Valor"), ("Estabelecimento", "Estabelecimento"), ("Cartão", "Cartão ou passe")], id: \.0) { campo, entrada in
+                        ForEach(linhas, id: \.0) { campo, entrada in
                             GridRow {
                                 Text(campo).foregroundStyle(Tema.texto)
                                 Text(entrada).fontWeight(.semibold).foregroundStyle(Tema.texto)
