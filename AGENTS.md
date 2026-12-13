@@ -132,7 +132,11 @@ pelos 8 s comuns — o pedido sai com `timeoutInterval` 90.
   pedidos com `limit` 100 (`diasLimit`, teto do `GET /ciclos/{id}/dias`):
   viagem de até 100 dias sobe em uma leitura só, sem a janela em que um
   dia apagado em outro aparelho entre páginas era tirado daqui pela
-  limpeza (T5).
+  limpeza (T5). O upsert de cada página é em lote: um fetch de
+  `DiaSoftex` e um de `GastosDia` por `backendId`/`clientId`, com o
+  `IndiceDiasGastos` em memória fazendo o casamento e a deduplicação.
+  `AtualizacaoDiasRapidaTests` cobre uma página de 100 dias/300 gastos
+  com teto de 5 fetches na atualização inteira.
 - `SyncManager` — sincronização sob demanda com backoff exponencial.
 
 ### Relacionamentos SwiftData
