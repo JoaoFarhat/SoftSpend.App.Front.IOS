@@ -493,7 +493,9 @@ enum InterpretadorComprovante {
         let palavras = palavrasDo(normalizada)
         let semSufixo = removerSufixoSocietario(limpa)
 
-        guard ruidosDePedacoDeTitulo.allSatisfy({ !normalizada.contains($0) }),
+        // Linha com data ("EMISSAO 20/07/2026") não é nome de loja.
+        guard datasCandidatas(em: limpa).isEmpty,
+              ruidosDePedacoDeTitulo.allSatisfy({ !normalizada.contains($0) }),
               ruidosDeTitulo.allSatisfy({ !contemSequencia($0, em: palavras) }),
               semSufixo.count >= 4,
               semSufixo.contains(where: { $0.isLetter }),
