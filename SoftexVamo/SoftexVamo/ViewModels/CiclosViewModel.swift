@@ -595,8 +595,6 @@ final class CiclosViewModel: ObservableObject {
                             idsGastosServidor.formUnion(dia.gastos.compactMap(\.backendId))
                             salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice)
                         }
-                        salvarLocal()
-                        carregarDiasLocais()
                     }
                     skip += dias.count
                     precisaSalvar = true
