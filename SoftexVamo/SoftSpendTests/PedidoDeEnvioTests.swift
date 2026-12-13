@@ -43,7 +43,8 @@ struct PedidoDeEnvioTests {
 
     /// ViewModel de teste: offline e com o `pedirEnvio` que só conta.
     func viewModel(envios: ContadorEnvios) -> CiclosViewModel {
-        let vm = CiclosViewModel(estaConectado: { false })
+        let vm = CiclosViewModel(estaConectado: { false },
+                                 crypto: ComprovanteCrypto(armazem: ArmazemDeChaveFalso()))
         vm.modelContext = ctx
         vm.pedirEnvio = { envios.registrar() }
         return vm

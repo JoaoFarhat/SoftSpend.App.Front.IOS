@@ -71,8 +71,8 @@ nonisolated final class GastosDia {
     /// Lança `ComprovanteCryptoError` quando a chave não está acessível: quem
     /// chama avisa a tela em vez de a nota anexada sumir sem aviso (o setter
     /// antigo de `comprovanteData` apagava a nota guardada e só logava).
-    func gravarComprovante(_ dados: Data) throws {
-        comprovanteDataCriptografado = try ComprovanteCrypto.shared.criptografar(dados)
+    func gravarComprovante(_ dados: Data, crypto: ComprovanteCrypto = .shared) throws {
+        comprovanteDataCriptografado = try crypto.criptografar(dados)
     }
 
     /// Tira a nota guardada no aparelho (remover não passa pela cifra).
