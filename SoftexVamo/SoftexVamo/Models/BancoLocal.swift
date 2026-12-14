@@ -49,7 +49,8 @@ nonisolated enum BancoLocal {
     /// guarda viagens, gastos e notas da conta excluída. É o único lugar que
     /// apaga backup; a quarentena em si continua só movendo. **Lança** se
     /// não conseguir listar a pasta ou apagar algum backup (dado da conta
-    /// ficaria no aparelho). Pasta ausente não lança.
+    /// ficaria no aparelho); um backup que não sai não impede os próximos,
+    /// e o primeiro erro sobe no fim. Pasta ausente não lança.
     static func apagarBackups(
         em pasta: URL = pastaDoBanco,
         removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }

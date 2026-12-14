@@ -83,9 +83,11 @@ enum ApagarDadosLocais {
     /// já estava sincronizado das outras contas volta do servidor.
     ///
     /// Cada etapa roda mesmo que uma anterior falhe (tirar o máximo
-    /// possível); no fim, se alguma falhou, lança `FalhaNaLimpeza` com todas.
-    /// `removerItem` é a costura de teste da remoção de arquivo (cópias e
-    /// backups).
+    /// possível); dentro das etapas de quarentena, uma cópia ou backup que
+    /// não sai também não impede os próximos — `QuarentenaArquivo` lança o
+    /// primeiro erro depois de tentar todos. No fim, se alguma etapa falhou,
+    /// lança `FalhaNaLimpeza` com todas. `removerItem` é a costura de teste
+    /// da remoção de arquivo (cópias e backups).
     static func apagar(userId: String, contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
                        cartoes: CartoesApplePay = .shared,

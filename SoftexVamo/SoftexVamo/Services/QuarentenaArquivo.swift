@@ -42,8 +42,9 @@ nonisolated enum QuarentenaArquivo {
     /// Apaga **todas** as `.corrompido-*` de `arquivo`, sem teto — é a
     /// exclusão de conta (`ApagarDadosLocais`): a cópia guarda os itens de
     /// quem tinha dado no arquivo, inclusive da conta excluída. Ao contrário
-    /// da `podar`, **lança** na primeira falha (ler a pasta ou apagar uma
-    /// cópia): sobrar cópia aqui é dado da conta ficando no aparelho.
+    /// da `podar`, **lança** quando ler a pasta ou apagar uma cópia falha:
+    /// sobrar cópia aqui é dado da conta ficando no aparelho. Uma cópia que
+    /// não sai não impede as próximas; o primeiro erro sobe no fim.
     /// Pasta que não existe não tem o que apagar e não lança.
     static func apagarTodas(
         de arquivo: URL,
@@ -55,9 +56,11 @@ nonisolated enum QuarentenaArquivo {
     }
 
     /// Apaga os itens de `pasta` cujo nome começa com `prefixo` (arquivo ou
-    /// pasta inteira). Pasta ausente não lança; falha ao listar ou ao apagar
-    /// lança. Usada também pelo `BancoLocal.apagarBackups` (pastas
-    /// `softspend-backup-*` da quarentena do banco).
+    /// pasta inteira). Pasta ausente não lança; falha ao listar lança. Uma
+    /// remoção que falha não impede as próximas — todas são tentadas e o
+    /// primeiro erro é lançado no fim. Usada também pelo
+    /// `BancoLocal.apagarBackups` (pastas `softspend-backup-*` da quarentena
+    /// do banco).
     static func apagarItens(
         em pasta: URL,
         comPrefixo prefixo: String,
@@ -70,9 +73,15 @@ nonisolated enum QuarentenaArquivo {
             guard FileManager.default.fileExists(atPath: pasta.path) else { return }
             throw error
         }
+        var primeiroErro: Error?
         for nome in nomes.filter({ $0.hasPrefix(prefixo) }) {
-            try removerItem(pasta.appendingPathComponent(nome))
+            do {
+                try removerItem(pasta.appendingPathComponent(nome))
+            } catch {
+                if primeiroErro == nil { primeiroErro = error }
+            }
         }
+        if let primeiroErro { throw primeiroErro }
     }
 
     /// Carimbo fixo em UTC, não no fuso do aparelho: a poda ordena as cópias

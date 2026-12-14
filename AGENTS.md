@@ -59,11 +59,13 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
   (`BancoLocal.apagarBackups`) e todas as `.corrompido-*` da fila e dos
   cartões (`QuarentenaArquivo.apagarTodas`, depois do `removerTodos`, que
   pode criar mais uma). Não dá para separar por usuário. Cada etapa roda
-  mesmo se outra falhar; no fim, qualquer falha (inclusive leitura/gravação
-  da fila ou dos cartões, que agora `throws`) vira `FalhaNaLimpeza` com as
-  `etapas`. O `deleteAccount` loga como `fault`, desloga do mesmo jeito e
-  mostra `mensagemLimpezaIncompleta` na tela de entrada. Testes em
-  `SoftSpendTests/ApagarDadosLocaisTests.swift`.
+  mesmo se outra falhar; dentro de cada etapa de quarentena, uma cópia ou
+  backup que não sai não impede os próximos — todas são tentadas e o primeiro
+  erro delas é lançado ao terminar a etapa. Qualquer falha (inclusive
+  leitura/gravação da fila ou dos cartões, que agora `throws`) vira
+  `FalhaNaLimpeza` com as `etapas`. O `deleteAccount` loga como `fault`,
+  desloga do mesmo jeito e mostra `mensagemLimpezaIncompleta` na tela de
+  entrada. Testes em `SoftSpendTests/ApagarDadosLocaisTests.swift`.
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
