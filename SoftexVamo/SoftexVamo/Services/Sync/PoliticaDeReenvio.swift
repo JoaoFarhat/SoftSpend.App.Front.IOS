@@ -1,0 +1,177 @@
+//
+//  PoliticaDeReenvio.swift
+//  SoftexVamo
+//
+//  A regra de reenvio do sync, sem rede nem banco: como cada erro é
+//  classificado, quanto o item espera e em que estado ele fica. É a mesma
+//  fronteira do Android (`PoliticaDeReenvio.kt`), com a mesma tabela de casos
+//  (ver `docs/sync-em-partes.md` e `SoftSpendTests/PoliticaDeReenvioTests.swift`).
+//
+//  O motor (`SyncActor`) só decide QUAL desfecho vale em cada etapa (um 404 no
+//  POST do gasto descarta; no DELETE conta como feito) e chama `aplicar`.
+//
+
+import Foundation
+
+/// Que tipo de erro voltou de uma chamada à API.
+nonisolated enum ClasseDoErro: Equatable, Sendable {
+    /// `429` do limite por minuto (slowapi): esperar 60 s resolve.
+    case limitePorMinuto
+    /// `APIError.chaveIndisponivel`: o token não pôde ser lido (iPhone
+    /// trancado) e o pedido nem saiu.
+    case tokenTrancado
+    /// `403 subscription_required` (§3.4 de `docs/assinatura.md`).
+    case assinaturaNecessaria
+    /// `404` **vindo da API** (com `request_id`): o item ou o pai sumiu lá.
+    case naoEncontrado
+    /// Todo o resto — rede, 5xx, `429 daily_ai_limit`, 404 sem `request_id`
+    /// (rota inexistente: deploy quebrado, não prova que o item sumiu).
+    case falha(String)
+
+    /// Todo pedido seguinte daria o mesmo erro: o `sync` inteiro para (as
+    /// etapas não chamam mais a API e as passadas restantes não rodam).
+    var paraOSync: Bool {
+        switch self {
+        case .limitePorMinuto, .tokenTrancado: return true
+        case .assinaturaNecessaria, .naoEncontrado, .falha: return false
+        }
+    }
+}
+
+/// Em que estado o item fica depois de uma tentativa.
+nonisolated enum Desfecho: Equatable, Sendable {
+    /// Enviado e igual ao que o servidor recebeu.
+    case sucesso
+    /// Enviado, mas o usuário mexeu no meio: sobe de novo na passada seguinte.
+    case mudouDuranteEnvio
+    /// Falha comum: conta tentativa e espera crescente (60 s … 1 h).
+    case falha(String)
+    /// 429 por minuto ou token trancado: espera 60 s sem contar tentativa.
+    case aguardandoLimite
+    /// Nota trancada (chave das notas indisponível): espera 60 s sem contar
+    /// tentativa e sem mensagem — "nota não abre" levaria a tela a oferecer
+    /// "Descartar nota" numa nota que pode estar boa.
+    case aguardandoDesbloqueio
+    /// Viagem nova recusada por falta de assinatura: espera a compra, sem
+    /// contar tentativa e sem prazo (o `sync(forcar: true)` da compra a sobe).
+    case aguardandoAssinatura
+
+    /// Só a falha comum conta tentativa. 429, sem assinatura e nota trancada
+    /// não contam: não são defeito do item.
+    var contaTentativa: Bool {
+        if case .falha = self { return true }
+        return false
+    }
+}
+
+nonisolated enum PoliticaDeReenvio {
+    /// Primeira espera depois de uma falha comum.
+    static let esperaBase: TimeInterval = 60
+    /// Teto da espera crescente.
+    static let esperaMaxima: TimeInterval = 3600
+    /// Espera fixa dos casos que não são falha (429, token e nota trancados).
+    static let esperaSemFalha: TimeInterval = 60
+
+    /// Versões anteriores marcavam com este `syncError` o dia ou gasto que
+    /// recebia 404 (pai ou o próprio item apagado em outro aparelho) e o
+    /// guardavam no aparelho. Hoje o item é descartado na hora; o texto só
+    /// serve para achar e descartar os que ficaram de antes.
+    static let erroApagadoEmOutroAparelho = "O dia ou a viagem foi apagado em outro aparelho"
+
+    /// `syncError` da viagem nova recusada com `403 subscription_required`.
+    static let erroAssinaturaNecessaria = "Assinatura necessária para enviar esta viagem"
+
+    /// `syncError` da nota guardada que a chave atual não abre.
+    static let erroNotaNaoAbre = "Nota não abre com a chave atual"
+
+    // MARK: - Classificar o erro
+
+    static func classificar(_ error: Error) -> ClasseDoErro {
+        if case APIError.chaveIndisponivel = error { return .tokenTrancado }
+        if let apiError = error as? APIError {
+            if apiError.assinaturaNecessaria { return .assinaturaNecessaria }
+            if case .serverError(_, let requestId, let statusCode) = apiError {
+                if statusCode == 429 && !apiError.limiteDiarioIA { return .limitePorMinuto }
+                if statusCode == 404 && requestId != "-" { return .naoEncontrado }
+            }
+        }
+        return .falha(error.localizedDescription)
+    }
+
+    // MARK: - Espera
+
+    /// Espera depois da falha número `tentativas`: 60 s × 2^tentativas, até 1 h.
+    static func espera(tentativas: Int) -> TimeInterval {
+        let multiplicador = min(pow(2.0, Double(tentativas)), esperaMaxima / esperaBase)
+        return esperaBase * multiplicador
+    }
+
+    /// O item já pode ser tentado? `forcar` (puxar para atualizar, rede
+    /// voltando, compra da assinatura) ignora qualquer espera.
+    static func deveTentar(_ item: any Syncavel, agora: Date, forcar: Bool) -> Bool {
+        if forcar { return true }
+        guard let proxima = item.proximaTentativaEm else { return true }
+        return proxima <= agora
+    }
+
+    // MARK: - Estado do item
+
+    /// Grava o desfecho no item. `agora` é o início do `sync` (as esperas fixas
+    /// contam dele); a espera crescente da falha conta do `relogio`, como
+    /// sempre contou.
+    static func aplicar(_ desfecho: Desfecho, em item: any Syncavel, agora: Date, relogio: Date = Date()) {
+        switch desfecho {
+        case .sucesso, .mudouDuranteEnvio:
+            item.tentativas = 0
+            item.proximaTentativaEm = nil
+            item.syncStatus = desfecho == .sucesso ? .synced : .pending
+            item.syncError = nil
+        case .falha(let mensagem):
+            item.tentativas += 1
+            item.proximaTentativaEm = relogio.addingTimeInterval(espera(tentativas: item.tentativas))
+            item.syncStatus = .failed
+            item.syncError = mensagem
+        case .aguardandoLimite, .aguardandoDesbloqueio:
+            item.proximaTentativaEm = agora.addingTimeInterval(esperaSemFalha)
+            item.syncStatus = .pending
+            item.syncError = nil
+        case .aguardandoAssinatura:
+            item.proximaTentativaEm = nil
+            item.syncStatus = .pending
+            item.syncError = erroAssinaturaNecessaria
+        }
+    }
+}
+
+// MARK: - Itens que sobem
+
+nonisolated protocol Syncavel: AnyObject {
+    var tentativas: Int { get set }
+    var proximaTentativaEm: Date? { get set }
+    var syncStatus: SyncStatus { get set }
+    var syncError: String? { get set }
+}
+
+nonisolated extension Syncavel {
+    /// T7: um item **sem `backendId`** pode já existir no servidor — o POST foi
+    /// processado e a resposta se perdeu (timeout, app fechado). Sinal disso: já
+    /// houve tentativa (`tentativas > 0`), falha ou erro registrado. Item que
+    /// nunca foi enviado (`tentativas == 0` e sem `syncError`) não pode estar lá.
+    ///
+    /// A falha final por 404 do T4 (de versões anteriores, ainda não
+    /// descartada) não conta: o pai não existe no servidor, e o item (se chegou
+    /// a ser criado) foi apagado junto, em cascata.
+    ///
+    /// A viagem recusada por falta de assinatura (§3.3 de `docs/assinatura.md`)
+    /// também não: o 403 só vem quando o `client_id` não existe no servidor,
+    /// mesmo que uma tentativa anterior tenha contado em `tentativas`.
+    var podeTerSidoCriadoNoServidor: Bool {
+        if syncError == PoliticaDeReenvio.erroApagadoEmOutroAparelho { return false }
+        if syncError == PoliticaDeReenvio.erroAssinaturaNecessaria { return false }
+        return tentativas > 0 || syncStatus == .failed || syncError != nil
+    }
+}
+
+nonisolated extension CicloSoftex: Syncavel {}
+nonisolated extension DiaSoftex: Syncavel {}
+nonisolated extension GastosDia: Syncavel {}

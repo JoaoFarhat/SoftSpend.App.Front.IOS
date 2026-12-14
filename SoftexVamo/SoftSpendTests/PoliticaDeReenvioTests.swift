@@ -1,0 +1,140 @@
+import Testing
+import Foundation
+@testable import SoftSpend
+
+/// Item mínimo que sobe (`Syncavel`), sem SwiftData.
+nonisolated final class ItemDeReenvio: Syncavel {
+    var tentativas: Int
+    var proximaTentativaEm: Date?
+    var syncStatus: SyncStatus
+    var syncError: String?
+
+    init(tentativas: Int = 2, proximaTentativaEm: Date? = Date(timeIntervalSince1970: 1), syncStatus: SyncStatus = .failed, syncError: String? = "antigo") {
+        self.tentativas = tentativas
+        self.proximaTentativaEm = proximaTentativaEm
+        self.syncStatus = syncStatus
+        self.syncError = syncError
+    }
+}
+
+/// A tabela de casos da `PoliticaDeReenvio` — a mesma do Android
+/// (`PoliticaDeReenvioTest.kt`), linha a linha: ver `docs/sync-em-partes.md`.
+struct PoliticaDeReenvioTests {
+
+    // MARK: Classificar o erro
+
+    nonisolated struct CasoErro: Sendable, CustomTestStringConvertible {
+        let nome: String
+        let erro: any Error & Sendable
+        /// Classe esperada; em `.falha`, a mensagem é a `localizedDescription`.
+        let classe: ClasseDoErro
+        let paraOSync: Bool
+        var testDescription: String { nome }
+    }
+
+    nonisolated static let casosErro: [CasoErro] = [
+        CasoErro(nome: "token trancado", erro: APIError.chaveIndisponivel,
+                 classe: .tokenTrancado, paraOSync: true),
+        CasoErro(nome: "429 por minuto", erro: APIError.serverError(message: "Too Many Requests", requestId: "r1", statusCode: 429),
+                 classe: .limitePorMinuto, paraOSync: true),
+        CasoErro(nome: "429 por minuto sem request_id", erro: APIError.serverError(message: "Too Many Requests", requestId: "-", statusCode: 429),
+                 classe: .limitePorMinuto, paraOSync: true),
+        CasoErro(nome: "429 teto diário de IA", erro: APIError.serverError(message: APIError.codigoLimiteDiarioIA, requestId: "r1", statusCode: 429),
+                 classe: .falha(""), paraOSync: false),
+        CasoErro(nome: "403 sem assinatura", erro: APIError.serverError(message: APIError.codigoAssinaturaNecessaria, requestId: "r1", statusCode: 403),
+                 classe: .assinaturaNecessaria, paraOSync: false),
+        CasoErro(nome: "403 outro", erro: APIError.serverError(message: "forbidden", requestId: "r1", statusCode: 403),
+                 classe: .falha(""), paraOSync: false),
+        CasoErro(nome: "404 da API", erro: APIError.serverError(message: "Não encontrado", requestId: "r1", statusCode: 404),
+                 classe: .naoEncontrado, paraOSync: false),
+        CasoErro(nome: "404 de rota inexistente", erro: APIError.serverError(message: "Erro no servidor", requestId: "-", statusCode: 404),
+                 classe: .falha(""), paraOSync: false),
+        CasoErro(nome: "500", erro: APIError.serverError(message: "Falha", requestId: "r1", statusCode: 500),
+                 classe: .falha(""), paraOSync: false),
+        CasoErro(nome: "sem rede", erro: URLError(.notConnectedToInternet),
+                 classe: .falha(""), paraOSync: false),
+    ]
+
+    @Test(arguments: casosErro)
+    func classificar(_ caso: CasoErro) {
+        let classe = PoliticaDeReenvio.classificar(caso.erro)
+        if case .falha = caso.classe {
+            #expect(classe == .falha(caso.erro.localizedDescription))
+        } else {
+            #expect(classe == caso.classe)
+        }
+        #expect(classe.paraOSync == caso.paraOSync)
+    }
+
+    // MARK: Estado do item
+
+    nonisolated struct CasoDesfecho: Sendable, CustomTestStringConvertible {
+        let desfecho: Desfecho
+        let status: SyncStatus
+        let tentativas: Int
+        let syncError: String?
+        /// Segundos depois de `agora` (ou do `relogio`, na falha); `nil` = sem prazo.
+        let espera: TimeInterval?
+        let contaTentativa: Bool
+        var testDescription: String { "\(desfecho)" }
+    }
+
+    /// Item de partida: `tentativas` 2, `.failed`, `syncError` "antigo".
+    nonisolated static let casosDesfecho: [CasoDesfecho] = [
+        CasoDesfecho(desfecho: .sucesso, status: .synced, tentativas: 0, syncError: nil, espera: nil, contaTentativa: false),
+        CasoDesfecho(desfecho: .mudouDuranteEnvio, status: .pending, tentativas: 0, syncError: nil, espera: nil, contaTentativa: false),
+        CasoDesfecho(desfecho: .falha("Falha simulada"), status: .failed, tentativas: 3, syncError: "Falha simulada", espera: 480, contaTentativa: true),
+        CasoDesfecho(desfecho: .aguardandoLimite, status: .pending, tentativas: 2, syncError: nil, espera: 60, contaTentativa: false),
+        CasoDesfecho(desfecho: .aguardandoDesbloqueio, status: .pending, tentativas: 2, syncError: nil, espera: 60, contaTentativa: false),
+        CasoDesfecho(desfecho: .aguardandoAssinatura, status: .pending, tentativas: 2,
+                     syncError: PoliticaDeReenvio.erroAssinaturaNecessaria, espera: nil, contaTentativa: false),
+    ]
+
+    @Test(arguments: casosDesfecho)
+    func aplicar(_ caso: CasoDesfecho) {
+        let agora = Date(timeIntervalSince1970: 1_000_000)
+        let relogio = Date(timeIntervalSince1970: 2_000_000)
+        let item = ItemDeReenvio()
+
+        PoliticaDeReenvio.aplicar(caso.desfecho, em: item, agora: agora, relogio: relogio)
+
+        #expect(item.syncStatus == caso.status)
+        #expect(item.tentativas == caso.tentativas)
+        #expect(item.syncError == caso.syncError)
+        #expect(caso.desfecho.contaTentativa == caso.contaTentativa)
+        let base = caso.contaTentativa ? relogio : agora
+        #expect(item.proximaTentativaEm == caso.espera.map { base.addingTimeInterval($0) })
+    }
+
+    // MARK: Espera crescente
+
+    @Test(arguments: [(0, 60.0), (1, 120.0), (2, 240.0), (3, 480.0), (5, 1920.0), (6, 3600.0), (10, 3600.0)])
+    func esperaCresceAteUmaHora(tentativas: Int, segundos: TimeInterval) {
+        #expect(PoliticaDeReenvio.espera(tentativas: tentativas) == segundos)
+    }
+
+    @Test func deveTentarRespeitaAEsperaMenosComForcar() {
+        let agora = Date(timeIntervalSince1970: 1_000_000)
+        let semPrazo = ItemDeReenvio(proximaTentativaEm: nil)
+        let vencido = ItemDeReenvio(proximaTentativaEm: agora)
+        let futuro = ItemDeReenvio(proximaTentativaEm: agora.addingTimeInterval(1))
+
+        #expect(PoliticaDeReenvio.deveTentar(semPrazo, agora: agora, forcar: false))
+        #expect(PoliticaDeReenvio.deveTentar(vencido, agora: agora, forcar: false))
+        #expect(!PoliticaDeReenvio.deveTentar(futuro, agora: agora, forcar: false))
+        #expect(PoliticaDeReenvio.deveTentar(futuro, agora: agora, forcar: true))
+    }
+
+    // MARK: Pode estar no servidor (T7)
+
+    @Test func podeTerSidoCriadoNoServidor() {
+        #expect(!ItemDeReenvio(tentativas: 0, syncStatus: .pending, syncError: nil).podeTerSidoCriadoNoServidor)
+        #expect(ItemDeReenvio(tentativas: 1, syncStatus: .pending, syncError: nil).podeTerSidoCriadoNoServidor)
+        #expect(ItemDeReenvio(tentativas: 0, syncStatus: .failed, syncError: nil).podeTerSidoCriadoNoServidor)
+        #expect(ItemDeReenvio(tentativas: 0, syncStatus: .pending, syncError: "x").podeTerSidoCriadoNoServidor)
+        #expect(!ItemDeReenvio(tentativas: 3, syncStatus: .pending,
+                               syncError: PoliticaDeReenvio.erroAssinaturaNecessaria).podeTerSidoCriadoNoServidor)
+        #expect(!ItemDeReenvio(tentativas: 3, syncStatus: .failed,
+                               syncError: PoliticaDeReenvio.erroApagadoEmOutroAparelho).podeTerSidoCriadoNoServidor)
+    }
+}

@@ -65,6 +65,13 @@ final class AuthService: ObservableObject {
         BloqueioDoApp.shared.desligar()
     }
 
+    /// Costura de teste: encerra a sessão do sync (`SyncManager.encerrarSessao`).
+    /// Roda primeiro em toda saída de sessão: o sync em andamento para de
+    /// chamar a API e não grava mais nada da conta que saiu.
+    var encerrarSync: () -> Void = {
+        SyncManager.shared.encerrarSessao()
+    }
+
     /// Costura de teste: a gravação do par de tokens na entrada (login e
     /// cadastro, §1.2 de docs/keychain-login.md). Refresh primeiro, access
     /// depois — como na renovação; se o refresh recusa, o access nem tenta.
@@ -195,7 +202,9 @@ final class AuthService: ObservableObject {
             // sai no log: a conta já não existe no servidor, não há o que
             // desfazer, e o logout acontece do mesmo jeito. O `user_data` é o
             // fallback para o app que ainda não repovoou `currentUser` (foi
-            // acordado pela ação do Apple Pay com o iPhone trancado).
+            // acordado pela ação do Apple Pay com o iPhone trancado). O sync
+            // da conta para antes, para não regravar o que está sendo apagado.
+            encerrarSync()
             if let userId = currentUser?.id ?? UsuarioSalvo.id() {
                 do {
                     try apagarDadosLocais(userId)
@@ -230,6 +239,7 @@ final class AuthService: ObservableObject {
     /// pendente vale como o cofre e o refresh que ele guarda é o atual — o do
     /// Keychain já foi trocado, e revogá-lo contaria como reuso.
     func logout(revogandoNoServidor: Bool = true) {
+        encerrarSync()
         let refreshToken = lerRefreshTokenParaRevogar()
         descartarTokensEmMemoria()
 
