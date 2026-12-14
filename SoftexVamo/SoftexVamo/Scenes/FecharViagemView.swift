@@ -40,7 +40,7 @@ struct FecharViagemView: View {
     private var ciclo: CicloSoftex? { viewModel.ciclo(id: cicloId) }
 
     var body: some View {
-        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje)
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: DiaDoCalendario.calendarioDoAparelho())
         let gastos = gastosValidos(ciclo)
         let semFoto = gastos.filter { !temComprovanteValido($0) }.count
         let comFoto = gastos.count - semFoto
@@ -286,7 +286,9 @@ struct FecharViagemView: View {
 
 /// "Cuiabá, 20 a 25 de julho".
 private func cidadeEPeriodoFechamento(_ ciclo: CicloSoftex) -> String {
-    guard let (ini, fim) = intervaloViagem(ciclo) else { return nomeCidade(ciclo.titulo) }
+    guard let (ini, fim) = intervaloViagem(ciclo, calendario: DiaDoCalendario.calendarioDoAparelho()) else {
+        return nomeCidade(ciclo.titulo)
+    }
     return "\(nomeCidade(ciclo.titulo)), \(periodoPorExtenso(de: ini, ate: fim))"
 }
 

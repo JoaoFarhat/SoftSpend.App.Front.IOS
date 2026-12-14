@@ -73,6 +73,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private var falhas: [Endpoint: any Error] = [:]
     private var respostasPerdidas: Set<Endpoint> = []
     private var omitidosDaResposta: Set<String> = []
+    private var _comoServidorAntigo = false
 
     /// Erro devolvido quando a resposta "se perde" (ver `perderResposta`).
     static let respostaPerdida = URLError(.timedOut)
@@ -129,6 +130,13 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         lock.withLock { _ = omitidosDaResposta.insert(clientId) }
     }
 
+    /// Responde os dias como um servidor antigo: sem `data_local` e com o
+    /// instante de outra meia-noite do mesmo dia (03:00Z, a de São Paulo) no
+    /// lugar do 00:00Z enviado (`docs/fuso-horario.md` §3, itens 5 e 6).
+    func responderComoServidorAntigo() {
+        lock.withLock { _comoServidorAntigo = true }
+    }
+
     // MARK: Infra
 
     /// Registra a chamada, espera o portão (se houver) e lança a falha (se houver).
@@ -163,7 +171,12 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     }
 
     private func respostaDia(_ d: DiaRemoto) -> DiaSoftex {
-        DiaSoftex(from: DiaSoftexResponse(id: d.id, clientId: d.clientId, data: d.data, dataLocal: d.dataLocal, saldo: d.saldo, gastos: nil))
+        if _comoServidorAntigo {
+            return DiaSoftex(from: DiaSoftexResponse(id: d.id, clientId: d.clientId,
+                                                     data: d.data.addingTimeInterval(3 * 3600),
+                                                     dataLocal: nil, saldo: d.saldo, gastos: nil))
+        }
+        return DiaSoftex(from: DiaSoftexResponse(id: d.id, clientId: d.clientId, data: d.data, dataLocal: d.dataLocal, saldo: d.saldo, gastos: nil))
     }
 
     private func respostaGasto(_ g: GastoRemoto) -> GastosDia {

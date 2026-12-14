@@ -240,7 +240,9 @@ struct DetalheGastoView: View {
     // MARK: Lista
 
     private func lista(_ gasto: GastosDia, temComprovante: Bool, notaIlegivel: Bool) -> some View {
-        let data = gasto.dia.map { "\(dataCurta($0.data)), \(horaCurta(gasto.criadoEm))" } ?? horaCurta(gasto.criadoEm)
+        let fuso = DiaDoCalendario.fusoDoAparelho()
+        let data = gasto.dia.map { "\(dataCurta($0.diaCivil)), \(horaCurta(gasto.criadoEm, fuso: fuso))" }
+            ?? horaCurta(gasto.criadoEm, fuso: fuso)
         return VStack(spacing: 0) {
             linha("Data") {
                 Text(data).monospacedDigit().foregroundStyle(Tema.texto)

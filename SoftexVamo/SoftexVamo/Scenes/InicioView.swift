@@ -32,12 +32,14 @@ struct InicioView: View {
 
     var body: some View {
         let ciclo = viewModel.cicloInicioEm(hoje)
+        // O fuso do aparelho lido agora (a cada render), nunca guardado.
+        let calendario = DiaDoCalendario.calendarioDoAparelho()
         let observada: ViagemObservada? = viewModel.viagensObservadasProntas
-            ? viagemDoInicio(viewModel.viagensObservadas, hoje: hoje)
+            ? viagemDoInicio(viewModel.viagensObservadas, hoje: hoje, calendario: calendario)
             : nil
         let observadaDoCiclo: ViagemObservada? = observada?.id == ciclo?.id ? observada : nil
-        let resumo = observadaDoCiclo.map { ResumoViagem(observada: $0, hoje: hoje) }
-            ?? ResumoViagem(ciclo: ciclo, hoje: hoje)
+        let resumo = observadaDoCiclo.map { ResumoViagem(observada: $0, hoje: hoje, calendario: calendario) }
+            ?? ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
 
         VStack(spacing: 0) {
             barraTopo
@@ -400,15 +402,15 @@ struct InicioView: View {
     /// Com o observador pronto eles já chegam como valores; o caminho com o
     /// `@Model` fica só de fallback antes da primeira leitura.
     private func gastosDeHoje(_ ciclo: CicloSoftex, observada: ViagemObservada?) -> [GastoObservado] {
-        let cal = Calendar.current
+        let hojeDia = DiaCivil(instante: hoje, fuso: DiaDoCalendario.fusoDoAparelho())
         if let observada {
             return observada.dias
-                .filter { cal.isDate($0.data, inSameDayAs: hoje) }
+                .filter { $0.data == hojeDia }
                 .flatMap(\.gastos)
                 .sorted { $0.criadoEm > $1.criadoEm }
         }
         return (ciclo.dias ?? [])
-            .filter { $0.deletadoEm == nil && cal.isDate($0.data, inSameDayAs: hoje) }
+            .filter { $0.deletadoEm == nil && $0.diaCivil == hojeDia }
             .flatMap(\.gastos)
             .filter { $0.deletadoEm == nil }
             .sorted { $0.criadoEm > $1.criadoEm }

@@ -47,7 +47,7 @@ struct RegistroApplePayTests {
         ciclo.criadoEm = agora  // `periodo` é lido no ano em que o ciclo foi criado.
         ctx.insert(ciclo)
         for d in datas {
-            let dia = DiaSoftex(data: d, saldo: 100)
+            let dia = DiaSoftex(data: d, fuso: cal.timeZone, saldo: 100)
             dia.ciclo = ciclo
             ctx.insert(dia)
         }
@@ -56,7 +56,7 @@ struct RegistroApplePayTests {
     }
 
     func diaDeHoje(_ ciclo: CicloSoftex) -> DiaSoftex? {
-        (ciclo.dias ?? []).first { cal.isDate($0.data, inSameDayAs: hoje) }
+        (ciclo.dias ?? []).first { $0.diaCivil == DiaCivil(instante: hoje, fuso: cal.timeZone) }
     }
 
     @discardableResult
@@ -94,7 +94,7 @@ struct RegistroApplePayTests {
         let r = try registrar("R$ 12,34", "PADARIA PÃO QUENTE")
 
         #expect(r == .gravado(titulo: "Padaria Pão Quente", valor: Decimal(string: "12.34")!,
-                              viagem: "Cuiabá, MT", dia: diaHoje.data))
+                              viagem: "Cuiabá, MT", dia: diaHoje.diaCivil))
         let gastos = try gastosNoBanco()
         try #require(gastos.count == 1)
         let g = gastos[0]
@@ -312,7 +312,7 @@ struct RegistroApplePayTests {
         let d = try #require(RegistroApplePay.viagemEDia(para: quando, userId: userId,
                                                        ciclos: [ciclo], calendario: cal))
         #expect(d.ciclo === ciclo)
-        #expect(cal.isDate(d.dia.data, inSameDayAs: dia(11)))
+        #expect(d.dia.diaCivil == DiaCivil.de("2026-11-11"))
     }
 
     @Test func destinoNilSemViagemNaData() {
@@ -324,7 +324,7 @@ struct RegistroApplePayTests {
     @Test func destinoNilQuandoODiaDaCompraEstaApagado() throws {
         let ciclo = viagem(dias: [dia(10), dia(11), dia(12)])
         let dia11 = try #require((ciclo.dias ?? []).first {
-            cal.isDate($0.data, inSameDayAs: dia(11))
+            $0.diaCivil == DiaCivil.de("2026-11-11")
         })
         dia11.deletadoEm = agora
         try ctx.save()

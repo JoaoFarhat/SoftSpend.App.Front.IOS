@@ -37,16 +37,20 @@ O app usa **SwiftData** como banco local (`CicloSoftex`, `DiaSoftex`, `GastosDia
 Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
-  `SoftSpendSchemaV2` (2.0.0) e `SoftSpendMigrationPlan` (`schemas = [V1, V2]`,
-  um stage `.lightweight` V1 → V2), todos `nonisolated`. O `BancoLocal` abre
-  com o V2.
-- O V1 está **congelado** em 7 classes aninhadas (só propriedades armazenadas,
-  nome de entidade curto, igual ao do banco). Não mexer nelas.
-- O V2 aponta para as classes vivas e acrescenta a moeda:
-  `CicloSoftex.moeda` (`"BRL"`) e `GastosDia.moedaOriginal`/`valorOriginal`/
-  `cotacao` (opcionais). **Qualquer mudança em um `@Model` exige, antes,
-  congelar o V2** em cópias aninhadas e criar o V3 (seção 5 da spec).
-  Testes em `SoftSpendTests/MigracaoV2Tests.swift`.
+  `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0) e
+  `SoftSpendMigrationPlan` (`schemas = [V1, V2, V3]`, stages `.lightweight`
+  V1 → V2 e V2 → V3), todos `nonisolated`. O `BancoLocal` abre com o V3.
+- O V1 e o V2 estão **congelados** em 7 classes aninhadas cada (só
+  propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
+  mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
+  `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`).
+- O V3 aponta para as classes vivas e acrescenta `DiaSoftex.dataLocal`
+  (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem" abaixo). Logo depois de
+  abrir, `BancoLocal.migrarDias` → `DiaSoftex.preencherDataLocal` preenche os
+  dias antigos (idempotente, não mexe em `syncStatus`). **Qualquer mudança em
+  um `@Model` exige, antes, congelar o V3** em cópias aninhadas e criar o V4
+  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift` e
+  `MigracaoV3Tests.swift`.
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -260,21 +264,36 @@ resposta recebe `marcarFalha` sozinho ("Falha ao sincronizar dia"). 404
 descarta os dias do lote; 429 marca o lote aguardando o limite e para o sync.
 Testes em `SoftSpendTests/DiasEmLoteTests.swift`.
 
-**Data do dia (`data_local`, spec `docs/data-do-dia.md`)**: o dia da viagem é
-uma data de calendário, não o instante. `DiaLoteRequest.dataLocal` sai dos
-componentes `ano/mês/dia` de `dia.data` no `Calendar.current` do aparelho
-(`DiaDoCalendario.texto`, em `Services/DiaDoCalendario.swift`), e o servidor a
-grava em `dias.data_dia` (lê-la em UTC errava um dia em todo fuso a leste de
-Greenwich). Na resposta, `DiaSoftexResponse.dataLocal` (opcional — servidor
-antigo não devolve) reconstrói `DiaSoftex.data` como o início daquele dia no
-fuso do aparelho (`DiaDoCalendario.inicioDoDia`), então dois aparelhos em
-fusos diferentes concordam sobre qual é o dia. No `enviarDiasEmLote`, a data
-da resposta só substitui a local se o usuário não a mexeu durante o envio
-(`atual.data == envio.foto.data`); quando difere, a foto marca mudança e a
-passada seguinte converge. O `calendario` entra por parâmetro no helper e no
-`init(from:)` para os testes não dependerem do fuso do CI. Sem `@Model`
-alterado — o `Date` do `DiaSoftex` continua, sem V2 do `SoftSpendSchemaV1`.
-Testes em `SoftSpendTests/DiaDoCalendarioTests.swift`.
+**Dia da viagem (spec `docs/fuso-horario.md`, igual ao Android)**: o dia é
+uma data de calendário pura em todo o app — `DiaCivil`
+(`Compartilhado/DiaCivil.swift`), nunca um instante.
+
+- Banco: `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, `SoftSpendSchemaV3`), lido e
+  gravado pelo `@Transient diaCivil`. A coluna antiga `data` é `private` e só
+  a migração a lê. Ordenar por `SortDescriptor(\.dataLocal)`.
+- Fuso só para converter instante (agora, hora do gasto, `criadoEm`,
+  `recebidaEm`, `DatePicker`): `DiaCivil(instante:fuso:)`. **Nenhuma função de
+  domínio tem fuso padrão**: `ResumoViagem`, `cicloDoInicio`,
+  `intervaloViagem`, `viagemDoInicio`, `gruposViagens`, `PainelHoje.situacao`,
+  `PainelHojeApp`, `RegistroApplePay.registrar`/`viagemEDia`,
+  `AvisoDiaria.verificar`, `ComparacaoViagens.comparar`, `FormularioViagem`,
+  `horaCurta`, `diaPorExtenso(Date)`, `dataCurta(Date)` pedem o
+  `calendario`/`fuso`. As telas passam `DiaDoCalendario.calendarioDoAparelho()`
+  / `fusoDoAparelho()` (`Services/DiaDoCalendario.swift`), lido na hora e
+  nunca guardado.
+- Fio: `DiaLoteRequest(clientId:dia:)` manda `data_local` e `data` =
+  `…T00:00:00Z` da mesma data. Resposta: `DiaSoftexResponse.diaCivil` usa
+  `data_local`; sem ele (servidor antigo), `DiaCivil.doInstanteDoServidor`
+  (hora UTC ≥ 11 → dia seguinte). No `enviarDiasEmLote`, a foto (`FotoDia.dia`)
+  compara datas de calendário: outra meia-noite do mesmo dia não é mudança.
+- Criar/editar viagem recebe datas de calendário
+  (`createNewCiclo(inicio:fim:…)`, `createAllDiasLoteRequest(de:ate:)`); o
+  `editCiclo` compara `diaCivil`, então trocar de fuso não apaga dia nem gasto.
+- Testes em `SoftSpendTests/DiaDoCalendarioTests.swift` (vetores comuns com o
+  Android) e `MigracaoV3Tests.swift`. Nos testes, `SoftSpendTests/DiaDeTeste.swift`
+  tem ajudantes `DiaSoftex(data:saldo:)`/`DiaLoteRequest(clientId:data:)`/
+  `createNewCiclo(startDate:…)` que convertem com o fuso do aparelho de teste
+  (só testes; teste com calendário de fuso fixo usa `DiaSoftex(data:fuso:saldo:)`).
 
 **Backoff exponencial**: base 60s, teto 3600s (1h). `marcarFalha` incrementa
 `tentativas` e seta `proximaTentativaEm`. `deveTentar` só retorna `true` se

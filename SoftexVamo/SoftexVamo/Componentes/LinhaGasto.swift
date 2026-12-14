@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// "13:42": hora do gasto (`criadoEm`) em 24h, independente do idioma do aparelho.
-nonisolated func horaCurta(_ data: Date, fuso: TimeZone = .current) -> String {
+nonisolated func horaCurta(_ data: Date, fuso: TimeZone) -> String {
     var cal = Calendar(identifier: .gregorian)
     cal.timeZone = fuso
     let c = cal.dateComponents([.hour, .minute], from: data)
@@ -54,7 +54,7 @@ struct LinhaGasto: View {
 
     @ScaledMetric(relativeTo: .body) private var tamanhoIcone: CGFloat = 36
 
-    private var hora: String { horaCurta(criadoEm) }
+    private var hora: String { horaCurta(criadoEm, fuso: DiaDoCalendario.fusoDoAparelho()) }
 
     private var selo: Selo {
         faltaFoto

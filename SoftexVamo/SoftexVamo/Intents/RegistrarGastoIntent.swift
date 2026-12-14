@@ -77,7 +77,8 @@ nonisolated struct RegistrarGastoIntent: AppIntent {
                 estabelecimento: estabelecimento,
                 cartao: cartao,
                 userId: UsuarioSalvo.id(),
-                em: BancoLocal.container.mainContext
+                em: BancoLocal.container.mainContext,
+                calendario: DiaDoCalendario.calendarioDoAparelho()
             )
         } catch {
             Self.logger.error("Falha ao gravar gasto do Apple Pay: \(error.localizedDescription, privacy: .public)")
@@ -89,7 +90,7 @@ nonisolated struct RegistrarGastoIntent: AppIntent {
             // Se o SyncManager já está configurado (app aberto) sobe agora; sem
             // conexão ou sem configurar, o pedido é ignorado sem erro.
             Task { await SyncManager.shared.sync(forcar: true) }
-            let numero = Calendar.current.component(.day, from: dia)
+            let numero = dia.dia
             var resposta = "Gasto de \(formatarBRL(valor)) em \(titulo) registrado em \(viagem), dia \(numero)."
             if let cartao, !cartao.isEmpty {
                 resposta += " (\(cartao))"
