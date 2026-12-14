@@ -20,9 +20,25 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
 
 | Estado | Quando entra | Quando sai |
 |---|---|---|
-| `aguardandoServidor` | antes do DELETE (se não grava, o DELETE não sai) | vira `confirmada` (abaixo); sai no 4xx do DELETE (exceto 404/408) ou no login da mesma conta |
-| `confirmada` | DELETE com 2xx; ou fim da sessão da conta com o marcador `aguardandoServidor` (refresh recusado = `APIError.authentication`, ou qualquer logout) | quando a limpeza termina sem erro |
+| `aguardandoServidor` | antes do DELETE (se não grava, o DELETE não sai) | vira `confirmada` (abaixo); **sai sem apagar** no 4xx do DELETE (exceto 404/408), no login da mesma conta, num refresh aceito que começou depois do fim do DELETE, ou em qualquer logout comum |
+| `confirmada` | DELETE com 2xx; ou `logoutPorSessaoRecusada` da conta (o servidor recusou o refresh com 401/403) com o marcador `aguardandoServidor` | quando a limpeza termina sem erro |
 
+- Só duas coisas provam que a conta sumiu: o 2xx do DELETE e a recusa do
+  refresh pelo servidor (`refreshRecusadoPeloServidor`: `serverError` 401 ou
+  403). O `NetworkManager.shared` manda essa recusa para o
+  `aoRecusarSessao` (`AuthService.logoutPorSessaoRecusada`); refresh que
+  falha por rede, 5xx ou outro 4xx vai para o `aoDeslogar` de sempre
+  (`logout(revogandoNoServidor: false)`).
+- Logout comum ("Sair da conta" no Perfil, no Início e na cortina do
+  bloqueio; refresh esgotado por rede; login ilegível) tira o marcador
+  `aguardandoServidor` **sem apagar** — revisão de 14/12: confirmar ali
+  apagava o que ainda não tinha subido de uma conta viva.
+- Refresh aceito (`aoRenovarSessao` → `AuthService.sessaoRenovada`) prova
+  que a conta existe: os refresh tokens saem do banco com ela. Só conta se a
+  renovação começou depois do fim da última tentativa de DELETE (nunca com o
+  DELETE em voo — o servidor pode ter renovado e só depois apagado). Um 2xx
+  comum não serve de prova: o access token é um JWT que o servidor pode
+  aceitar sem olhar se a conta ainda existe.
 - `AuthService.retomarLimpezasPendentes()` apaga as contas `confirmada`, uma a
   uma, e só tira o marcador da que terminou. Roda em todo `logout` e sempre que
   a cena fica `.active` (`SoftexVamoApp`). Nunca apaga a conta logada agora.
@@ -46,9 +62,11 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
 ## Erros do DELETE
 
 - 2xx: confirma, desloga, apaga.
-- `APIError.authentication` (refresh recusado): desloga na hora; o logout
-  confirma e apaga. É o caso da segunda tentativa depois de uma resposta
-  perdida.
+- `APIError.authentication` (a sessão acabou no meio): o `NetworkManager` já
+  pediu o logout. Se o servidor recusou o refresh, é o
+  `logoutPorSessaoRecusada`, que confirma e apaga (a segunda tentativa
+  depois de uma resposta perdida); se foi rede, o logout comum tira o
+  marcador. Sem alerta de erro.
 - 4xx com resposta (exceto 404 e 408): o servidor não apagou; o marcador sai.
 - Rede (`URLError`), 5xx, 404, 408, cofre trancado: não se sabe; o marcador
   fica `aguardandoServidor` e a tela diz "Não deu para confirmar a exclusão da
@@ -58,12 +76,16 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
 
 - O servidor não diz "conta não existe" no `/auth/refresh` (os refresh tokens
   saem em cascata com a conta e o refresh volta 401 comum). O app usa o
-  marcador como prova: refresh recusado **com** exclusão pendente = conta
-  excluída. Sem exclusão pendente, nada muda.
-- Com o marcador `aguardandoServidor`, qualquer saída da conta (inclusive
-  "Sair") apaga os dados locais dela. Se o DELETE na verdade não foi aplicado,
-  o que já subiu volta no próximo login; só o que não tinha subido se perde —
-  de uma conta que a pessoa pediu para excluir.
+  marcador como prova: refresh recusado pelo servidor **com** exclusão
+  pendente = conta excluída. Sem exclusão pendente, nada muda.
+- Se a pessoa sai da conta (ou a sessão cai por rede) depois de um DELETE
+  sem resposta que **foi** aplicado, o marcador sai e os dados ficam no
+  aparelho — o app não tem como provar a exclusão. Para fechar esse caso o
+  servidor precisaria dizer "conta não existe" numa rota sem login (PR do
+  servidor primeiro).
+- Um logout comum com o DELETE ainda em voo tira o marcador; se a resposta
+  do DELETE depois se perde, o caso acima se repete. Se o DELETE responde
+  2xx, o marcador volta como `confirmada` e a limpeza roda.
 - Apagar as cópias de quarentena leva junto a parte das outras contas do
   aparelho; só se perde o que elas nunca tinham sincronizado e já tinha ido
   para a quarentena (o app não recuperava isso de qualquer jeito).

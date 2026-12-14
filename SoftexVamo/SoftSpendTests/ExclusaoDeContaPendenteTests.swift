@@ -218,8 +218,9 @@ struct ExclusaoDeContaPendenteTests {
         #expect(limpezas.estado(de: userId) == .aguardandoServidor)
         #expect(try dadosDo(userId) > 0)
 
-        // O `aoDeslogar` padrão do `NetworkManager` depois do refresh recusado.
-        service.logout(revogandoNoServidor: false)
+        // O `aoRecusarSessao` do `NetworkManager.shared` depois do refresh
+        // recusado pelo servidor.
+        service.logoutPorSessaoRecusada()
 
         #expect(try dadosDo(userId) == 0)
         #expect(limpezas.todas().isEmpty)
@@ -232,7 +233,8 @@ struct ExclusaoDeContaPendenteTests {
     }
 
     /// A pessoa toca "Excluir conta" de novo depois da resposta perdida: o
-    /// DELETE leva 401, o refresh é recusado e o erro que volta é
+    /// DELETE leva 401, o servidor recusa o refresh, o `NetworkManager`
+    /// chama o `logoutPorSessaoRecusada` e o erro que volta é
     /// `.authentication`. A exclusão conclui e apaga, sem alerta de erro.
     @Test func segundaTentativaComRefreshRecusadoApagaTudo() async throws {
         try semearTudo(userId: userId, base: 1_000)
@@ -242,13 +244,104 @@ struct ExclusaoDeContaPendenteTests {
         await service.deleteAccount()
         #expect(limpezas.estado(de: userId) == .aguardandoServidor)
 
-        service.deletarContaNoServidor = { throw APIError.authentication }
+        service.deletarContaNoServidor = {
+            await MainActor.run { service.logoutPorSessaoRecusada() }
+            throw APIError.authentication
+        }
         await service.deleteAccount()
 
         #expect(service.isAuthenticated == false)
         #expect(service.errorMessage == nil)
         #expect(try dadosDo(userId) == 0)
         #expect(limpezas.todas().isEmpty)
+    }
+
+    // MARK: - Logout comum não apaga conta viva (revisão do arquiteto)
+
+    /// DELETE sem internet e depois "Sair da conta": nada prova que a conta
+    /// sumiu. O logout tira o marcador e não apaga nada — os gastos e notas
+    /// que ainda não subiram continuam no aparelho.
+    @Test func deleteSemRedeSeguidoDeSairNaoApagaNadaETiraOMarcador() async throws {
+        try semearTudo(userId: userId, base: 1_000)
+        let service = servicoLogado(cofre: CofreDeTeste())
+        service.deletarContaNoServidor = { throw URLError(.notConnectedToInternet) }
+        await service.deleteAccount()
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+
+        service.logout()
+
+        #expect(service.isAuthenticated == false)
+        #expect(limpezas.todas().isEmpty)
+        #expect(try dadosDo(userId) == 7)
+        #expect(try ctx.fetchCount(FetchDescriptor<GastosDia>()) == 1)
+
+        // Nem a próxima abertura apaga: não há exclusão pendente.
+        service.retomarLimpezasPendentes()
+        #expect(try dadosDo(userId) == 7)
+    }
+
+    /// O mesmo com o logout que o `NetworkManager` faz quando o refresh
+    /// falha por rede (`aoDeslogar`, sem revogar): não é recusa do servidor.
+    @Test func deleteSemRedeSeguidoDeLogoutPorRedeNaoApagaNada() async throws {
+        try semearTudo(userId: userId, base: 1_000)
+        let service = servicoLogado(cofre: CofreDeTeste())
+        service.deletarContaNoServidor = { throw URLError(.timedOut) }
+        await service.deleteAccount()
+
+        service.logout(revogandoNoServidor: false)
+
+        #expect(limpezas.todas().isEmpty)
+        #expect(try dadosDo(userId) == 7)
+    }
+
+    /// Refresh aceito depois da tentativa de excluir: a conta existe, o
+    /// marcador sai e nada é apagado — nem num "Sair" depois.
+    @Test func sessaoRenovadaDepoisDoDeleteTiraOMarcador() async throws {
+        try semearTudo(userId: userId, base: 1_000)
+        let service = servicoLogado(cofre: CofreDeTeste())
+        service.deletarContaNoServidor = { throw URLError(.timedOut) }
+        await service.deleteAccount()
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+
+        service.sessaoRenovada(userId: userId, iniciadoEm: .now.addingTimeInterval(1))
+
+        #expect(limpezas.todas().isEmpty)
+        service.logoutPorSessaoRecusada()
+        #expect(try dadosDo(userId) == 7)
+    }
+
+    /// Refresh que começou antes do fim do DELETE não prova nada: o servidor
+    /// pode ter renovado e só depois apagado a conta. O marcador fica.
+    @Test func sessaoRenovadaQueComecouAntesDoFimDoDeleteNaoTiraOMarcador() async throws {
+        let service = servicoLogado(cofre: CofreDeTeste())
+        let antes = Date.now.addingTimeInterval(-60)
+        service.deletarContaNoServidor = { throw URLError(.timedOut) }
+        await service.deleteAccount()
+
+        service.sessaoRenovada(userId: userId, iniciadoEm: antes)
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+
+        // Durante o DELETE em voo, nenhuma renovação conta.
+        service.deletarContaNoServidor = {
+            await MainActor.run {
+                service.sessaoRenovada(userId: "u1", iniciadoEm: .now.addingTimeInterval(3_600))
+            }
+            throw URLError(.timedOut)
+        }
+        await service.deleteAccount()
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+    }
+
+    /// Sessão recusada pelo servidor sem exclusão pendente é um logout
+    /// comum: não apaga nada.
+    @Test func sessaoRecusadaSemExclusaoPendenteNaoApagaNada() throws {
+        try semearTudo(userId: userId, base: 1_000)
+        let service = servicoLogado(cofre: CofreDeTeste())
+
+        service.logoutPorSessaoRecusada()
+
+        #expect(service.isAuthenticated == false)
+        #expect(try dadosDo(userId) == 7)
     }
 
     // MARK: - Nada do usuário sobra no banco, nos arquivos e no cofre

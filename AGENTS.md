@@ -696,10 +696,15 @@ Spec: `docs/exclusao-de-conta.md`.
 
 - `LimpezasDeContaPendentes` (`UserDefaults`) guarda por `userId`
   `aguardandoServidor` (gravado **antes** do `DELETE /auth/conta`; sem ele o
-  DELETE não sai) ou `confirmada`. Vira `confirmada` no 2xx do DELETE ou em
-  qualquer `logout` da conta com o marcador esperando (é o refresh recusado
-  depois de um DELETE aplicado com a resposta perdida). Sai no 4xx do DELETE
-  (exceto 404/408), no login da mesma conta, ou quando a limpeza termina.
+  DELETE não sai) ou `confirmada`. Vira `confirmada` só no 2xx do DELETE ou
+  no `AuthService.logoutPorSessaoRecusada` (o servidor recusou o refresh com
+  401/403 — `refreshRecusadoPeloServidor`; o `NetworkManager.shared` liga
+  esse caminho em `aoRecusarSessao`, os managers de teste caem no
+  `aoDeslogar`). **Logout comum nunca confirma**: "Sair", refresh por rede e
+  login ilegível tiram o marcador sem apagar. Também sai no 4xx do DELETE
+  (exceto 404/408), no login da mesma conta, num refresh aceito que começou
+  depois do fim do DELETE (`aoRenovarSessao` → `sessaoRenovada`; um 2xx
+  comum não prova que a conta existe) e quando a limpeza termina.
 - `AuthService.retomarLimpezasPendentes()` roda em todo `logout` e sempre
   que a cena fica `.active`; nunca apaga a conta logada.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha

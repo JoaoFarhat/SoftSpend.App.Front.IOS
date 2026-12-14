@@ -204,8 +204,10 @@ final class AuthService: ObservableObject {
     ///    próxima abertura tenta de novo, até terminar;
     /// 3. DELETE sem resposta clara (rede, 5xx, resposta perdida): o marcador
     ///    fica `aguardandoServidor`. Se o servidor tinha aplicado, o próximo
-    ///    pedido dá 401, o refresh é recusado e o logout que vem dele
-    ///    confirma e apaga;
+    ///    pedido dá 401, o servidor recusa o refresh e o
+    ///    `logoutPorSessaoRecusada` confirma e apaga. Se não tinha, um
+    ///    refresh aceito (`sessaoRenovada`), o login da mesma conta ou um
+    ///    logout comum tiram o marcador sem apagar nada;
     /// 4. DELETE recusado pelo servidor com 4xx: não foi aplicado, o
     ///    marcador sai.
     ///
@@ -227,14 +229,17 @@ final class AuthService: ObservableObject {
                 mostrarErroDeExclusao("Não foi possível excluir a conta. Tente novamente.")
                 return
             }
+            exclusoesEmAndamento.insert(userId)
         }
 
         do {
             try await deletarContaNoServidor()
         } catch {
+            encerrarTentativaDeExclusao(userId)
             tratarFalhaDoDelete(error, userId: userId)
             return
         }
+        encerrarTentativaDeExclusao(userId)
 
         if let userId {
             limpezasPendentes.marcarConfirmada(userId)
@@ -244,16 +249,45 @@ final class AuthService: ObservableObject {
         logout(revogandoNoServidor: false)
     }
 
-    /// O DELETE falhou. `.authentication` é o refresh recusado (a sessão
-    /// desta conta acabou — repetindo um DELETE que já tinha sido aplicado,
-    /// é a conta que não existe mais): o `NetworkManager` já pediu o logout,
-    /// e ele é feito aqui também, na hora, para confirmar o marcador e
-    /// apagar sem esperar a `Task` dele. 4xx é recusa clara: o marcador sai.
-    /// O resto (rede, 5xx, 404, cofre trancado) não diz se o servidor
-    /// aplicou: o marcador fica esperando.
+    /// DELETEs em voo, por `userId`, e a hora em que a última tentativa de
+    /// cada conta terminou. Só memória: um refresh aceito só prova que a
+    /// conta existe se começou **depois** do DELETE terminar — antes, o
+    /// servidor pode ter respondido ao refresh e só então apagado a conta.
+    /// Depois de reabrir o app, toda renovação é posterior.
+    private var exclusoesEmAndamento: Set<String> = []
+    private var fimDaUltimaExclusao: [String: Date] = [:]
+
+    private func encerrarTentativaDeExclusao(_ userId: String?) {
+        guard let userId else { return }
+        exclusoesEmAndamento.remove(userId)
+        fimDaUltimaExclusao[userId] = .now
+    }
+
+    /// O servidor aceitou o refresh token da conta (`NetworkManager`): ela
+    /// existe. Um DELETE dela que ficou sem resposta não foi aplicado, e o
+    /// marcador `aguardandoServidor` sai — sem apagar nada. Só vale para
+    /// renovação que começou depois do fim da última tentativa de excluir.
+    ///
+    /// Um 2xx comum não serve de prova: o access token é um JWT que o
+    /// servidor pode aceitar sem olhar se a conta ainda existe. O refresh
+    /// token, não — ele sai do banco junto com a conta.
+    func sessaoRenovada(userId: String, iniciadoEm: Date) {
+        guard limpezasPendentes.estado(de: userId) == .aguardandoServidor,
+              !exclusoesEmAndamento.contains(userId) else { return }
+        if let fim = fimDaUltimaExclusao[userId], iniciadoEm <= fim { return }
+        limpezasPendentes.remover(userId)
+    }
+
+    /// O DELETE falhou. `.authentication` é a sessão que acabou no meio: o
+    /// `NetworkManager` já pediu o logout — o `logoutPorSessaoRecusada` se o
+    /// servidor recusou o refresh (repetindo um DELETE já aplicado, é a
+    /// conta que não existe mais: confirma e apaga), o logout comum se foi
+    /// rede (o marcador sai sem apagar). A tela de entrada aparece; não há
+    /// erro para mostrar. 4xx é recusa clara: o marcador sai. O resto (rede,
+    /// 5xx, 404, cofre trancado) não diz se o servidor aplicou: o marcador
+    /// fica esperando.
     private func tratarFalhaDoDelete(_ error: Error, userId: String?) {
         if case APIError.authentication = error {
-            logout(revogandoNoServidor: false)
             return
         }
         if let userId, Self.exclusaoRecusadaPeloServidor(error) {
@@ -319,10 +353,26 @@ final class AuthService: ObservableObject {
     ///
     /// Exclusão de conta pendente (docs/exclusao-de-conta.md): se a conta que
     /// sai tem o marcador `aguardandoServidor` — o DELETE saiu e a resposta
-    /// não chegou —, o fim da sessão confirma a exclusão: é o caminho do
-    /// refresh recusado depois de um DELETE aplicado (a conta não existe
-    /// mais). Em seguida roda a limpeza das contas confirmadas.
+    /// não chegou —, o logout comum ("Sair da conta", rede esgotando o
+    /// refresh, login ilegível) **tira** o marcador sem apagar nada: nada
+    /// disso prova que a conta sumiu, e apagar levaria o que ainda não subiu
+    /// de uma conta viva. Só o `logoutPorSessaoRecusada` confirma. Em
+    /// seguida roda a limpeza das contas já confirmadas.
     func logout(revogandoNoServidor: Bool = true) {
+        encerrarSessao(revogandoNoServidor: revogandoNoServidor, sessaoRecusada: false)
+    }
+
+    /// Logout porque o servidor **recusou** o refresh token
+    /// (`NetworkManager`, `refreshRecusadoPeloServidor`). Com uma exclusão
+    /// da conta esperando resposta, é a prova de que o DELETE foi aplicado:
+    /// o marcador vira `confirmada` e a limpeza apaga os dados. Sem
+    /// exclusão pendente, é o logout comum (sem revogar: o servidor já
+    /// recusou a sessão).
+    func logoutPorSessaoRecusada() {
+        encerrarSessao(revogandoNoServidor: false, sessaoRecusada: true)
+    }
+
+    private func encerrarSessao(revogandoNoServidor: Bool, sessaoRecusada: Bool) {
         // Lido antes de apagar `currentUser` e o `user_data`.
         let userIdQueSai = currentUser?.id ?? UsuarioSalvo.id()
         let refreshToken = lerRefreshTokenParaRevogar()
@@ -338,7 +388,11 @@ final class AuthService: ObservableObject {
 
         if let userIdQueSai,
            limpezasPendentes.estado(de: userIdQueSai) == .aguardandoServidor {
-            limpezasPendentes.marcarConfirmada(userIdQueSai)
+            if sessaoRecusada {
+                limpezasPendentes.marcarConfirmada(userIdQueSai)
+            } else {
+                limpezasPendentes.remover(userIdQueSai)
+            }
         }
         retomarLimpezasPendentes()
 
