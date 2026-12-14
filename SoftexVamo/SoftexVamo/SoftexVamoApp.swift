@@ -126,13 +126,6 @@ struct SoftexVamoApp: App {
                 avisoSemEspaco
             }
         }
-        // iPhone sem código: o pedido respondeu "sem trava" e o bloqueio
-        // desligou para a pessoa não ficar presa fora do app.
-        .alert("Bloqueio desligado", isPresented: $bloqueio.avisoSemTrava) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(BloqueioDoApp.mensagemSemTrava)
-        }
         .environmentObject(authService)
         .environmentObject(errorManager)
         // Único alerta de erro do app: CiclosViewModel, AuthService e as telas

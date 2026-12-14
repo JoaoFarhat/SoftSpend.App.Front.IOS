@@ -32,6 +32,9 @@ usuário ter o mesmo resultado nos dois aparelhos.
 - Uma rodada (`sync`) faz até **5 passadas**; cada passada destrava a etapa seguinte da
   cascata. Item alterado pelo usuário durante o envio fica `pending` e entra na próxima
   passada, sem backoff.
+- `proximaTentativaEm` guarda a espera final calculada no momento da falha, já com o sorteio
+  da §3. `deveTentar` só compara esse instante com `agora` — não sorteia de novo. É isso que
+  espalha as retomadas dos aparelhos depois de uma queda do servidor.
 - Gatilhos de uma rodada (HOJE no iOS), todos com `forcar: true`: **depois de cada alteração
   local** (criar, editar ou apagar viagem, gasto ou nota: `CiclosViewModel.pedirEnvio`), abrir o
   app (`SyncManager.configure`), internet voltando (`SyncManager` observa o `NetworkMonitor`), puxar
@@ -42,29 +45,33 @@ usuário ter o mesmo resultado nos dois aparelhos.
 - **Sem internet** (`NetworkMonitor`): a rodada não chama a API; só publica quantos itens
   estão aguardando ("N alterações aguardando envio"). Não é falha e não gasta tentativa.
 
-## 3. Backoff exponencial (HOJE)
+## 3. Backoff exponencial com sorteio (HOJE)
 
 Só para **falha real** (`marcarFalha`):
 
 ```
 tentativas += 1
-espera = 60 s × min(2^tentativas, 60)      // teto 3600 s
+base = 60 s × 2^tentativas
+espera = min(base × (1 + s), 3600 s)      // s sorteado entre 0 e 0,2 a cada falha
 proximaTentativaEm = agora + espera
 ```
 
 | Falha nº | 1 | 2 | 3 | 4 | 5 | 6 em diante |
 |---|---|---|---|---|---|---|
-| Espera | 2 min | 4 min | 8 min | 16 min | 32 min | 60 min |
+| Espera | 120–144 s | 240–288 s | 480–576 s | 960–1152 s | 1920–2304 s | 3600 s |
 
 Observações:
 
-- "Base 60 s" é a unidade, mas a **primeira** espera já é 120 s (o expoente é aplicado depois
+- "Base 60 s" é a unidade, mas a **primeira** base já é 120 s (o expoente é aplicado depois
   de somar a tentativa). O Android deve reproduzir a tabela, não só a fórmula.
+- O sorteio é feito **uma vez por falha**, no momento em que ela é marcada, e vale só para
+  aquele item. O teto de 3600 s é aplicado depois do acréscimo; como a base da 6ª falha já é
+  3840 s, da 6ª em diante a espera é sempre 3600 s.
 - `deveTentar` só libera o item quando `proximaTentativaEm <= agora`.
 - Sucesso zera `tentativas` e `proximaTentativaEm`. Mudança durante o envio também zera.
 - O backoff é **por item**: um gasto falhando não segura os outros.
 
-**Esperas fixas, sem backoff (HOJE):**
+**Esperas fixas, sem backoff nem sorteio (HOJE):**
 
 | Situação | Item fica | Tentativa | Espera |
 |---|---|---|---|
@@ -83,8 +90,6 @@ Os itens que falharam ficam com o backoff normal; os ainda não tentados ficam c
 
 **PROPOSTAS de ajuste do backoff (valem para iOS e Android):**
 
-- **P1 — jitter:** somar ±20% aleatório na espera, para vários aparelhos (ou vários itens da
-  mesma rodada) não baterem juntos no servidor depois de uma queda.
 - **P2 — respeitar `Retry-After`:** se o `429`/`503` trouxer o cabeçalho, usar o maior entre ele
   e a espera da tabela (hoje o `429` é fixo em 60 s e o cabeçalho é ignorado). Depende de
   conferir se o slowapi/nginx do servidor manda o cabeçalho; sem ele, vale o fixo.
@@ -157,11 +162,13 @@ nunca zera. Proposta, a decidir pelo produto:
 (O Android usa Room; a fase 3 está em `docs/sync-android.md` do repositório dele.)
 
 - Os campos da fila são os mesmos (`syncStatus`, `syncError`, `tentativas`,
-  `proximaTentativaEm`, `clientId`) e a regra de backoff é **a tabela da §3**, calculada no
-  código do app, **não** pelo backoff do WorkManager (o do WorkManager é por trabalho, não por
-  item, e não conhece esperas sem tentativa). Usar o WorkManager só como gatilho (rede
-  disponível, periódico, app aberto) que chama uma `sync()` única e serializada (um só
-  trabalho em andamento por vez).
+  `proximaTentativaEm`, `clientId`) e a regra de backoff é **a tabela da §3, com o mesmo
+  sorteio por falha**, calculada no código do app, **não** pelo backoff do WorkManager (o do
+  WorkManager é por trabalho, não por item, e não conhece esperas sem tentativa). O `s` é
+  sorteado uma única vez ao marcar a falha, o teto de 3600 s é aplicado depois do acréscimo e
+  o resultado é gravado em `proximaTentativaEm`; o `deveTentar` não sorteia de novo. Usar o
+  WorkManager só como gatilho (rede disponível, periódico, app aberto) que chama uma `sync()`
+  única e serializada (um só trabalho em andamento por vez).
 - Os mesmos 5 estados de espera da §3 existem no Android: sem rede (`ConnectivityManager`),
   429 por minuto, aparelho sem credencial legível (Keystore com o aparelho trancado), nota sem
   chave, assinatura necessária. Nenhum soma tentativa.
@@ -180,7 +187,9 @@ nunca zera. Proposta, a decidir pelo produto:
 
 Com um servidor falso que devolve o status configurado e uma hora controlada:
 
-1. Falha 1 a 7 seguidas: `proximaTentativaEm` = +2, +4, +8, +16, +32, +60, +60 min.
+1. Falha 1 a 7 seguidas: com sorteio 0, `proximaTentativaEm` = +120, +240, +480, +960,
+   +1920, +3600, +3600 s; com sorteio 0,2, +144, +288, +576, +1152, +2304, +3600, +3600 s.
+   Com o sorteio real, cada falha fica dentro da faixa da tabela da §3.
 2. Sucesso depois de falhas zera `tentativas` e `proximaTentativaEm`.
 3. Item com `proximaTentativaEm` no futuro não é enviado; com `forcar` é.
 4. `429` por minuto: item `pending`, `tentativas` igual, `syncError` nulo, +60 s, e nenhum
@@ -212,5 +221,5 @@ Com um servidor falso que devolve o status configurado e uma hora controlada:
 
 - **P4** muda o que o usuário vê (um estado novo "precisa de ajuda" e um botão): decidir se
   entra agora ou depois do Android alcançar o iOS.
-- **P1 e P2** são só técnicas e baratas; podem entrar nos dois apps na mesma rodada. **P3** já
+- **P2** é só técnica e barata; pode entrar nos dois apps na mesma rodada. **P3** já
   vale no iOS e o Android deve acompanhar (§6).
