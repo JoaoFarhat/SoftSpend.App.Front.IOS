@@ -318,7 +318,9 @@ private actor TokenRefresher {
         // Todas as tentativas reenviam este mesmo token.
         let task = Task {
             let response: AuthResponse
-            let inicio = Date()
+            // Relógio monotônico, o mesmo do `AuthService`: o instante é
+            // comparado com o fim do último DELETE /auth/conta.
+            let inicio = manager.agoraMonotonicoMs()
             do {
                 response = try await repetindoSeTransitorio(esperas: esperasRefreshTransitorio) {
                     try await manager.refreshAccessToken(refreshToken: refreshToken)
@@ -341,7 +343,7 @@ private actor TokenRefresher {
             // O servidor aceitou o refresh token: a conta existe
             // (docs/exclusao-de-conta.md — os refresh tokens saem junto com
             // a conta, então esta é a prova que um 2xx comum não dá).
-            manager.avisarSessaoRenovada(userId: response.id, iniciadoEm: inicio)
+            manager.avisarSessaoRenovada(userId: response.id, iniciadoEmMs: inicio)
             return response
         }
 
@@ -374,8 +376,8 @@ final class NetworkManager: Sendable {
         aoRecusarSessao: {
             Task { @MainActor in AuthService.shared.logoutPorSessaoRecusada() }
         },
-        aoRenovarSessao: { userId, iniciadoEm in
-            Task { @MainActor in AuthService.shared.sessaoRenovada(userId: userId, iniciadoEm: iniciadoEm) }
+        aoRenovarSessao: { userId, iniciadoEmMs in
+            Task { @MainActor in AuthService.shared.sessaoRenovada(userId: userId, iniciadoEmMs: iniciadoEmMs) }
         }
     )
     nonisolated private let logger = Logger(subsystem: "br.com.softspend", category: "NetworkManager")
@@ -406,10 +408,15 @@ final class NetworkManager: Sendable {
     /// exclusão de conta pendente. Sem valor no `init`, é o `aoDeslogar`.
     private nonisolated let aoRecusarSessao: @Sendable () -> Void
 
-    /// Refresh aceito pelo servidor, com o `userId` da resposta e a hora em
-    /// que a renovação começou: no app, prova que a conta existe e tira uma
-    /// exclusão que ficou sem resposta. Sem valor no `init`, não faz nada.
-    private nonisolated let aoRenovarSessao: @Sendable (String, Date) -> Void
+    /// Refresh aceito pelo servidor, com o `userId` da resposta e o instante
+    /// (`relogio`, ms) em que a renovação começou: no app, prova que a conta
+    /// existe e tira uma exclusão que ficou sem resposta. Sem valor no
+    /// `init`, não faz nada.
+    private nonisolated let aoRenovarSessao: @Sendable (String, Int64) -> Void
+
+    /// Relógio monotônico em ms (`RelogioMonotonico.agoraMs` no app, o
+    /// mesmo do `AuthService`); injetado nos testes.
+    private nonisolated let relogio: @Sendable () -> Int64
 
     /// Par renovado que o Keychain recusou gravar, esperando nova tentativa
     /// (§1.1 de docs/keychain-login.md). Com pendente, as leituras o
@@ -459,7 +466,8 @@ final class NetworkManager: Sendable {
             Task { @MainActor in AuthService.shared.logoutPorLoginIlegivel() }
         },
         aoRecusarSessao: (@Sendable () -> Void)? = nil,
-        aoRenovarSessao: (@Sendable (String, Date) -> Void)? = nil
+        aoRenovarSessao: (@Sendable (String, Int64) -> Void)? = nil,
+        relogio: @escaping @Sendable () -> Int64 = { RelogioMonotonico.agoraMs() }
     ) {
         self.session = session
         self.uploadSession = uploadSession
@@ -468,6 +476,7 @@ final class NetworkManager: Sendable {
         self.aoDeslogarPorLoginIlegivel = aoDeslogarPorLoginIlegivel
         self.aoRecusarSessao = aoRecusarSessao ?? aoDeslogar
         self.aoRenovarSessao = aoRenovarSessao ?? { _, _ in }
+        self.relogio = relogio
         self.refresher = TokenRefresher()
     }
 
@@ -624,8 +633,13 @@ final class NetworkManager: Sendable {
     }
 
     /// Chamado pelo `TokenRefresher` quando o servidor aceitou o refresh.
-    nonisolated func avisarSessaoRenovada(userId: String, iniciadoEm: Date) {
-        aoRenovarSessao(userId, iniciadoEm)
+    nonisolated func avisarSessaoRenovada(userId: String, iniciadoEmMs: Int64) {
+        aoRenovarSessao(userId, iniciadoEmMs)
+    }
+
+    /// O instante em que o `TokenRefresher` começa a renovação.
+    nonisolated func agoraMonotonicoMs() -> Int64 {
+        relogio()
     }
 
     /// `.ilegivel` na leitura: o login deste aparelho não volta com o

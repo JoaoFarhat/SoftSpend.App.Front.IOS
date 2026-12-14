@@ -8,6 +8,42 @@
 //
 
 import Foundation
+import os
+
+/// Onde os marcadores ficam guardados: o valor bruto (o que o
+/// `UserDefaults` devolve para a chave), sem interpretar. O app usa o
+/// `UserDefaults`; os testes usam `ArmazemDeMarcadoresEmMemoria`
+/// (`SoftSpendTests`), para nunca tocar nos marcadores de verdade do
+/// aparelho.
+protocol ArmazemDeMarcadores: AnyObject {
+    func ler() -> Any?
+    /// `nil` apaga.
+    func gravar(_ valor: Any?)
+}
+
+/// O armazém do app: a chave `limpezas_de_conta_pendentes` do
+/// `UserDefaults`. A gravação chega ao `cfprefsd` na hora, então o
+/// marcador sobrevive ao app fechado logo depois — o que importa, porque o
+/// DELETE sai em seguida.
+final class ArmazemDeMarcadoresDefaults: ArmazemDeMarcadores {
+    private let defaults: UserDefaults
+    private let chave: String
+
+    init(defaults: UserDefaults = .standard, chave: String = LimpezasDeContaPendentes.chave) {
+        self.defaults = defaults
+        self.chave = chave
+    }
+
+    func ler() -> Any? { defaults.object(forKey: chave) }
+
+    func gravar(_ valor: Any?) {
+        if let valor {
+            defaults.set(valor, forKey: chave)
+        } else {
+            defaults.removeObject(forKey: chave)
+        }
+    }
+}
 
 /// Lembra, entre aberturas do app, quais contas excluídas ainda têm dados
 /// no aparelho. Sem ele, uma limpeza que falhava (banco ocupado pelo envio,
@@ -18,17 +54,18 @@ import Foundation
 ///
 /// - `aguardandoServidor`: o DELETE foi (ou vai ser) enviado e ainda não se
 ///   sabe se o servidor aplicou. Vira `confirmada` quando o DELETE dá certo
-///   ou quando a sessão dessa conta acaba (refresh recusado, que é o que
-///   acontece depois de uma exclusão aplicada com a resposta perdida); sai
-///   quando o servidor recusa o DELETE com uma resposta clara (4xx) ou
-///   quando a mesma conta entra de novo (o login prova que ela existe).
+///   ou quando o servidor recusa o refresh dessa conta; sai quando o
+///   servidor recusa o DELETE com uma resposta clara (4xx), quando a mesma
+///   conta entra de novo ou renova a sessão (prova de que ela existe) ou
+///   num logout comum.
 /// - `confirmada`: a conta não existe mais. `AuthService.retomarLimpezasPendentes`
 ///   tenta apagar a cada abertura e só tira o marcador quando tudo saiu.
 ///
-/// Fica no `UserDefaults`: a gravação chega ao `cfprefsd` na hora, então o
-/// marcador sobrevive ao app fechado logo depois — o que importa, porque o
-/// DELETE sai em seguida. O marcador guarda só o `userId`, e sai junto com
-/// os dados.
+/// Entrada ilegível (valor que não é um `Estado` conhecido — de uma versão
+/// futura do app, por exemplo): a leitura a ignora e registra no log (só a
+/// quantidade, nunca o `userId`), e gravar ou remover OUTRA conta a mantém
+/// exatamente como estava. Antes ela sumia na primeira gravação, e com ela
+/// a pendência de apagar os dados daquela conta.
 final class LimpezasDeContaPendentes {
     nonisolated enum Estado: String, Equatable, Sendable {
         case aguardandoServidor
@@ -41,26 +78,47 @@ final class LimpezasDeContaPendentes {
 
     static let chave = "limpezas_de_conta_pendentes"
 
-    static let shared = LimpezasDeContaPendentes()
+    /// Onde vai o valor inteiro que não é um dicionário (não dá para ler
+    /// conta nenhuma dele): guardado à parte, nunca sobrescrito.
+    static let chaveIlegivel = "limpezas_de_conta_pendentes.ilegivel"
 
-    private let defaults: UserDefaults
+    static let shared = LimpezasDeContaPendentes(defaults: .standard)
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    private static let logger = Logger(subsystem: "br.com.softspend", category: "LimpezasDeContaPendentes")
+
+    private let armazem: ArmazemDeMarcadores
+    /// Só para o valor inteiro ilegível (`chaveIlegivel`).
+    private let armazemIlegivel: ArmazemDeMarcadores?
+
+    init(armazem: ArmazemDeMarcadores, armazemIlegivel: ArmazemDeMarcadores? = nil) {
+        self.armazem = armazem
+        self.armazemIlegivel = armazemIlegivel
+    }
+
+    convenience init(defaults: UserDefaults) {
+        self.init(
+            armazem: ArmazemDeMarcadoresDefaults(defaults: defaults),
+            armazemIlegivel: ArmazemDeMarcadoresDefaults(defaults: defaults, chave: Self.chaveIlegivel)
+        )
     }
 
     func estado(de userId: String) -> Estado? {
         todas()[userId]
     }
 
-    /// Todos os marcadores. Valor que não é um `Estado` conhecido é ignorado.
+    /// Os marcadores legíveis. Entrada ilegível fica de fora, com log.
     func todas() -> [String: Estado] {
-        guard let bruto = defaults.dictionary(forKey: Self.chave) else { return [:] }
         var resultado: [String: Estado] = [:]
-        for (userId, valor) in bruto {
-            if let texto = valor as? String, let estado = Estado(rawValue: texto) {
+        var ilegiveis = 0
+        for (userId, valor) in bruto() {
+            if let estado = Self.estado(de: valor) {
                 resultado[userId] = estado
+            } else {
+                ilegiveis += 1
             }
+        }
+        if ilegiveis > 0 {
+            Self.logger.error("Marcadores de exclusão ilegíveis mantidos como estavam: \(ilegiveis, privacy: .public)")
         }
         return resultado
     }
@@ -83,23 +141,43 @@ final class LimpezasDeContaPendentes {
         gravar(userId, .confirmada)
     }
 
+    /// Tira só a entrada de `userId`; as outras, legíveis ou não, ficam como
+    /// estavam.
     func remover(_ userId: String) {
-        var atual = todas()
+        var atual = bruto()
         guard atual.removeValue(forKey: userId) != nil else { return }
         salvar(atual)
     }
 
+    private static func estado(de valor: Any) -> Estado? {
+        guard let texto = valor as? String else { return nil }
+        return Estado(rawValue: texto)
+    }
+
+    /// O dicionário como está guardado, com as entradas ilegíveis. Valor
+    /// inteiro que não é um dicionário vai para `chaveIlegivel` (uma vez só,
+    /// sem sobrescrever o que já estava lá) e conta como vazio.
+    private func bruto() -> [String: Any] {
+        guard let valor = armazem.ler() else { return [:] }
+        if let dicionario = valor as? [String: Any] { return dicionario }
+        Self.logger.error("Marcadores de exclusão ilegíveis por inteiro; guardados à parte")
+        if let armazemIlegivel, armazemIlegivel.ler() == nil {
+            armazemIlegivel.gravar(valor)
+            armazem.gravar(nil)
+        }
+        return [:]
+    }
+
     private func gravar(_ userId: String, _ estado: Estado) {
-        var atual = todas()
-        atual[userId] = estado
+        var atual = bruto()
+        atual[userId] = estado.rawValue
         salvar(atual)
     }
 
-    private func salvar(_ marcadores: [String: Estado]) {
-        if marcadores.isEmpty {
-            defaults.removeObject(forKey: Self.chave)
-        } else {
-            defaults.set(marcadores.mapValues(\.rawValue), forKey: Self.chave)
-        }
+    private func salvar(_ marcadores: [String: Any]) {
+        // Sem como guardar o valor ilegível à parte, ele não é sobrescrito: a
+        // gravação não acontece e o `marcarAguardandoServidor` lança.
+        if let valor = armazem.ler(), !(valor is [String: Any]) { return }
+        armazem.gravar(marcadores.isEmpty ? nil : marcadores)
     }
 }

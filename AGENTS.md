@@ -705,6 +705,20 @@ Spec: `docs/exclusao-de-conta.md`.
   (exceto 404/408), no login da mesma conta, num refresh aceito que começou
   depois do fim do DELETE (`aoRenovarSessao` → `sessaoRenovada`; um 2xx
   comum não prova que a conta existe) e quando a limpeza termina.
+- Refresh aceito: o `TokenRefresher` lê o instante antes de enviar o
+  `/auth/refresh` no relógio monotônico (`relogio` do `init` do
+  `NetworkManager`, ms) e o `AuthService` compara com o fim do DELETE no
+  mesmo relógio (`init(limpezasPendentes:relogio:)`). Só tira o marcador
+  `aguardandoServidor` da conta logada, sem DELETE em voo e com o refresh
+  começado depois (empate não conta). `confirmada` nunca sai por aqui.
+- O `AuthService` recebe `limpezasPendentes` no `init`, **sem padrão**
+  (app: `.shared`; testes: `AuthService.deTeste()` /
+  `LimpezasDeContaPendentes.emMemoria()`, em `SoftSpendTests/MarcadoresEmMemoria.swift`).
+  O armazenamento fica atrás de `ArmazemDeMarcadores` (`UserDefaults` no app).
+- Entrada ilegível no marcador não some: a leitura a ignora (log só com a
+  quantidade, sem o `userId`) e gravar/remover outra conta a mantém como
+  estava. Valor inteiro que não é dicionário vai para
+  `limpezas_de_conta_pendentes.ilegivel`, sem sobrescrever.
 - `AuthService.retomarLimpezasPendentes()` roda em todo `logout` e sempre
   que a cena fica `.active`; nunca apaga a conta logada.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
