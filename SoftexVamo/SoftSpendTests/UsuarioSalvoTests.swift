@@ -49,7 +49,7 @@ struct UsuarioSalvoTests {
                                 periodo: "13/11 - 15/11", diaria: 100, titulo: "Cuiabá, MT")
         ciclo.criadoEm = agora
         ctx.insert(ciclo)
-        let dia = DiaSoftex(data: hoje, saldo: 100)
+        let dia = DiaSoftex(data: hoje, fuso: cal.timeZone, saldo: 100)
         dia.ciclo = ciclo
         ctx.insert(dia)
         try ctx.save()

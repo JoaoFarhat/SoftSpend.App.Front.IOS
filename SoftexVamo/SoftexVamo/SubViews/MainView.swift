@@ -158,7 +158,8 @@ struct MainView: View {
             if fase == .background {
                 PainelHojeApp.atualizar(contexto: modelContext,
                                         userId: authService.currentUser?.id ?? "",
-                                        hoje: hoje)
+                                        hoje: hoje,
+                                        calendario: DiaDoCalendario.calendarioDoAparelho())
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
@@ -343,11 +344,14 @@ extension CiclosViewModel {
     /// `observarViagemDoInicio` do Android, uma alteração de gasto não faz a
     /// seleção reler os dias do histórico inteiro.
     func cicloInicioEm(_ hoje: Date) -> CicloSoftex? {
+        // O fuso do aparelho lido agora, a cada escolha: quem viaja e muda de
+        // fuso vê o "hoje" novo (`docs/fuso-horario.md` §3, item 3).
+        let calendario = DiaDoCalendario.calendarioDoAparelho()
         if viagensObservadasProntas {
-            guard let escolhida = viagemDoInicio(viagensObservadas, hoje: hoje) else { return nil }
-            return ciclo(id: escolhida.id) ?? cicloDoInicio(allCiclos, hoje: hoje)
+            guard let escolhida = viagemDoInicio(viagensObservadas, hoje: hoje, calendario: calendario) else { return nil }
+            return ciclo(id: escolhida.id) ?? cicloDoInicio(allCiclos, hoje: hoje, calendario: calendario)
         }
-        return cicloDoInicio(allCiclos, hoje: hoje)
+        return cicloDoInicio(allCiclos, hoje: hoje, calendario: calendario)
     }
 
     /// As ações de gasto do ViewModel trabalham sobre `atualCiclo`; antes de

@@ -59,7 +59,7 @@ struct EdicaoCicloSyncTests {
     /// Os dias locais ordenados por data, num contexto novo.
     func lerDias() throws -> [DiaSoftex] {
         let ctx = ModelContext(container)
-        return try ctx.fetch(FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.data)]))
+        return try ctx.fetch(FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.dataLocal)]))
     }
 
     // MARK: Testes
@@ -109,8 +109,8 @@ struct EdicaoCicloSyncTests {
         // Como o `editCiclo` faz ao incluir uma data na viagem.
         let ctx = ModelContext(container)
         let ciclo = try cicloLocal(ctx)
-        let ultimoDia = try #require(ciclo.dias?.max { $0.data < $1.data })
-        let novoDia = DiaSoftex(data: ultimoDia.data.addingTimeInterval(86400), saldo: ciclo.diaria)
+        let ultimoDia = try #require(ciclo.dias?.max { $0.diaCivil < $1.diaCivil })
+        let novoDia = DiaSoftex(dia: ultimoDia.diaCivil.somando(dias: 1), saldo: ciclo.diaria)
         ctx.insert(novoDia)
         novoDia.ciclo = ciclo
         ciclo.periodo = "01/09 - 04/09"
@@ -135,7 +135,7 @@ struct EdicaoCicloSyncTests {
 
         // Gastos no primeiro e no último dia, já sincronizados.
         var ctx = ModelContext(container)
-        var dias = try ctx.fetch(FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.data)]))
+        var dias = try ctx.fetch(FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.dataLocal)]))
         let primeiroDia = try #require(dias.first)
         let ultimoDia = try #require(dias.last)
         ctx.insert(GastosDia(valor: 25, titulo: "Almoço", categoria: .ALIMENTACAO, dia: primeiroDia))
@@ -149,7 +149,7 @@ struct EdicaoCicloSyncTests {
         // ganham `deletadoEm` e ficam `pending`.
         ctx = ModelContext(container)
         let ciclo = try cicloLocal(ctx)
-        let diaRemovido = try #require(ciclo.dias?.max { $0.data < $1.data })
+        let diaRemovido = try #require(ciclo.dias?.max { $0.diaCivil < $1.diaCivil })
         diaRemovido.deletadoEm = .now
         diaRemovido.syncStatus = .pending
         for gasto in diaRemovido.gastos where gasto.deletadoEm == nil {

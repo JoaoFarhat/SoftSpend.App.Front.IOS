@@ -1,15 +1,21 @@
 import SwiftUI
 
-/// "21 de julho", sempre em português.
-nonisolated func diaPorExtenso(_ data: Date, fuso: TimeZone = .current) -> String {
+/// "21 de julho", sempre em português: a data em que o instante `data` cai
+/// no `fuso` (de quem chama, sem padrão).
+nonisolated func diaPorExtenso(_ data: Date, fuso: TimeZone) -> String {
     var estilo = Date.FormatStyle(locale: Locale(identifier: "pt_BR")).day().month(.wide)
     estilo.timeZone = fuso
     return data.formatted(estilo)
 }
 
+/// "21 de julho" de um dia da viagem — data de calendário, sem fuso.
+nonisolated func diaPorExtenso(_ dia: DiaCivil) -> String {
+    dia.formatado(Date.FormatStyle(locale: Locale(identifier: "pt_BR")).day().month(.wide))
+}
+
 /// O que o VoiceOver lê numa barra: "21 de julho, passou R$ 38".
-func textoAcessivelBarra(_ dia: DiaResumo, fuso: TimeZone = .current) -> String {
-    let data = diaPorExtenso(dia.data, fuso: fuso)
+func textoAcessivelBarra(_ dia: DiaResumo) -> String {
+    let data = diaPorExtenso(dia.data)
     let prefixo = dia.ehHoje ? "Hoje, \(data)" : data
     if dia.futuro { return "\(prefixo), ainda não chegou" }
     if dia.estourou { return "\(prefixo), passou \(formatarBRLCurto(dia.passou))" }
@@ -25,8 +31,6 @@ struct BarrasPorDia: View {
     /// Altura que representa 100% da diária.
     @ScaledMetric(relativeTo: .body) private var alturaDiaria: CGFloat = 50
 
-    private var calendario: Calendar { .current }
-
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             ForEach(dias) { dia in
@@ -41,7 +45,7 @@ struct BarrasPorDia: View {
         VStack(spacing: 6) {
             barra(dia)
                 .frame(height: alturaDiaria * 1.25, alignment: .bottom)
-            Text("\(calendario.component(.day, from: dia.data))")
+            Text("\(dia.data.dia)")
                 .font(.caption2.weight(dia.ehHoje ? .bold : .regular))
                 .monospacedDigit()
                 .foregroundStyle(corRotulo(dia))

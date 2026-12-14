@@ -142,8 +142,8 @@ struct VitrineView: View {
     // MARK: Apoio
 
     private func gastos(do n: Int) -> [GastosDia] {
-        let alvo = Calendar.current.startOfDay(for: dados.dia(n))
-        let dia = (dados.ciclo.dias ?? []).first { Calendar.current.startOfDay(for: $0.data) == alvo }
+        let alvo = DiaCivil(ano: 2026, mes: 7, dia: n)!
+        let dia = (dados.ciclo.dias ?? []).first { $0.diaCivil == alvo }
         return (dia?.gastos ?? []).sorted { $0.criadoEm > $1.criadoEm }
     }
 

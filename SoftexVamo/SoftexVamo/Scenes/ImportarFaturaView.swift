@@ -321,10 +321,10 @@ struct ImportarFaturaView: View {
         ].compactMap { $0 }.joined(separator: " ")
         var detalhes: [String] = []
         if let fechamento = fatura?.fechamento {
-            detalhes.append("fecha \(dataCurta(fechamento))")
+            detalhes.append("fecha \(dataCurta(fechamento, fuso: DiaDoCalendario.fusoDoAparelho()))")
         }
         if let vencimento = fatura?.vencimento {
-            detalhes.append("vence \(dataCurta(vencimento))")
+            detalhes.append("vence \(dataCurta(vencimento, fuso: DiaDoCalendario.fusoDoAparelho()))")
         }
         if let total = fatura?.totalFatura {
             detalhes.append("total \(formatarBRL(total))")
@@ -506,7 +506,8 @@ struct ImportarFaturaView: View {
                 .font(.body)
                 .foregroundStyle(Tema.texto)
                 .fixedSize(horizontal: false, vertical: true)
-            let detalhes = [dataCurta(compra.data), compra.textoParcela, compra.valorOriginal]
+            let detalhes = [dataCurta(compra.data, fuso: DiaDoCalendario.fusoDoAparelho()),
+                            compra.textoParcela, compra.valorOriginal]
                 .compactMap { $0 }
                 .joined(separator: " · ")
             if !detalhes.isEmpty {

@@ -1,0 +1,34 @@
+{
+  "fonte": "docs/fuso-horario.md §6 do SoftSpend.App.Front.Android (a mesma tabela, com os mesmos números). Mudou lá, muda aqui.",
+  "versao": 1,
+  "instanteParaDia": [
+    { "caso": "Gasto às 23h30 em São Paulo", "instante": "2026-07-22T02:30:00Z", "fuso": "America/Sao_Paulo", "dia": "2026-07-21" },
+    { "caso": "Gasto às 23h30 em Lisboa", "instante": "2026-07-21T22:30:00Z", "fuso": "Europe/Lisbon", "dia": "2026-07-21" },
+    { "caso": "Gasto às 23h30 em Tóquio", "instante": "2026-07-21T14:30:00Z", "fuso": "Asia/Tokyo", "dia": "2026-07-21" },
+    { "caso": "Mesmo instante, São Paulo", "instante": "2026-07-21T22:30:00Z", "fuso": "America/Sao_Paulo", "dia": "2026-07-21" },
+    { "caso": "Mesmo instante, Lisboa", "instante": "2026-07-21T22:30:00Z", "fuso": "Europe/Lisbon", "dia": "2026-07-21" },
+    { "caso": "Mesmo instante, Tóquio", "instante": "2026-07-21T22:30:00Z", "fuso": "Asia/Tokyo", "dia": "2026-07-22" }
+  ],
+  "viagemQueCruzaFuso": {
+    "criadaEm": "America/Sao_Paulo",
+    "dias": ["2026-07-21", "2026-07-22", "2026-07-23"],
+    "gasto": "2026-07-22T14:30:00Z",
+    "fusoDoGasto": "Asia/Tokyo",
+    "diaDoGasto": "2026-07-22"
+  },
+  "diaNoFio": {
+    "fusosDoCelular": ["America/Sao_Paulo", "Europe/Paris", "Pacific/Auckland", "Pacific/Honolulu", "Asia/Tokyo"],
+    "dia": "2026-07-21",
+    "dataLocal": "2026-07-21",
+    "data": "2026-07-21T00:00:00Z"
+  },
+  "respostaSemDataLocal": {
+    "instantes": ["2026-07-20T22:00:00Z", "2026-07-21T03:00:00Z", "2026-07-21T00:00:00Z"],
+    "dia": "2026-07-21"
+  },
+  "migracao": {
+    "fusosDoCelular": ["America/Sao_Paulo", "Europe/Paris", "Pacific/Auckland", "Pacific/Honolulu", "Asia/Tokyo"],
+    "instantes": ["2026-07-21T03:00:00Z", "2026-07-20T22:00:00Z", "2026-07-21T00:00:00Z"],
+    "dia": "2026-07-21"
+  }
+}

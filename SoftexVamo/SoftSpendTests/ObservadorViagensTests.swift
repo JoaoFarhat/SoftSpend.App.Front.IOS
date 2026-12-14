@@ -98,7 +98,7 @@ struct ObservadorViagensTests {
                             gasto_total: 0, periodo: "", diaria: diaria, titulo: titulo, dias: [])
         ctx.insert(c)
         for n in ini...fim {
-            let dia = DiaSoftex(data: d("\(n)/\(mes)"), saldo: diaria)
+            let dia = DiaSoftex(data: d("\(n)/\(mes)"), fuso: cal.timeZone, saldo: diaria)
             ctx.insert(dia)
             dia.ciclo = c
         }
@@ -106,7 +106,7 @@ struct ObservadorViagensTests {
     }
 
     func primeiroDia(_ c: CicloSoftex) -> DiaSoftex {
-        c.dias!.min(by: { $0.data < $1.data })!
+        c.dias!.min(by: { $0.diaCivil < $1.diaCivil })!
     }
 
     @discardableResult
@@ -245,11 +245,11 @@ struct ObservadorViagensTests {
     @Test func viagemDoInicioPrefereASobrepostaQueComecouAntes() {
         let maisAntiga = ViagemObservada(
             id: UUID(), titulo: "Antiga", valorTotal: 0, gastoTotalGravado: 0, gastoTotal: 0,
-            criadoEm: d("01/07"), inicio: cal.startOfDay(for: d("01/07")), fim: cal.startOfDay(for: d("10/07"))
+            criadoEm: d("01/07"), inicio: DiaCivil.de("2026-07-01"), fim: DiaCivil.de("2026-07-10")
         )
         let maisNova = ViagemObservada(
             id: UUID(), titulo: "Nova", valorTotal: 0, gastoTotalGravado: 0, gastoTotal: 0,
-            criadoEm: d("02/07"), inicio: cal.startOfDay(for: d("05/07")), fim: cal.startOfDay(for: d("12/07"))
+            criadoEm: d("02/07"), inicio: DiaCivil.de("2026-07-05"), fim: DiaCivil.de("2026-07-12")
         )
 
         #expect(viagemDoInicio([maisNova, maisAntiga], hoje: d("06/07"), calendario: cal)?.id == maisAntiga.id)

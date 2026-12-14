@@ -1,16 +1,15 @@
 import SwiftUI
 
 /// "20 a 25 de julho"; "28 de julho a 2 de agosto"; "20 de julho" para um dia só.
-nonisolated func periodoPorExtenso(de inicio: Date, ate fim: Date, calendario: Calendar = .current) -> String {
-    let fuso = calendario.timeZone
-    let diaIni = calendario.component(.day, from: inicio)
-    if calendario.isDate(inicio, inSameDayAs: fim) {
-        return diaPorExtenso(inicio, fuso: fuso)
+/// Datas de calendário: não depende de fuso.
+nonisolated func periodoPorExtenso(de inicio: DiaCivil, ate fim: DiaCivil) -> String {
+    if inicio == fim {
+        return diaPorExtenso(inicio)
     }
-    if calendario.isDate(inicio, equalTo: fim, toGranularity: .month) {
-        return "\(diaIni) a \(diaPorExtenso(fim, fuso: fuso))"
+    if inicio.ano == fim.ano && inicio.mes == fim.mes {
+        return "\(inicio.dia) a \(diaPorExtenso(fim))"
     }
-    return "\(diaPorExtenso(inicio, fuso: fuso)) a \(diaPorExtenso(fim, fuso: fuso))"
+    return "\(diaPorExtenso(inicio)) a \(diaPorExtenso(fim))"
 }
 
 /// "Cuiabá" a partir de "Cuiabá, MT".

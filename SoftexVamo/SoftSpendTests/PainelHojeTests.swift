@@ -56,7 +56,7 @@ struct PainelHojeTests {
                             diaria: 180, titulo: "Cuiabá, MT")
         ctx.insert(c)
         for n in 10...12 {
-            let dia = DiaSoftex(data: d("\(n)/07"), saldo: 180)
+            let dia = DiaSoftex(data: d("\(n)/07"), fuso: cal.timeZone, saldo: 180)
             ctx.insert(dia)
             dia.ciclo = c
         }
@@ -64,7 +64,7 @@ struct PainelHojeTests {
     }
 
     func diaDo(_ c: CicloSoftex, _ n: Int) -> DiaSoftex {
-        c.dias!.first { cal.component(.day, from: $0.data) == n }!
+        c.dias!.first { $0.diaCivil.dia == n }!
     }
 
     @discardableResult

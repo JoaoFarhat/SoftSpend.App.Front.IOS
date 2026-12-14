@@ -82,7 +82,7 @@ struct DemoInicioView: View {
             return Lancamento(ciclo: dados.ciclo, comFoto: true, etapa: .camera,
                               previewCamera: DadosExemplo.imagemComprovante())
         case .confirmar:
-            let r = RascunhoGasto(dia: diaDeHoje(dados.ciclo, hoje: dados.hoje))
+            let r = RascunhoGasto(dia: diaDeHoje(dados.ciclo, hoje: DiaCivil(ano: 2026, mes: 7, dia: 23)!))
             r.imagem = DadosExemplo.imagemComprovante()
             r.titulo = "Spoleto"
             r.valorTexto = "43,10"
@@ -97,7 +97,8 @@ struct DemoInicioView: View {
 
     /// Tela 4: Cuiabá, 20 a 25/07, digitando só a diária de R$ 450.
     private var formularioExemplo: FormularioViagem {
-        var f = FormularioViagem(ida: dados.dia(20), volta: dados.dia(25), destino: "Cuiabá, MT", hoje: dados.hoje)
+        var f = FormularioViagem(ida: dados.dia(20), volta: dados.dia(25), destino: "Cuiabá, MT",
+                                 calendario: dados.calendario, hoje: dados.hoje)
         f.editarDiaria("450")
         f.formatarCampos()
         return f
@@ -129,7 +130,8 @@ struct DemoInicioView: View {
                 // Tela 13: um aviso de cada tipo (a permissão é pedida no primeiro).
                 guard estado == .aviso else { return }
                 // Espaçados para cada banner poder ser capturado sozinho.
-                await AvisoDiaria.agendar(.oitentaPorCento(livre: 90, data: dados.hoje), cidade: "Cuiabá", diaria: 450)
+                await AvisoDiaria.agendar(.oitentaPorCento(livre: 90, data: DiaCivil(ano: 2026, mes: 7, dia: 23)!),
+                                          cidade: "Cuiabá", diaria: 450)
                 try? await Task.sleep(for: .seconds(8))
                 await AvisoDiaria.agendar(.passou(valor: 38, data: dados.dia(21)), cidade: "Cuiabá", diaria: 450)
             }
