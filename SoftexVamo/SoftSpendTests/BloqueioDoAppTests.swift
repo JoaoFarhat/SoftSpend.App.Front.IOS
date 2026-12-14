@@ -442,8 +442,9 @@ struct BloqueioDoAppTests {
     }
 
     @Test func avisoDeDiariaComBloqueioLigadoSemValorNemCidade() {
-        let oitenta = AvisoDiaria.oitentaPorCento(livre: 36, cicloId: UUID(), data: Date())
-        let passou = AvisoDiaria.passou(valor: 20, cicloId: UUID(), data: Date())
+        let hoje = DiaCivil(instante: Date(), fuso: .current)
+        let oitenta = AvisoDiaria.oitentaPorCento(livre: 36, cicloId: UUID(), data: hoje)
+        let passou = AvisoDiaria.passou(valor: 20, cicloId: UUID(), data: hoje)
         let a = oitenta.conteudo(cidade: "Cuiabá", diaria: 180, bloqueado: true)
         #expect(a.titulo == "Você usou 80% da diária de hoje")
         #expect(a.corpo == "Abra o SoftSpend para ver quanto ainda dá para gastar.")
