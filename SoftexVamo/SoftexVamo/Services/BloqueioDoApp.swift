@@ -116,7 +116,8 @@ final class BloqueioDoApp: ObservableObject {
         bloqueio.aoMudarAtivo = { _ in
             PainelHojeApp.bloqueioMudou(
                 contexto: BancoLocal.container.mainContext,
-                userId: AuthService.shared.currentUser?.id ?? UsuarioSalvo.id() ?? ""
+                userId: AuthService.shared.currentUser?.id ?? UsuarioSalvo.id() ?? "",
+                calendario: DiaDoCalendario.calendarioDoAparelho()
             )
         }
         return bloqueio

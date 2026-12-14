@@ -62,8 +62,8 @@ enum PainelHojeApp {
     /// desligado, monta de novo com as viagens do banco) e recarrega o widget
     /// sempre — o conteúdo dele depende da chave mesmo sem resumo gravado.
     static func bloqueioMudou(contexto: ModelContext, userId: String,
-                              defaults: UserDefaults? = nil) {
-        atualizar(contexto: contexto, userId: userId, defaults: defaults)
+                              defaults: UserDefaults? = nil, calendario: Calendar) {
+        atualizar(contexto: contexto, userId: userId, defaults: defaults, calendario: calendario)
         recarregarWidget()
     }
 

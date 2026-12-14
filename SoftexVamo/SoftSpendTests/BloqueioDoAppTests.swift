@@ -404,21 +404,25 @@ struct BloqueioDoAppTests {
         ctx.insert(dia)
         dia.ciclo = ciclo
 
-        #expect(PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults))
+        #expect(PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults,
+                                        calendario: Calendar.current))
         #expect(PainelHoje.ler(de: defaults) != nil)
 
         PainelHoje.gravarBloqueioAtivo(true, em: defaults)
-        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults)
+        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults,
+                                calendario: Calendar.current)
         #expect(PainelHoje.ler(de: defaults) == nil)
         #expect(PainelHoje.conteudoDoWidget(de: defaults) == .bloqueado)
 
         PainelHoje.gravarBloqueioAtivo(false, em: defaults)
-        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults)
+        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults,
+                                calendario: Calendar.current)
         #expect(PainelHoje.ler(de: defaults)?.cidade == "Recife, PE")
     }
 
     @Test func atalhoComBloqueioLigadoNaoMostraValorNemViagem() {
-        let gravado = ResultadoRegistro.gravado(titulo: "Padaria", valor: 12.34, viagem: "Cuiabá, MT", dia: Date())
+        let gravado = ResultadoRegistro.gravado(titulo: "Padaria", valor: 12.34, viagem: "Cuiabá, MT",
+                                           dia: DiaCivil(instante: Date(), fuso: .current))
         let semViagem = ResultadoRegistro.guardadoSemViagem(titulo: "Padaria", valor: 12.34)
         let ignorado = ResultadoRegistro.ignoradoCartaoDesligado(cartao: "Nubank")
         for resultado in [gravado, semViagem, ignorado] {
