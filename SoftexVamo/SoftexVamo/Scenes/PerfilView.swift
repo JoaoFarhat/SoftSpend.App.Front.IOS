@@ -195,8 +195,8 @@ struct PerfilView: View {
     }
 
     /// Ligar e desligar pedem antes o Face ID, o Touch ID ou o código;
-    /// cancelou, fica como estava. Sem código no iPhone a chave fica apagada
-    /// (ligada, ainda dá para desligar: o pedido responde "sem código" e desliga).
+    /// cancelou, fica como estava. Sem código no iPhone: desligada, a chave
+    /// fica apagada; ligada, ela continua ligada e desliga sem pedido.
     private var linhaBloqueio: some View {
         VStack(alignment: .leading, spacing: 0) {
             linhaToggle("Bloquear o app", isOn: Binding(
@@ -204,9 +204,7 @@ struct PerfilView: View {
                 set: { ligar in alternarBloqueio(ligar) }
             ))
             .disabled(confirmandoBloqueio || (!aparelhoTemTrava && !bloqueio.ativo))
-            Text(aparelhoTemTrava
-                 ? "Pede o Face ID, o Touch ID ou o código do iPhone ao abrir o SoftSpend."
-                 : "Ligue o código do iPhone para usar esta opção.")
+            Text(apoioBloqueio)
                 .font(.footnote)
                 .foregroundStyle(Tema.textoFraco)
                 .fixedSize(horizontal: false, vertical: true)
@@ -215,8 +213,25 @@ struct PerfilView: View {
         }
     }
 
+    private var apoioBloqueio: String {
+        if aparelhoTemTrava {
+            return "Pede o Face ID, o Touch ID ou o código do iPhone ao abrir o SoftSpend."
+        }
+        if bloqueio.ativo {
+            return "O iPhone está sem código: o SoftSpend abre sem pedir até você ligar de novo."
+        }
+        return "Ligue o código do iPhone para usar esta opção."
+    }
+
     private func alternarBloqueio(_ ligar: Bool) {
         guard !confirmandoBloqueio, ligar != bloqueio.ativo else { return }
+        let temTravaAgora = bloqueio.aparelhoTemTrava()
+        aparelhoTemTrava = temTravaAgora
+        if !temTravaAgora {
+            // Não há o que conferir: ligar não abre pedido e desligar grava direto.
+            if !ligar { bloqueio.desligar() }
+            return
+        }
         confirmandoBloqueio = true
         Task {
             if ligar {

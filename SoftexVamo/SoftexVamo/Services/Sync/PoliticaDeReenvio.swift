@@ -100,10 +100,11 @@ nonisolated enum PoliticaDeReenvio {
 
     // MARK: - Espera
 
-    /// Espera depois da falha número `tentativas`: 60 s × 2^tentativas, até 1 h.
-    static func espera(tentativas: Int) -> TimeInterval {
-        let multiplicador = min(pow(2.0, Double(tentativas)), esperaMaxima / esperaBase)
-        return esperaBase * multiplicador
+    /// Espera depois da falha número `tentativas`: 60 s × 2^tentativas ×
+    /// (1 + `sorteio`), com o teto de 1 h aplicado depois do acréscimo.
+    /// `sorteio` (0 a 0,2) espalha as retentativas de itens que falharam juntos.
+    static func espera(tentativas: Int, sorteio: Double = 0) -> TimeInterval {
+        min(esperaBase * pow(2.0, Double(tentativas)) * (1 + sorteio), esperaMaxima)
     }
 
     /// O item já pode ser tentado? `forcar` (puxar para atualizar, rede
@@ -119,7 +120,7 @@ nonisolated enum PoliticaDeReenvio {
     /// Grava o desfecho no item. `agora` é o início do `sync` (as esperas fixas
     /// contam dele); a espera crescente da falha conta do `relogio`, como
     /// sempre contou.
-    static func aplicar(_ desfecho: Desfecho, em item: any Syncavel, agora: Date, relogio: Date = Date()) {
+    static func aplicar(_ desfecho: Desfecho, em item: any Syncavel, agora: Date, relogio: Date = Date(), sorteio: @autoclosure () -> Double = 0) {
         switch desfecho {
         case .sucesso, .mudouDuranteEnvio:
             item.tentativas = 0
@@ -128,7 +129,7 @@ nonisolated enum PoliticaDeReenvio {
             item.syncError = nil
         case .falha(let mensagem):
             item.tentativas += 1
-            item.proximaTentativaEm = relogio.addingTimeInterval(espera(tentativas: item.tentativas))
+            item.proximaTentativaEm = relogio.addingTimeInterval(espera(tentativas: item.tentativas, sorteio: sorteio()))
             item.syncStatus = .failed
             item.syncError = mensagem
         case .aguardandoLimite, .aguardandoDesbloqueio:

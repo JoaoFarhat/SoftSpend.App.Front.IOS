@@ -82,6 +82,15 @@ actor SyncActor: ModelActor {
     /// época da sessão; o `SyncManager.configure` passa `SyncActor.usuarioLogado`.
     private let usuarioAtual: (@Sendable () async -> String?)?
 
+    /// Relógio do backoff da falha. Injetável para o teste comparar a espera
+    /// exata; em produção é a hora em que a falha é marcada (não o início do
+    /// sync, que pode ter demorado em uploads antes dela).
+    private let relogio: @Sendable () -> Date
+
+    /// Sorteio do acréscimo do backoff, entre 0 e 0,2. Cada falha sorteia de
+    /// novo: os itens que falharam juntos não voltam todos no mesmo instante.
+    private let sorteio: @Sendable () -> Double
+
     /// O usuário logado no `AuthService`, lido no MainActor.
     nonisolated static let usuarioLogado: @Sendable () async -> String? = {
         await MainActor.run { AuthService.shared.currentUser?.id }
@@ -101,7 +110,9 @@ actor SyncActor: ModelActor {
         modelContainer: ModelContainer,
         api: any SyncAPI = NetworkManager.shared,
         crypto: ComprovanteCrypto = .shared,
-        usuarioAtual: (@Sendable () async -> String?)? = nil
+        usuarioAtual: (@Sendable () async -> String?)? = nil,
+        relogio: @escaping @Sendable () -> Date = { Date() },
+        sorteio: @escaping @Sendable () -> Double = { Double.random(in: 0...0.2) }
     ) {
         let modelContext = ModelContext(modelContainer)
         self.modelExecutor = DefaultSerialModelExecutor(modelContext: modelContext)
@@ -109,6 +120,8 @@ actor SyncActor: ModelActor {
         self.api = api
         self.crypto = crypto
         self.usuarioAtual = usuarioAtual
+        self.relogio = relogio
+        self.sorteio = sorteio
     }
 
     private let logger = Logger(subsystem: "br.com.softspend", category: "SyncActor")
@@ -238,7 +251,7 @@ actor SyncActor: ModelActor {
     private func aplicar(_ desfecho: Desfecho?, em item: any Syncavel, agora: Date) {
         guard let desfecho else { return }
         if desfecho == .mudouDuranteEnvio { mudouDuranteEnvio = true }
-        PoliticaDeReenvio.aplicar(desfecho, em: item, agora: agora)
+        PoliticaDeReenvio.aplicar(desfecho, em: item, agora: agora, relogio: relogio(), sorteio: sorteio())
     }
 
     private func deveTentar(_ item: any Syncavel, agora: Date, forcar: Bool) -> Bool {

@@ -87,15 +87,19 @@ struct ImportarFaturaTests {
     /// `detalhe` do `POST /api/faturas`/`conciliar`: a compra 0 já casada com
     /// o gasto 7 (match 99), a transação da compra 1 sem vínculo ainda.
     func detalhePadrao() -> CreditCardBillDetailResponse {
+        detalhe(transacoes: [
+            transacao(1, matchId: 99, gastoId: 7, status: "AUTO_MATCHED"),
+            transacao(2),
+        ])
+    }
+
+    func detalhe(transacoes: [CreditCardTransactionResponse]) -> CreditCardBillDetailResponse {
         CreditCardBillDetailResponse(
             id: 42, cartaoId: 1, billId: "fatura:teste",
             dueDate: nil, closingDate: nil, totalAmount: 730,
             currencyCode: "BRL", minimumPaymentAmount: nil,
             allowsInstallments: nil,
-            transacoes: [
-                transacao(1, matchId: 99, gastoId: 7, status: "AUTO_MATCHED"),
-                transacao(2),
-            ]
+            transacoes: transacoes
         )
     }
 
@@ -315,6 +319,40 @@ struct ImportarFaturaTests {
         #expect(api.removidos == [99])
         let antigo = try #require(gastosLocais().first { $0.backendId == 7 })
         #expect(antigo.openFinanceStatus == .pendente)
+        #expect(vm.resumoImportacao == "nenhum gasto novo")
+    }
+
+    @Test func desvincularComFalhaContaNoResumoEMantemSelo() async throws {
+        let (ciclo, _) = try viagem()
+        let vm = viewModel(para: ciclo)
+        await conferindo(vm)
+        api.detalhe = detalhePadrao()
+        api.erroAoRemover = URLError(.notConnectedToInternet)
+
+        vm.desvincular(0)
+        await vm.importar()
+
+        #expect(vm.etapa == .pronto)
+        #expect(api.removidos == [99])
+        #expect(vm.resumoImportacao.contains("1 vínculo não foi desfeito no servidor"))
+        let antigo = try #require(gastosLocais().first { $0.backendId == 7 })
+        #expect(antigo.openFinanceStatus == .autoMatched)
+        #expect(antigo.openFinanceMatchBackendId == 99)
+    }
+
+    @Test func vinculoAusenteNaRespostaNaoContaNoResumo() async throws {
+        let (ciclo, _) = try viagem()
+        let vm = viewModel(para: ciclo)
+        await conferindo(vm)
+        api.detalhe = detalhe(transacoes: [transacao(2)])
+        api.erroAoRemover = URLError(.notConnectedToInternet)
+
+        vm.desvincular(0)
+        await vm.importar()
+
+        #expect(vm.etapa == .pronto)
+        #expect(api.removidos.isEmpty)
+        #expect(vm.resumoImportacao == "nenhum gasto novo")
     }
 
     @Test func confirmarRepeteConfirmNoServidor() async throws {
@@ -331,6 +369,40 @@ struct ImportarFaturaTests {
         #expect(api.confirmados == [99])
         let antigo = try #require(gastosLocais().first { $0.backendId == 7 })
         #expect(antigo.openFinanceStatus == .confirmed)
+        #expect(vm.resumoImportacao == "nenhum gasto novo · 1 compra já era lançada")
+    }
+
+    @Test func duasConfirmacoesComFalhaContamNoResumo() async throws {
+        let (ciclo, dias) = try viagem()
+        let segundo = GastosDia(
+            valor: 50, titulo: "Uber Brasil", categoria: .TRANSPORTE, dia: dias[2]
+        )
+        segundo.backendId = 8
+        segundo.syncStatus = .synced
+        ctx.insert(segundo)
+        try ctx.save()
+        let vm = viewModel(para: ciclo)
+        var fatura = faturaPadrao()
+        fatura.compras[0].match = MatchPreviaFatura(gastoId: 7, score: 55, status: "REVIEW")
+        fatura.compras[1].match = MatchPreviaFatura(gastoId: 8, score: 55, status: "REVIEW")
+        await conferindo(vm, fatura: fatura)
+        api.detalhe = detalhe(transacoes: [
+            transacao(1, matchId: 99, gastoId: 7, status: "REVIEW"),
+            transacao(2, matchId: 98, gastoId: 8, status: "REVIEW"),
+        ])
+        api.erroAoConfirmar = URLError(.notConnectedToInternet)
+
+        vm.confirmar(0)
+        vm.confirmar(1)
+        await vm.importar()
+
+        #expect(vm.etapa == .pronto)
+        #expect(api.confirmados == [99, 98])
+        #expect(vm.resumoImportacao.contains("2 confirmações não chegaram ao servidor"))
+        let antigo = try #require(gastosLocais().first { $0.backendId == 7 })
+        let outro = try #require(gastosLocais().first { $0.backendId == 8 })
+        #expect(antigo.openFinanceStatus == .review)
+        #expect(outro.openFinanceStatus == .review)
     }
 
     // MARK: - §2.11: consentimento
