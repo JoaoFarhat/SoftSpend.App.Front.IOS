@@ -434,63 +434,8 @@ final class NetworkManager: Sendable {
         self.refresher = TokenRefresher()
     }
 
-    /// Formatadores de data criados uma vez só: antes um
-    /// `ISO8601DateFormatter`/`DateFormatter` novo era montado para CADA data
-    /// decodificada — uma lista de 100 dias com gastos criava centenas.
-    /// Compartilhar é seguro: `ISO8601DateFormatter` é thread-safe e
-    /// `DateFormatter` é thread-safe (iOS 7+/macOS 10.9+, 64 bits) desde que
-    /// a configuração não mude depois de criado — e aqui nunca muda.
-    nonisolated private static let isoComFracao: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    nonisolated private static let isoSemFracao: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
-    nonisolated private static let utcSemFuso: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 0)
-        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        return f
-    }()
-
-    private nonisolated let decoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let value = try container.decode(String.self)
-
-            if let date = NetworkManager.isoComFracao.date(from: value) {
-                return date
-            }
-
-            if let date = NetworkManager.isoSemFracao.date(from: value) {
-                return date
-            }
-
-            if let date = NetworkManager.utcSemFuso.date(from: value) {
-                return date
-            }
-
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Data inválida: \(value)"
-            )
-        }
-        return d
-    }()
-
-    private nonisolated let encoder: JSONEncoder = {
-        let e = JSONEncoder()
-        e.dateEncodingStrategy = .iso8601
-        return e
-    }()
+    private nonisolated let decoder = DatasDaAPI.decoder()
+    private nonisolated let encoder = DatasDaAPI.encoder()
 
     // MARK: - Par pendente e `.ilegivel`
 

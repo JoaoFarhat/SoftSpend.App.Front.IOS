@@ -24,6 +24,17 @@ nonisolated private let formatoDiaFatura: DateFormatter = {
     return f
 }()
 
+/// Lê a data da fatura só no formato exato do fio. `DateFormatter` aceita
+/// variações mesmo sem `isLenient` ("2026-7-21", separadores trocados); a
+/// volta formatada precisa ser o mesmo texto, como no `DiaDoCalendario`.
+nonisolated private func diaDaFaturaEstrito(_ texto: String) -> Date? {
+    guard let data = formatoDiaFatura.date(from: texto),
+          formatoDiaFatura.string(from: data) == texto else {
+        return nil
+    }
+    return data
+}
+
 /// Vínculo sugerido na prévia: ainda não é um match gravado (não tem id);
 /// o `gasto_id` é o backendId do gasto que bateu.
 nonisolated struct MatchPreviaFatura: Codable, Sendable, Equatable {
@@ -122,7 +133,7 @@ nonisolated extension CompraLida: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         indice = try c.decode(Int.self, forKey: .indice)
         let textoData = try c.decode(String.self, forKey: .data)
-        guard let d = formatoDiaFatura.date(from: textoData) else {
+        guard let d = diaDaFaturaEstrito(textoData) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .data, in: c,
                 debugDescription: "Data inválida: \(textoData)"
@@ -241,7 +252,7 @@ nonisolated extension FaturaLida: Codable {
         _ c: KeyedDecodingContainer<CodingKeys>, chave: CodingKeys
     ) throws -> Date? {
         guard let texto = try c.decodeIfPresent(String.self, forKey: chave) else { return nil }
-        guard let d = formatoDiaFatura.date(from: texto) else {
+        guard let d = diaDaFaturaEstrito(texto) else {
             throw DecodingError.dataCorruptedError(
                 forKey: chave, in: c,
                 debugDescription: "Data inválida: \(texto)"
