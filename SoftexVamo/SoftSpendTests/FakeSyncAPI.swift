@@ -71,6 +71,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private var proximoId = 1
     private var portoes: [Endpoint: Portao] = [:]
     private var falhas: [Endpoint: any Error] = [:]
+    private var roteiros: [Endpoint: [(any Error)?]] = [:]
     private var respostasPerdidas: Set<Endpoint> = []
     private var omitidosDaResposta: Set<String> = []
 
@@ -107,6 +108,14 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         lock.withLock { _ = falhas.removeValue(forKey: endpoint) }
     }
 
+    /// Resultado das próximas chamadas a `endpoint`, na ordem: um elemento com
+    /// erro lança esse erro; `nil` processa normalmente. Acabada a sequência,
+    /// vale a falha contínua de `falhar` (se houver) ou o processamento normal.
+    /// Serve para sequências dentro de um único sync, como erro → sucesso → erro.
+    func roteirizar(_ endpoint: Endpoint, erros: [(any Error)?]) {
+        lock.withLock { roteiros[endpoint] = erros }
+    }
+
     /// A próxima chamada a `endpoint` é **processada** (o item fica no servidor)
     /// e depois lança `respostaPerdida`, como um timeout com a requisição já
     /// atendida. Só vale uma vez. Suportado em `postCiclo`, `postDiasLote` e `postGasto`.
@@ -133,12 +142,27 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
 
     /// Registra a chamada, espera o portão (se houver) e lança a falha (se houver).
     private func entrar(_ endpoint: Endpoint) async throws {
-        let portao = lock.withLock { () -> Portao? in
+        let entrada = lock.withLock { () -> (portao: Portao?, teveRoteiro: Bool, erroRoteiro: (any Error)?) in
             _chamadas.append(endpoint)
-            return portoes[endpoint]
+            var teveRoteiro = false
+            var erroRoteiro: (any Error)?
+            if var roteiro = roteiros[endpoint], !roteiro.isEmpty {
+                teveRoteiro = true
+                erroRoteiro = roteiro.removeFirst()
+                roteiros[endpoint] = roteiro
+            }
+            return (portoes[endpoint], teveRoteiro, erroRoteiro)
         }
-        if let portao { await portao.esperar() }
-        if let erro = lock.withLock({ falhas[endpoint] }) { throw erro }
+        if let portao = entrada.portao { await portao.esperar() }
+        // A falha contínua é lida depois do portão, como sempre foi: um teste
+        // pode armar o erro enquanto a chamada está segurada. O roteiro, em
+        // compensação, já foi consumido na entrada — inclusive o `nil` que manda
+        // esta chamada processar normalmente.
+        if entrada.teveRoteiro {
+            if let erro = entrada.erroRoteiro { throw erro }
+        } else if let erro = lock.withLock({ falhas[endpoint] }) {
+            throw erro
+        }
     }
 
     /// Depois de processar: lança se a resposta desta chamada deve se perder.

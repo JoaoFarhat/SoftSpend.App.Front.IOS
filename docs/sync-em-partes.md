@@ -18,7 +18,7 @@ do actor, não da execução).
 |---|---|---|
 | `Services/SyncManager.swift` | `SyncManager.kt` | fila de pedidos, sessão, `pendentesRestantes` |
 | `Services/Sync/SyncActor.swift` | `SyncEngine.kt` | o motor: etapas, chamadas à API, gravações |
-| `Services/Sync/PoliticaDeReenvio.swift` | `PoliticaDeReenvio.kt` | classificar erro, espera, estado do item |
+| `Services/Sync/PoliticaDeReenvio.swift` | `PoliticaDeReenvio.kt` | classificar erro, espera, estado do item, conta do freio "servidor fora" |
 | `Services/Sync/EnvioDeComprovante.swift` | `EnvioDeComprovante.kt` | ordem dos ramos da nota e como a resposta é gravada |
 | `Services/Sync/SessaoDeSync.swift` | — | token de sessão (`userId` + época) |
 | `Services/Sync/FotosDoEnvio.swift` | — | fotos do T2 (mudança durante o envio) |
@@ -47,6 +47,11 @@ tabela (`PoliticaDeReenvioTest.kt`); diferença entre as duas é defeito de um d
 | 404 sem `request_id` (rota inexistente) | `falha` | não |
 | 500 | `falha` | não |
 | sem rede | `falha` | não |
+
+500 e erro de transporte não param o sync por si só: a política também conta a sequência
+da rodada. Três falhas seguidas dessas, em itens diferentes, ligam o freio "servidor fora"
+do motor (`docs/tratamento-erros-rede.md` §4); sucesso zera, `4xx` não conta nem zera e o
+lote de dias inteiro conta 1.
 
 ### 3.2 Estado do item
 

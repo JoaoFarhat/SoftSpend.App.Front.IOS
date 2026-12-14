@@ -37,8 +37,8 @@ usuário ter o mesmo resultado nos dois aparelhos.
   app (`SyncManager.configure`), internet voltando (`SyncManager` observa o `NetworkMonitor`), puxar
   a lista para atualizar, gasto do atalho do Apple Pay ou da fila "sem viagem", antes de exportar ou
   importar fatura e fim de compra de assinatura. `forcar: true` ignora `proximaTentativaEm` (então
-  qualquer edição retenta na hora os itens em backoff), mas **não** ignora o freio do 429 nem o do
-  token trancado na mesma rodada.
+  qualquer edição retenta na hora os itens em backoff), mas **não** ignora o freio do 429, o do
+  token trancado nem o do servidor fora na mesma rodada.
 - **Sem internet** (`NetworkMonitor`): a rodada não chama a API; só publica quantos itens
   estão aguardando ("N alterações aguardando envio"). Não é falha e não gasta tentativa.
 
@@ -74,6 +74,13 @@ Observações:
 | `403 subscription_required` na viagem nova | `pending`, `syncError` = "Assinatura necessária…" | não soma | sem relógio: sobe na compra (`forcar`) |
 | Sem internet | como estava | não soma | até a rede voltar |
 
+**Freio por rodada quando o servidor/rede está fora (HOJE, P3 feita):** três falhas
+seguidas de transporte (`URLError`, inclusive timeout) ou `5xx`, na mesma rodada e em itens
+diferentes, param a rodada como o 429. Sucesso de qualquer item zera a sequência; outro erro
+(`4xx`, inclusive 404, 403 e 422) não conta nem zera; um lote de dias que falha inteiro conta 1.
+Os itens que falharam ficam com o backoff normal; os ainda não tentados ficam como estavam, sem
+`tentativas` nem `proximaTentativaEm` novos. Detalhes na §4.
+
 **PROPOSTAS de ajuste do backoff (valem para iOS e Android):**
 
 - **P1 — jitter:** somar ±20% aleatório na espera, para vários aparelhos (ou vários itens da
@@ -81,9 +88,6 @@ Observações:
 - **P2 — respeitar `Retry-After`:** se o `429`/`503` trouxer o cabeçalho, usar o maior entre ele
   e a espera da tabela (hoje o `429` é fixo em 60 s e o cabeçalho é ignorado). Depende de
   conferir se o slowapi/nginx do servidor manda o cabeçalho; sem ele, vale o fixo.
-- **P3 — freio por rodada em `5xx`/timeout em série:** 3 falhas de rede/5xx seguidas na mesma
-  rodada indicam servidor ou rede fora; parar a rodada (como no 429) em vez de bater em cada
-  item restante e levar todos ao backoff.
 
 ## 4. Códigos HTTP e erros de transporte — o que fazer
 
@@ -93,7 +97,7 @@ Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFal
 | Resposta | O que significa | Ação | Estado |
 |---|---|---|---|
 | Sem rede / `URLError` offline | sem conexão | Esperar (rodada nem sai) | HOJE |
-| Timeout (8 s comum, 90 s/300 s upload) | rede lenta ou servidor preso; **não se sabe se o servidor gravou** | Falha. Reenviar é seguro (`client_id`) | HOJE |
+| Timeout (8 s comum, 90 s/300 s upload) | rede lenta ou servidor preso; **não se sabe se o servidor gravou** | Falha. Reenviar é seguro (`client_id`). Conta para o freio P3 | HOJE |
 | `2xx` | ok | `marcarSucesso` (se o item não mudou durante o envio) | HOJE |
 | `400` / `422` | o servidor recusou o conteúdo; repetir igual dá o mesmo erro | Falha hoje; **PROPOSTA P4** (§5) | lacuna |
 | `401` | token vencido | Renovar uma vez e reenviar; se o refresh falha de vez, deslogar. Token de outra conta: `sessaoTrocada`, sem renovar nem deslogar | HOJE |
@@ -105,7 +109,7 @@ Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFal
 | `413` / `415` | arquivo grande ou tipo não aceito (nota/foto) | Falha hoje; **P4** | lacuna |
 | `429` limite por minuto | excesso de pedidos | Esperar 60 s e **Parar** a rodada | HOJE |
 | `429 daily_ai_limit` | cota diária de IA (só libera amanhã) | Falha (não é de sync de fila; aparece na leitura por IA) | HOJE |
-| `500` / `502` / `503` / `504` | servidor ou nginx com problema | Falha com backoff (e **P3**) | HOJE (sem P3) |
+| `500` / `502` / `503` / `504` | servidor ou nginx com problema | Falha com backoff. Conta para o freio P3 | HOJE |
 | Resposta ilegível / `unknown` | corpo inesperado | Falha | HOJE |
 | Keychain/Keystore recusa leitura de token (`chaveIndisponivel`) | aparelho trancado | Esperar 60 s e Parar; **nunca** deslogar | HOJE |
 | Login ilegível (`loginIlegivel`) | token corrompido, desbloqueio não resolve | Logout local, tela de entrada com mensagem | HOJE |
@@ -118,6 +122,16 @@ Regras que valem para todas as linhas:
   (ids, URLs), mas **não** marca `synced`.
 - Mensagem ao usuário: `syncError` guarda o texto; a tela mostra só para `failed`. Os estados
   de espera (limite, trancado, assinatura) têm texto próprio ou nenhum — nunca "Erro".
+
+**Freio de servidor/rede fora (P3, HOJE):** a rodada conta falhas seguidas de transporte
+(`URLError`, inclusive timeout) ou `5xx`. A sequência é de itens diferentes — repetir o mesmo
+item na mesma sequência não soma de novo — e vale atravessar etapas (viagem, dias, gastos,
+notas e exclusões). Sucesso de qualquer pedido zera; `4xx` e erros locais não contam nem zera.
+Um `POST /dias/lote` que falha inteiro conta **1**, por mais dias que leve. Na 3ª seguida, a
+rodada para como no 429 e o log é apenas "servidor fora (3 falhas seguidas)", sem conteúdo do
+item. Os três itens que falharam seguem o backoff normal; os não alcançados não recebem
+`tentativas` nem `proximaTentativaEm`. Não é uma espera fixa de 60 s: o próximo gatilho decide
+de novo conforme o backoff de cada item (ou `forcar`).
 
 ## 5. Lacuna: erro permanente em loop (PROPOSTA P4)
 
@@ -133,7 +147,8 @@ nunca zera. Proposta, a decidir pelo produto:
   `tentativas`) e, onde couber, "Editar" ou "Descartar". Sai da contagem de "aguardando envio"
   e entra num aviso próprio ("N itens precisam de ajuda").
 - Erros **transitórios** (timeout, rede, `5xx`): sem teto de tentativas, mantém a espera de 1 h.
-  Tentar mais que isso não custa nada, e perder o gasto custa muito.
+  O freio P3 só economiza a rodada atual depois de 3 seguidas; não descarta o item nem impede a
+  retentativa depois. Tentar mais que isso não custa nada, e perder o gasto custa muito.
 - O `422` do total da viagem acima do limite (`total_da_viagem_acima_do_limite`) já tem texto
   próprio; seria o primeiro caso da lista.
 
@@ -156,6 +171,10 @@ nunca zera. Proposta, a decidir pelo produto:
   iguais aos do iOS: 8 s para JSON comum, 90 s por pedido e 300 s no total para upload.
 - `401`: renovar uma vez, com trava para só uma renovação em voo; comparar o token enviado com
   o atual antes de renovar (troca de conta). Detalhe no AGENTS.md do iOS, seção "Troca de conta".
+- O freio P3 é igual ao do iOS e mora na política de reenvio: por rodada, contar só falhas de
+  transporte (inclusive timeout) e `5xx`; contar uma vez por item; sucesso zera; `4xx` não conta
+  nem zera; lote de dias inteiro conta 1; na 3ª seguida parar a rodada sem marcar os itens não
+  tentados. Os que falharam recebem o backoff normal da tabela.
 
 ## 7. Casos de teste (iguais nos dois apps)
 
@@ -174,17 +193,24 @@ Com um servidor falso que devolve o status configurado e uma hora controlada:
 8. `5xx` e timeout: falha com backoff; reenviar o `POST` com o mesmo `client_id` não duplica.
 9. Resposta de `POST` perdida (timeout depois de o servidor gravar): a rodada seguinte não
    cria segundo item.
-10. Sem internet: nenhuma chamada, contador de pendentes publicado.
-11. `401`: renova uma vez e reenvia; refresh recusado desloga; token de outra conta não renova
+10. Editar um item já em backoff: a edição não zera `tentativas` nem `proximaTentativaEm` por
+    si só, mas como dispara `sync(forcar: true)` o item é tentado na hora; sem `forcar`, a espera
+    continua valendo; sucesso zera os dois.
+11. Sem internet: nenhuma chamada, contador de pendentes publicado.
+12. `401`: renova uma vez e reenvia; refresh recusado desloga; token de outra conta não renova
     nem desloga.
-12. Troca de conta durante o envio: resposta ignorada, item intacto.
-13. Item editado durante o envio: grava ids do servidor, fica `pending` sem backoff, sobe na
+13. Troca de conta durante o envio: resposta ignorada, item intacto.
+14. Item editado durante o envio: grava ids do servidor, fica `pending` sem backoff, sobe na
     passada seguinte.
-14. (se P4 for aprovada) `422` três vezes seguidas: para de retentar, mostra o motivo, sai da
+15. P3: três falhas de transporte/`5xx` seguidas em itens diferentes param a rodada e o quarto
+    item não é tentado nem marcado; falha → sucesso → falha → falha não para; três `422` seguidos
+    não param; um lote de dias inteiro conta 1.
+16. (se P4 for aprovada) `422` três vezes seguidas: para de retentar, mostra o motivo, sai da
     contagem de aguardando; "Tentar de novo" zera.
 
 ## 8. Decisões que não são só técnicas
 
 - **P4** muda o que o usuário vê (um estado novo "precisa de ajuda" e um botão): decidir se
   entra agora ou depois do Android alcançar o iOS.
-- **P1 a P3** são só técnicas e baratas; podem entrar nos dois apps na mesma rodada.
+- **P1 e P2** são só técnicas e baratas; podem entrar nos dois apps na mesma rodada. **P3** já
+  vale no iOS e o Android deve acompanhar (§6).
