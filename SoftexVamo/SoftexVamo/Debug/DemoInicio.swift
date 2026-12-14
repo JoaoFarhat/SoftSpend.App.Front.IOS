@@ -133,7 +133,7 @@ struct DemoInicioView: View {
                 await AvisoDiaria.agendar(.oitentaPorCento(livre: 90, data: DiaCivil(ano: 2026, mes: 7, dia: 23)!),
                                           cidade: "Cuiabá", diaria: 450)
                 try? await Task.sleep(for: .seconds(8))
-                await AvisoDiaria.agendar(.passou(valor: 38, data: dados.dia(21)), cidade: "Cuiabá", diaria: 450)
+                await AvisoDiaria.agendar(.passou(valor: 38, data: DiaCivil(ano: 2026, mes: 7, dia: 21)!), cidade: "Cuiabá", diaria: 450)
             }
     }
 }
