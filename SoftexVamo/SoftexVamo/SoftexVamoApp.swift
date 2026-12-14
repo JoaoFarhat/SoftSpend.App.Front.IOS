@@ -92,6 +92,11 @@ struct SoftexVamoApp: App {
                 if fase == .active {
                     Task { await AssinaturaViewModel.shared.voltouAoPrimeiroPlano() }
                 }
+                // Alterações feitas sem internet sobem ao voltar para o app,
+                // não só ao abri-lo do zero (o `configure` só roda na partida).
+                if fase == .active, authService.isAuthenticated {
+                    Task { await SyncManager.shared.sync(forcar: true) }
+                }
             }
             // Bloqueio do app: `initial` porque a primeira abertura (a fase
             // inicial) é a partida a frio, que tranca com sessão. Ativa =

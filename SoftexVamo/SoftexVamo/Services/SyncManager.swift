@@ -39,13 +39,16 @@ final class SyncManager: ObservableObject {
 
     private func observeNetwork() {
         networkObservationTask = Task {
-            var wasConnected = NetworkMonitor.shared.isConnected
-            for await connected in NetworkMonitor.shared.$isConnected.values {
-                if connected && !wasConnected {
-                    logger.info("SyncManager: conexão voltou, sync forçado")
+            // Não basta olhar "conectado": do 4G para o Wi-Fi o iPhone segue
+            // conectado o tempo todo, e as alterações feitas no 4G ficavam
+            // esperando até reabrir o app (`EstadoRede.deveSincronizar`).
+            var anterior = NetworkMonitor.shared.estado
+            for await atual in NetworkMonitor.shared.$estado.values {
+                if EstadoRede.deveSincronizar(de: anterior, para: atual) {
+                    logger.info("SyncManager: conexão voltou ou trocou de rede, sync forçado")
                     await sync(forcar: true)
                 }
-                wasConnected = connected
+                anterior = atual
             }
         }
     }

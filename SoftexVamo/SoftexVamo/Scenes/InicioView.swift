@@ -217,7 +217,9 @@ struct InicioView: View {
             .larguraLegivel()
         }
         .scrollIndicators(.hidden)
-        .refreshable { await SyncManager.shared.sync(forcar: true) }
+        // Task própria: se o SwiftUI cancelar a tarefa do gesto (a tela se
+        // redesenha no meio), o envio não morre antes de sair.
+        .refreshable { await Task { await SyncManager.shared.sync(forcar: true) }.value }
         .safeAreaInset(edge: .bottom) {
             rodape { botoesRodape(ciclo: ciclo, estado: resumo.estado) }
         }
