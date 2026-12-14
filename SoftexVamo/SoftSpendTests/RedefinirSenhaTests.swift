@@ -186,6 +186,15 @@ struct RedefinirSenhaTests {
 
     // MARK: Bloqueio depois de 5 códigos errados
 
+    @Test func textoDeBloqueioUsaSingularEPlural() {
+        #expect(RedefinirSenhaViewModel.Texto.texto(horas: 1)
+            == "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 1 hora.")
+        #expect(RedefinirSenhaViewModel.Texto.texto(horas: 2)
+            == "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 2 horas.")
+        #expect(RedefinirSenhaViewModel.Texto.bloqueado
+            == RedefinirSenhaViewModel.Texto.texto(horas: RedefinirSenhaViewModel.horasBloqueio))
+    }
+
     /// Deixa a tela na etapa do código com senha válida e o servidor
     /// respondendo `invalid_reset_code`; sem espera para reenviar.
     func telaDeCodigoRecusado() async -> RedefinirSenhaViewModel {

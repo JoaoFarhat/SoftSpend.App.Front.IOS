@@ -79,8 +79,19 @@ nonisolated enum InterpretadorComprovante {
         ["documento"], ["auxiliar"], ["consumidor"], ["via"],
         ["eletronica"], ["eletronico"], ["cupom"], ["fiscal"], ["sat"],
         ["cnpj"], ["cpf"], ["ie"], ["im"],
-        ["nota"], ["extrato"], ["rua"], ["avenida"], ["inscricao"]
+        ["nota"], ["extrato"], ["rua"], ["avenida"], ["inscricao"],
+        ["alameda"], ["travessa"], ["praca"], ["rodovia"], ["estrada"],
+        ["bairro"], ["cep"]
     ]
+
+    private static let regexDatasCandidatas: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?<!\d)(\d{2})([/.-])(\d{2})([/.-])(\d{4}|\d{2})(?!\d)"#
+    )
+
+    private static let regexSufixoSocietario: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\s+(?:ltda|s\s*[/.]\s*a|sa|me|epp|eireli|ss)[\s\.,;:/–—-]*$"#,
+        options: [.caseInsensitive]
+    )
 
     private static let ruidosDePedacoDeTitulo = ["www", "http", "av."]
 
@@ -398,9 +409,7 @@ nonisolated enum InterpretadorComprovante {
     }
 
     private static func datasCandidatas(em linha: String) -> [DiaMesAno] {
-        let padrao = #"(?<!\d)(\d{2})([/.-])(\d{2})([/.-])(\d{4}|\d{2})(?!\d)"#
-
-        guard let regex = try? NSRegularExpression(pattern: padrao) else { return [] }
+        guard let regex = regexDatasCandidatas else { return [] }
 
         let range = NSRange(linha.startIndex..., in: linha)
         return regex.matches(in: linha, range: range).compactMap { match in
@@ -507,11 +516,15 @@ nonisolated enum InterpretadorComprovante {
     }
 
     private static func removerSufixoSocietario(_ texto: String) -> String {
-        let padrao = #"\s+(?:ltda|s\s*[/.]\s*a|sa|me|epp|eireli|ss)[\s\.,;:/–—-]*$"#
-        let opcoes: String.CompareOptions = [.regularExpression, .caseInsensitive]
         var resultado = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = regexSufixoSocietario else { return resultado }
 
-        while let faixa = resultado.range(of: padrao, options: opcoes) {
+        while true {
+            let range = NSRange(resultado.startIndex..., in: resultado)
+            guard let achado = regex.firstMatch(in: resultado, options: [], range: range),
+                  let faixa = Range(achado.range, in: resultado)
+            else { break }
+
             resultado = String(resultado[..<faixa.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             while let ultimo = resultado.last, "-–—:/.,;".contains(ultimo) {

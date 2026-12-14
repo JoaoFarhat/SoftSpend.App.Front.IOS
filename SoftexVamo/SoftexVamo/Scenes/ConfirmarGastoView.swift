@@ -531,23 +531,18 @@ struct ConfirmarGastoView: View {
                 return
             }
 
-            let valorGabarito = rascunho.valor > 0 ? rascunho.valor : leitura.extraido.valor
-            let lojaGabarito = leitura.extraido.titulo ?? rascunho.titulo
-
             do {
                 let nome = LeituraNotaJSON.nomeSugerido()
                 let json = try LeituraNotaJSON.json(
                     nome: nome,
                     trechos: leitura.trechos,
                     linhas: leitura.linhas,
-                    valor: valorGabarito,
-                    data: leitura.extraido.data,
-                    lojaContem: lojaGabarito
+                    valor: nil,
+                    data: nil,
+                    lojaContem: nil
                 )
                 UIPasteboard.general.string = json
-                avisoCopiaLeitura = valorGabarito == nil
-                    ? "JSON copiado sem valor no gabarito; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e complete o gabarito."
-                    : "JSON copiado; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e revise o gabarito."
+                avisoCopiaLeitura = "JSON copiado sem valor, data nem loja no gabarito; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e complete o gabarito revisando a nota."
             } catch {
                 avisoCopiaLeitura = "Não foi possível montar o JSON da leitura."
             }

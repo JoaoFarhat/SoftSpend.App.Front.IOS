@@ -34,10 +34,13 @@ final class RedefinirSenhaViewModel: ObservableObject {
         static let muitasTentativas = "Muitas tentativas. Tente de novo em instantes."
         static let semConexao = "Sem conexão com o servidor. Confira a internet e tente de novo."
         static let inesperado = "Não foi possível concluir agora. Tente de novo."
-        static var bloqueado: String {
-            let horas = RedefinirSenhaViewModel.horasBloqueio
+        static func texto(horas: Int) -> String {
             let unidade = horas == 1 ? "hora" : "horas"
             return "Muitas tentativas erradas. Por segurança, peça um novo código daqui a \(horas) \(unidade)."
+        }
+
+        static var bloqueado: String {
+            texto(horas: RedefinirSenhaViewModel.horasBloqueio)
         }
     }
 

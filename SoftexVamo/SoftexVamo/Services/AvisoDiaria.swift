@@ -162,7 +162,7 @@ enum AvisoDiaria: Equatable {
         }
 
         // A chave do bloqueio mora no App Group (`BloqueioSalvo`).
-        let grupo = UserDefaults(suiteName: PainelHoje.suite) ?? .standard
+        let grupo = PainelHojeApp.userDefaults
         let (titulo, corpo) = aviso.conteudo(cidade: cidade, diaria: diaria,
                                              bloqueado: PainelHoje.bloqueioAtivo(em: grupo))
         let conteudo = UNMutableNotificationContent()
