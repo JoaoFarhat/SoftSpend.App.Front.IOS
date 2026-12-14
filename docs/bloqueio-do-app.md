@@ -9,7 +9,7 @@ Opcional, desligado por padrão, ligado no Perfil ("Bloquear o app").
 | Peça | Arquivo | O que faz |
 |---|---|---|
 | Máquina de estados | `Services/EstadoDoBloqueio.swift` | `MaquinaDoBloqueio.transicao(estado, evento, podeTrancar:)`, pura, um ramo por linha da tabela (o código da linha está no comentário). |
-| Bloqueio | `Services/BloqueioDoApp.swift` | `BloqueioDoApp.shared`: guarda o estado, traduz as fases da cena e os pedidos em eventos; relógio injetado (`RelogioMonotonico`). |
+| Bloqueio | `Services/BloqueioDoApp.swift` | `BloqueioDoApp.shared`: guarda o estado, traduz as fases da cena e os pedidos em eventos; relógio (`RelogioMonotonico`) e trava do iPhone injetados. |
 | Preferência | `BloqueioSalvo` (mesmo arquivo) | `bloqueioAtivo` no `UserDefaults` do App Group (`PainelHoje.chaveBloqueio`), padrão desligado; o widget lê a mesma chave. |
 | Pedido ao sistema | `Biometria` (mesmo arquivo) | `LAContext` com `.deviceOwnerAuthentication` (Face ID/Touch ID com o código como alternativa), motivo "Desbloqueie para ver seus gastos". |
 | Cortina | `Scenes/BloqueioView.swift` | `CortinaNaCena`: uma `UIWindow` própria por cena, em `.alert + 1`, acima de folhas, capas e alertas. |
@@ -25,8 +25,10 @@ Opcional, desligado por padrão, ligado no Perfil ("Bloquear o app").
 - Prazo: mais de 30 s fora tranca; 30 s cravados não.
   O relógio é `CLOCK_MONOTONIC`, que não volta com a mudança de hora e continua contando com o iPhone dormindo
   (o `systemUptime` para no sono e deixaria o app aberto depois de horas de tela apagada).
-- `podeTrancar` = chave ligada **e** sessão (`isAuthenticated` ou `user_data` salvo).
+- `podeTrancar` = chave ligada, sessão (`isAuthenticated` ou `user_data` salvo) **e** iPhone com código.
   O `user_data` cobre o app acordado pelo atalho com o iPhone trancado, quando o token ainda não é legível.
+  Enquanto o iPhone estiver sem código, nem a partida a frio nem a volta depois de 30 s trancam ou pedem;
+  com o código de volta, a próxima partida a frio ou volta depois de 30 s tranca como antes.
 - Uma entrada só: o atalho não abre o app, então nenhum pedido descarta outro (`podeDescartarOAtual` é sempre
   `false` e a linha Q4 só existe nos testes da máquina).
 - Pedido automático: ao trancar com a cena ativa, uma vez (`tarefaAutomatica`).
@@ -38,7 +40,7 @@ Opcional, desligado por padrão, ligado no Perfil ("Bloquear o app").
 |---|---|
 | sucesso | `desbloqueou` |
 | `userCancel`, `systemCancel`, `appCancel`, `userFallback` | `cancelou` (sem log) |
-| `passcodeNotSet` (também no `canEvaluatePolicy`) | `semTrava`: desliga, abre e avisa "Bloqueio desligado" |
+| `passcodeNotSet` (também no `canEvaluatePolicy`) | `semTrava`: destranca só desta vez, sem gravar nada nem avisar; a preferência segue ligada |
 | `notInteractive` | não abriu (`nil`) |
 | qualquer outro | erro: `falhou`, uma linha no log `pedido de desbloqueio falhou (<tipo> <domínio> <código>)`, nunca a mensagem |
 | `CancellationError` da `Task` | `interrompido` (sem log) |
@@ -70,8 +72,12 @@ Erro e cancelamento terminam igual na tabela (continua trancado, espera o toque)
 ## Perfil
 
 - Ligar e desligar pedem antes o Face ID, o Touch ID ou o código; cancelou, fica como estava.
-- iPhone sem código: a chave fica apagada e o apoio vira "Ligue o código do iPhone para usar esta opção."
-  (relido ao abrir o Perfil e ao voltar dos Ajustes). Se já estava ligada, ainda dá para desligar.
+  Se o pedido responder "sem código", nada é gravado; com o iPhone já sem código, desligar acontece
+  direto, sem pedido.
+- iPhone sem código (relido ao abrir o Perfil e ao voltar dos Ajustes). Com a chave desligada, ela fica
+  apagada e o apoio vira "Ligue o código do iPhone para usar esta opção." Com a chave ligada, ela continua
+  ligada e habilitada, o apoio vira "O iPhone está sem código: o SoftSpend abre sem pedir até você ligar
+  de novo." e desligar não pede nada.
 
 ## Testes
 
@@ -86,5 +92,6 @@ Erro e cancelamento terminam igual na tabela (continua trancado, espera o toque)
 3. Seletor de apps com a chave ligada: só a marca do SoftSpend.
 4. Folha de lançar gasto aberta com valor digitado: some ao trancar e volta igual ao desbloquear.
 5. "Sair da conta" na cortina: vai ao "Entrar" com a chave desligada.
-6. iPhone sem código (simulador sem código): a chave não liga e o apoio explica.
+6. iPhone sem código (simulador sem código): desligada, a chave não liga e o apoio explica; ligada, ela
+   continua ligada, o app abre sem pedido e desligar não pede nada.
 7. Atalho do Apple Pay com a chave ligada: a resposta não mostra valor nem viagem.
