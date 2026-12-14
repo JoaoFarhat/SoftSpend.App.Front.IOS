@@ -141,6 +141,11 @@ enum RegistroApplePay {
     /// ação montar o diálogo; só lança erro quando o `save` ou a gravação da
     /// fila ou da lista de cartões falha — a ação responde "lance no app" em
     /// vez de "guardado" com a compra perdida.
+    ///
+    /// `avisar` recebe a viagem e o instante da compra só no caminho `.gravado`,
+    /// depois do `save`. O padrão confere o aviso de diária sem pedir a
+    /// permissão de notificação (a automação roda sem tela); injetável nos
+    /// testes. Permissão negada ou falha ao agendar não desfaz o gasto.
     static func registrar(
         valor valorTexto: String,
         estabelecimento: String,
@@ -150,7 +155,10 @@ enum RegistroApplePay {
         fila: ComprasAguardandoViagem = .shared,
         cartoes: CartoesApplePay = .shared,
         agora: Date = .now,
-        calendario: Calendar = .current
+        calendario: Calendar = .current,
+        avisar: @MainActor (CicloSoftex, Date) -> Void = { ciclo, hoje in
+            AvisoDiaria.verificar(ciclo: ciclo, hoje: hoje, podePedirPermissao: false)
+        }
     ) throws -> ResultadoRegistro {
         guard let userId, !userId.isEmpty else {
             logger.info("Registro recusado: sem usuário salvo")
@@ -190,6 +198,10 @@ enum RegistroApplePay {
                                              calendario: calendario, em: contexto) {
             try gravarGasto(valor: valor, titulo: titulo, categoria: categoria,
                             dia: dia, agora: agora, em: contexto)
+            // É na hora de pagar que o aviso de diária mais ajuda. Como o
+            // gasto já foi salvo acima, permissão negada ou falha ao agendar
+            // não desfaz o registro.
+            avisar(ciclo, agora)
             // O gasto novo já vai para o resumo do widget ("quanto posso
             // gastar hoje"), que lê o App Group — mesmo com o app fechado.
             PainelHojeApp.atualizar(ciclos: ciclosVivos(userId: userId, em: contexto),
