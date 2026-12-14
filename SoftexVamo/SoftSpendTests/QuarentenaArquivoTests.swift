@@ -75,6 +75,34 @@ struct QuarentenaArquivoTests {
         QuarentenaArquivo.podar(de: semPasta)
     }
 
+    /// Exclusão de conta: `apagarTodas` tira todas as cópias (sem o teto de
+    /// 5 da poda) e não toca o arquivo nem os outros da pasta. Pasta que
+    /// não existe não lança.
+    @Test func apagarTodasTiraTodasAsCopias() throws {
+        for i in 0..<7 {
+            try Data("lixo".utf8).write(to: pasta.appendingPathComponent(
+                "\(arquivo.lastPathComponent).corrompido-2026112\(i)-000000-abcd"))
+        }
+        try Data("lista".utf8).write(to: arquivo)
+        try Data("outro".utf8).write(to: pasta.appendingPathComponent("outro.json.corrompido-x"))
+
+        try QuarentenaArquivo.apagarTodas(de: arquivo)
+
+        #expect(try nomesNaPasta() == [arquivo.lastPathComponent, "outro.json.corrompido-x"])
+        try QuarentenaArquivo.apagarTodas(de: pasta.appendingPathComponent("inexistente/lista.json"))
+    }
+
+    /// Falha ao apagar uma cópia lança (é dado da conta ficando no aparelho).
+    @Test func apagarTodasLancaQuandoNaoApaga() throws {
+        try Data("lixo".utf8).write(to: pasta.appendingPathComponent(
+            "\(arquivo.lastPathComponent).corrompido-20261120-000000-abcd"))
+        struct Negado: Error {}
+
+        #expect(throws: Negado.self) {
+            try QuarentenaArquivo.apagarTodas(de: arquivo, removerItem: { _ in throw Negado() })
+        }
+    }
+
     /// O carimbo é fixo em UTC, não no fuso do aparelho: quem viaja de fuso
     /// não pode gerar nome fora de ordem (a poda apagaria a cópia mais nova
     /// e guardaria uma velha). 2026-07-21 01:30 UTC dá "20260721-013000"; em

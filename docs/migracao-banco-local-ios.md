@@ -184,6 +184,10 @@ Comportamento esperado:
 | Instalação nova | cria banco V1 |
 | Store de build antiga, incompatível | quarentena + banco novo (dados recuperáveis no backup) |
 | Erro inesperado | idem; nunca apaga |
+| Exclusão de conta (`ApagarDadosLocais`) | **todas** as pastas `softspend-backup-*` são apagadas (guardam dado da conta excluída); falha ao apagar é erro (`FalhaNaLimpeza`, etapa `backupsDoBanco`) |
+
+A exclusão de conta é o único lugar que apaga backup
+(`BancoLocal.apagarBackups`, 14/12/2026). A abertura continua só movendo.
 
 ## 4. Tarefa para o Devin
 

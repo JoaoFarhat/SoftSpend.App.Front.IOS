@@ -15,6 +15,9 @@ struct ApagarDadosLocaisTests {
     let ctx: ModelContext
     let fila: ComprasAguardandoViagem
     let cartoes: CartoesApplePay
+    /// Pasta própria do teste: faz o papel do `Application Support` (fila,
+    /// cartões, banco e as quarentenas moram juntos lá).
+    let pasta: URL
     let userId = "u1"
     let outroUserId = "u2"
 
@@ -25,11 +28,59 @@ struct ApagarDadosLocaisTests {
             configurations: ModelConfiguration(UUID().uuidString, isStoredInMemoryOnly: true)
         )
         ctx = ModelContext(container)
-        let dir = FileManager.default.temporaryDirectory
+        pasta = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apagar-dados-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
         fila = ComprasAguardandoViagem(
-            arquivo: dir.appendingPathComponent("fila-\(UUID().uuidString).json"))
+            arquivo: pasta.appendingPathComponent("compras-apple-pay.json"))
         cartoes = CartoesApplePay(
-            arquivo: dir.appendingPathComponent("cartoes-\(UUID().uuidString).json"))
+            arquivo: pasta.appendingPathComponent("cartoes-apple-pay.json"))
+    }
+
+    /// `apagar` com a pasta do teste no lugar do `Application Support`.
+    private func apagar(removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
+        try ApagarDadosLocais.apagar(userId: userId, contexto: ctx,
+                                     fila: fila, cartoes: cartoes,
+                                     pastaDoBanco: pasta, removerItem: removerItem)
+    }
+
+    /// A `FalhaNaLimpeza` que o `apagar` lançou; `nil` se não lançou (ou
+    /// lançou outro erro) — o `#require` do teste falha nesse caso.
+    private func falhaAoApagar(
+        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) -> ApagarDadosLocais.FalhaNaLimpeza? {
+        do {
+            try apagar(removerItem: removerItem)
+            return nil
+        } catch let falha as ApagarDadosLocais.FalhaNaLimpeza {
+            return falha
+        } catch {
+            return nil
+        }
+    }
+
+    private func nomesNaPasta() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: pasta.path).sorted()
+    }
+
+    private func escrever(_ nome: String, em dir: URL? = nil) throws {
+        try Data("dado da conta".utf8).write(to: (dir ?? pasta).appendingPathComponent(nome))
+    }
+
+    /// Quarentenas como o app deixa: duas cópias corrompidas de cada lista
+    /// JSON e duas pastas de backup do banco (com `.sqlite`, `-wal`, `-shm`).
+    private func semearQuarentenas() throws {
+        for sufixo in ["20261201-000000-abcd1234", "20261202-000000-ef567890"] {
+            try escrever("compras-apple-pay.json.corrompido-\(sufixo)")
+            try escrever("cartoes-apple-pay.json.corrompido-\(sufixo)")
+        }
+        for nome in ["softspend-backup-20261201-000000", "softspend-backup-20261201-000000-abcd1234"] {
+            let backup = pasta.appendingPathComponent(nome)
+            try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+            for arquivo in ["softspend_v1.sqlite", "softspend_v1.sqlite-wal", "softspend_v1.sqlite-shm"] {
+                try escrever(arquivo, em: backup)
+            }
+        }
     }
 
     /// Ciclo → dia → gasto do usuário, com um comprovante criptografado no
@@ -75,8 +126,7 @@ struct ApagarDadosLocaisTests {
         try semearOpenFinance(userId: userId, backendIdBase: 1_000)
         try semearOpenFinance(userId: outroUserId, backendIdBase: 2_000)
 
-        try ApagarDadosLocais.apagar(userId: userId, contexto: ctx,
-                                     fila: fila, cartoes: cartoes)
+        try apagar()
 
         // Tudo que sobrou no banco é do outro usuário.
         let (ciclos, dias, gastos) = try contagens()
@@ -105,8 +155,7 @@ struct ApagarDadosLocaisTests {
             try cartoes.registrarChegada(nome: "Cartão \(uid)", userId: uid)
         }
 
-        try ApagarDadosLocais.apagar(userId: userId, contexto: ctx,
-                                     fila: fila, cartoes: cartoes)
+        try apagar()
 
         #expect(fila.ler(userId: userId).isEmpty)
         #expect(cartoes.ler(userId: userId).isEmpty)
@@ -115,6 +164,133 @@ struct ApagarDadosLocaisTests {
         // O arquivo em si continua com os itens do outro usuário.
         #expect(fila.todas().count == 1)
         #expect(cartoes.todos().count == 1)
+    }
+
+    // MARK: - Quarentenas (cópias corrompidas e backups do banco)
+
+    /// Todas as `.corrompido-*` da fila e dos cartões e todas as pastas
+    /// `softspend-backup-*` saem — guardam dado da conta excluída. O banco
+    /// em uso, as listas (com o outro usuário) e outros arquivos ficam.
+    @Test func apagaCopiasCorrompidasEBackupsDoBanco() throws {
+        try fila.adicionar(CompraAguardandoViagem(
+            id: UUID(), userId: outroUserId, valor: 10, estabelecimento: "Padaria",
+            cartao: nil, categoria: .OUTROS, recebidaEm: .now))
+        try cartoes.registrarChegada(nome: "Cartão", userId: outroUserId)
+        try semearQuarentenas()
+        try escrever("softspend_v1.sqlite")
+        try escrever("outro.json")
+
+        try apagar()
+
+        #expect(try nomesNaPasta() == [
+            "cartoes-apple-pay.json", "compras-apple-pay.json",
+            "outro.json", "softspend_v1.sqlite",
+        ])
+        #expect(fila.ler(userId: outroUserId).count == 1)
+        #expect(cartoes.ler(userId: outroUserId).count == 1)
+    }
+
+    /// Lista JSON corrompida na hora da exclusão: tirar os itens põe o
+    /// arquivo em quarentena (cria mais uma cópia) — e essa cópia também sai.
+    @Test func listaCorrompidaNaHoraTambemSai() throws {
+        try Data("{ não é json".utf8).write(to: fila.arquivo)
+        try Data("{ não é json".utf8).write(to: cartoes.arquivo)
+
+        try apagar()
+
+        #expect(try nomesNaPasta().isEmpty)
+    }
+
+    /// Nada para apagar (sem quarentena, sem listas) não é falha.
+    @Test func semNadaParaApagarNaoLanca() throws {
+        try apagar()
+        #expect(try nomesNaPasta().isEmpty)
+    }
+
+    /// Falha ao apagar um backup do banco é erro crítico: `apagar` lança
+    /// `FalhaNaLimpeza` com a etapa — e as outras etapas rodam do mesmo jeito
+    /// (banco local e cópias corrompidas saem).
+    @Test func falhaAoApagarBackupLancaERodaOResto() throws {
+        try semearViagem(userId: userId)
+        try semearQuarentenas()
+        struct Negado: Error {}
+
+        let erro = try #require(falhaAoApagar(removerItem: { url in
+            if url.lastPathComponent.hasPrefix(BancoLocal.prefixoBackup) { throw Negado() }
+            try FileManager.default.removeItem(at: url)
+        }))
+
+        #expect(erro.etapas == [.backupsDoBanco])
+        #expect(try contagens() == (0, 0, 0))
+        #expect(try nomesNaPasta() == [
+            "softspend-backup-20261201-000000", "softspend-backup-20261201-000000-abcd1234",
+        ])
+    }
+
+    /// Falha ao apagar as cópias corrompidas também lança, uma etapa por lista.
+    @Test func falhaAoApagarCopiaCorrompidaLanca() throws {
+        try semearQuarentenas()
+        struct Negado: Error {}
+
+        let erro = try #require(falhaAoApagar(removerItem: { url in
+            if url.lastPathComponent.contains(".corrompido-") { throw Negado() }
+            try FileManager.default.removeItem(at: url)
+        }))
+
+        #expect(erro.etapas == [.copiasCorrompidasDaFila, .copiasCorrompidasDosCartoes])
+        // Os backups do banco saíram mesmo assim.
+        #expect(try nomesNaPasta().allSatisfy { !$0.hasPrefix(BancoLocal.prefixoBackup) })
+    }
+
+    /// Lista que existe mas não lê (permissão): os itens da conta não dá
+    /// para tirar — `apagar` lança com a etapa, sem gravar lista vazia por
+    /// cima (voltando a permissão, o arquivo está igual).
+    @Test func listaIlegivelLanca() throws {
+        try fila.adicionar(CompraAguardandoViagem(
+            id: UUID(), userId: userId, valor: 42, estabelecimento: "Padaria",
+            cartao: nil, categoria: .OUTROS, recebidaEm: .now))
+        try cartoes.registrarChegada(nome: "Cartão", userId: userId)
+        for arquivo in [fila.arquivo, cartoes.arquivo] {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o000], ofItemAtPath: arquivo.path)
+        }
+        defer {
+            for arquivo in [fila.arquivo, cartoes.arquivo] {
+                try? FileManager.default.setAttributes(
+                    [.posixPermissions: 0o644], ofItemAtPath: arquivo.path)
+            }
+        }
+
+        let erro = try #require(falhaAoApagar())
+
+        #expect(erro.etapas == [.filaDeCompras, .cartoesApplePay])
+        for arquivo in [fila.arquivo, cartoes.arquivo] {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: arquivo.path)
+        }
+        #expect(fila.ler(userId: userId).map(\.valor) == [42])
+        #expect(cartoes.ler(userId: userId).map(\.nome) == ["Cartão"])
+    }
+
+    /// Limpeza falhou depois do DELETE dar certo: a sessão fecha do mesmo
+    /// jeito (a conta não existe mais) e a tela de entrada avisa que os
+    /// dados não saíram todos do iPhone.
+    @Test func limpezaFalhandoFechaSessaoEAvisa() async throws {
+        let service = AuthService()
+        service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
+        service.isAuthenticated = true
+        service.deletarContaNoServidor = {}
+        service.apagarDadosLocais = { _ in
+            throw ApagarDadosLocais.FalhaNaLimpeza(
+                falhas: [(etapa: .backupsDoBanco, erro: CocoaError(.fileWriteNoPermission))])
+        }
+
+        await service.deleteAccount()
+
+        #expect(service.currentUser == nil)
+        #expect(service.isAuthenticated == false)
+        #expect(service.errorMessage == ApagarDadosLocais.mensagemLimpezaIncompleta)
+        #expect(service.isLoading == false)
     }
 
     /// DELETE falhou (rede, 5xx, 401): a limpeza local não roda — nada do

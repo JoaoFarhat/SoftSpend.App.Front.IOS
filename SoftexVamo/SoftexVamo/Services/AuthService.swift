@@ -191,22 +191,30 @@ final class AuthService: ObservableObject {
             try await deletarContaNoServidor()
 
             // Só depois do DELETE dar certo: apaga os dados locais da conta —
-            // exigência da Apple (docs/publicacao.md §2). Falha na limpeza só
-            // sai no log: a conta já não existe no servidor, não há o que
-            // desfazer, e o logout acontece do mesmo jeito. O `user_data` é o
+            // exigência da Apple (docs/publicacao.md §2). O `user_data` é o
             // fallback para o app que ainda não repovoou `currentUser` (foi
             // acordado pela ação do Apple Pay com o iPhone trancado).
+            //
+            // Falha na limpeza é erro crítico (dado da conta excluída ficou
+            // no aparelho): vai ao log como `fault` e a tela de entrada diz
+            // que a limpeza não terminou. O logout acontece do mesmo jeito —
+            // a conta já não existe no servidor, não há o que desfazer.
+            var limpezaFalhou = false
             if let userId = currentUser?.id ?? UsuarioSalvo.id() {
                 do {
                     try apagarDadosLocais(userId)
                 } catch {
-                    Self.logger.error("Falha ao apagar dados locais da conta: \(error.localizedDescription, privacy: .public)")
+                    limpezaFalhou = true
+                    Self.logger.fault("Falha ao apagar dados locais da conta: \(error.localizedDescription, privacy: .public)")
                 }
             }
 
             // A conta (e seus refresh tokens, via cascade) ja foi removida no
             // backend, entao nao ha o que revogar.
             logout(revogandoNoServidor: false)
+            if limpezaFalhou {
+                errorMessage = ApagarDadosLocais.mensagemLimpezaIncompleta
+            }
         } catch {
             let message = (error as? APIError)?.localizedDescription ?? "Não foi possível excluir a conta. Tente novamente."
             errorMessage = message
