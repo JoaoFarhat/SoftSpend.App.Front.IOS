@@ -2,8 +2,8 @@
 //  QuarentenaArquivo.swift
 //  SoftexVamo
 //
-//  Nome e poda dos `.corrompido-*` das listas JSON fora do SwiftData
-//  (ComprasAguardandoViagem e CartoesApplePay).
+//  Nome, poda e remoção dos `.corrompido-*` das listas JSON fora do
+//  SwiftData (ComprasAguardandoViagem e CartoesApplePay).
 //
 
 import Foundation
@@ -36,6 +36,42 @@ nonisolated enum QuarentenaArquivo {
         let prefixo = "\(arquivo.lastPathComponent).corrompido-"
         for nome in nomes.filter({ $0.hasPrefix(prefixo) }).sorted().dropLast(maximoGuardadas) {
             try? FileManager.default.removeItem(at: pasta.appendingPathComponent(nome))
+        }
+    }
+
+    /// Apaga **todas** as `.corrompido-*` de `arquivo`, sem teto — é a
+    /// exclusão de conta (`ApagarDadosLocais`): a cópia guarda os itens de
+    /// quem tinha dado no arquivo, inclusive da conta excluída. Ao contrário
+    /// da `podar`, **lança** na primeira falha (ler a pasta ou apagar uma
+    /// cópia): sobrar cópia aqui é dado da conta ficando no aparelho.
+    /// Pasta que não existe não tem o que apagar e não lança.
+    static func apagarTodas(
+        de arquivo: URL,
+        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) throws {
+        try apagarItens(em: arquivo.deletingLastPathComponent(),
+                        comPrefixo: "\(arquivo.lastPathComponent).corrompido-",
+                        removerItem: removerItem)
+    }
+
+    /// Apaga os itens de `pasta` cujo nome começa com `prefixo` (arquivo ou
+    /// pasta inteira). Pasta ausente não lança; falha ao listar ou ao apagar
+    /// lança. Usada também pelo `BancoLocal.apagarBackups` (pastas
+    /// `softspend-backup-*` da quarentena do banco).
+    static func apagarItens(
+        em pasta: URL,
+        comPrefixo prefixo: String,
+        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) throws {
+        let nomes: [String]
+        do {
+            nomes = try FileManager.default.contentsOfDirectory(atPath: pasta.path)
+        } catch {
+            guard FileManager.default.fileExists(atPath: pasta.path) else { return }
+            throw error
+        }
+        for nome in nomes.filter({ $0.hasPrefix(prefixo) }) {
+            try removerItem(pasta.appendingPathComponent(nome))
         }
     }
 

@@ -248,7 +248,9 @@ struct PainelHojeTests {
         #expect(PainelHoje.ler(de: defaults) != nil)
 
         try ApagarDadosLocais.apagar(userId: userId, contexto: ctx,
-                                     fila: fila, cartoes: cartoes, defaults: defaults)
+                                     fila: fila, cartoes: cartoes, defaults: defaults,
+                                     pastaDoBanco: FileManager.default.temporaryDirectory
+                                         .appendingPathComponent("sem-banco-\(UUID().uuidString)"))
         #expect(PainelHoje.ler(de: defaults) == nil)
     }
 

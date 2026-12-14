@@ -35,6 +35,29 @@ nonisolated enum BancoLocal {
 
     private static let logger = Logger(subsystem: "br.com.softspend", category: "BancoLocal")
 
+    /// Começo do nome das pastas de quarentena
+    /// (`softspend-backup-<yyyyMMdd-HHmmss>[-<uuid8>]`).
+    static let prefixoBackup = "softspend-backup-"
+
+    /// Onde o banco e as pastas de quarentena moram (`Application Support`).
+    static var pastaDoBanco: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+    }
+
+    /// Apaga todas as pastas `softspend-backup-*` de `pasta` — chamado só na
+    /// exclusão de conta (`ApagarDadosLocais`): a cópia do banco em quarentena
+    /// guarda viagens, gastos e notas da conta excluída. É o único lugar que
+    /// apaga backup; a quarentena em si continua só movendo. **Lança** se
+    /// não conseguir listar a pasta ou apagar algum backup (dado da conta
+    /// ficaria no aparelho). Pasta ausente não lança.
+    static func apagarBackups(
+        em pasta: URL = pastaDoBanco,
+        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) throws {
+        try QuarentenaArquivo.apagarItens(em: pasta, comPrefixo: prefixoBackup,
+                                          removerItem: removerItem)
+    }
+
     /// O que fazer quando o `ModelContainer` não abre. Decisão pura sobre o
     /// `NSError` (domínio + código + cadeia `NSUnderlyingErrorKey`), testada
     /// em `SoftSpendTests/FaltaDeEspacoBancoTests.swift`.
@@ -176,9 +199,9 @@ nonisolated enum BancoLocal {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        var backupDir = supportDir.appendingPathComponent("softspend-backup-\(formatter.string(from: Date()))")
+        var backupDir = supportDir.appendingPathComponent("\(prefixoBackup)\(formatter.string(from: Date()))")
         if fm.fileExists(atPath: backupDir.path) {
-            backupDir = supportDir.appendingPathComponent("softspend-backup-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8))")
+            backupDir = supportDir.appendingPathComponent("\(prefixoBackup)\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8))")
         }
 
         do {

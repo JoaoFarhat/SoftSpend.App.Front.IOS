@@ -52,8 +52,18 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
   completo (com `userInfo`) e `.sqlite`, `-wal` e `-shm` são **movidos** para
   `Application Support/softspend-backup-<yyyyMMdd-HHmmss>/`; depois um banco
-  novo é criado. Nunca `removeItem`. Abertura normal não loga "backup" nem
-  "quarentena".
+  novo é criado. Nunca `removeItem` na abertura. Abertura normal não loga
+  "backup" nem "quarentena".
+- **Exclusão de conta apaga as quarentenas** (`ApagarDadosLocais.apagar`):
+  além dos dados do `userId`, saem **todas** as pastas `softspend-backup-*`
+  (`BancoLocal.apagarBackups`) e todas as `.corrompido-*` da fila e dos
+  cartões (`QuarentenaArquivo.apagarTodas`, depois do `removerTodos`, que
+  pode criar mais uma). Não dá para separar por usuário. Cada etapa roda
+  mesmo se outra falhar; no fim, qualquer falha (inclusive leitura/gravação
+  da fila ou dos cartões, que agora `throws`) vira `FalhaNaLimpeza` com as
+  `etapas`. O `deleteAccount` loga como `fault`, desloga do mesmo jeito e
+  mostra `mensagemLimpezaIncompleta` na tela de entrada. Testes em
+  `SoftSpendTests/ApagarDadosLocaisTests.swift`.
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
