@@ -124,6 +124,8 @@ struct ApagarDadosLocaisTests {
 
         var chamadas: [String] = []
         let service = AuthService()
+        service.limpezasPendentes = LimpezasDeContaPendentes(
+            defaults: UserDefaults(suiteName: "limpezas-\(UUID().uuidString)")!)
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         service.deletarContaNoServidor = {
@@ -139,6 +141,8 @@ struct ApagarDadosLocaisTests {
         #expect(service.currentUser?.id == userId)
         #expect(service.errorMessage == "falhou")
         #expect(service.isLoading == false)
+        // 500 não diz se o servidor apagou: o marcador fica esperando.
+        #expect(service.limpezasPendentes.estado(de: userId) == .aguardandoServidor)
     }
 
     /// DELETE deu certo: a limpeza roda com o `userId` da sessão **antes** do
@@ -146,6 +150,8 @@ struct ApagarDadosLocaisTests {
     @Test func deleteCertoLimpaAntesDoLogout() async throws {
         var chamadas: [String] = []
         let service = AuthService()
+        service.limpezasPendentes = LimpezasDeContaPendentes(
+            defaults: UserDefaults(suiteName: "limpezas-\(UUID().uuidString)")!)
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         service.deletarContaNoServidor = {}
@@ -158,5 +164,7 @@ struct ApagarDadosLocaisTests {
         #expect(service.isAuthenticated == false)
         #expect(service.errorMessage == nil)
         #expect(service.isLoading == false)
+        // A limpeza terminou: o marcador saiu.
+        #expect(service.limpezasPendentes.todas().isEmpty)
     }
 }

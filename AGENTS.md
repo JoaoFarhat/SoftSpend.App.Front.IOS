@@ -689,6 +689,24 @@ excluir a conta ficam livres.
 - Testes: `SoftSpendTests/BloqueiosAssinaturaTests.swift` (`Fabrica` monta o
   VM com `FakeLojaAssinatura`/`FakeAssinaturaAPI`).
 
+### Exclusão de conta (marcador de limpeza pendente)
+
+Spec: `docs/exclusao-de-conta.md`.
+
+- `LimpezasDeContaPendentes` (`UserDefaults`) guarda por `userId`
+  `aguardandoServidor` (gravado **antes** do `DELETE /auth/conta`; sem ele o
+  DELETE não sai) ou `confirmada`. Vira `confirmada` no 2xx do DELETE ou em
+  qualquer `logout` da conta com o marcador esperando (é o refresh recusado
+  depois de um DELETE aplicado com a resposta perdida). Sai no 4xx do DELETE
+  (exceto 404/408), no login da mesma conta, ou quando a limpeza termina.
+- `AuthService.retomarLimpezasPendentes()` roda em todo `logout` e sempre
+  que a cena fica `.active`; nunca apaga a conta logada.
+- `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
+  (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
+  `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
+  memória lança `bancoSoEmMemoria`.
+- Testes em `SoftSpendTests/ExclusaoDeContaPendenteTests.swift`.
+
 ### Pegadinhas SwiftData / SwiftUI (crashes conhecidos)
 
 Estas armadilhas já causaram crashes em produção e foram corrigidas. Mantenha

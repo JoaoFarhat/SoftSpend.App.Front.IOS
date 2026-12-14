@@ -1483,8 +1483,12 @@ final class CiclosViewModel: ObservableObject {
         }
         let cortado = String(
             nome.trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(60))
-        return "relatorio_\(cortado.isEmpty ? "viagem" : cortado).\(formato.extensao)"
+        return "\(prefixoArquivoExportacao)\(cortado.isEmpty ? "viagem" : cortado).\(formato.extensao)"
     }
+
+    /// Começo do nome de todo relatório exportado na pasta temporária. A
+    /// exclusão de conta apaga por ele (`ApagarDadosLocais.apagarRelatoriosExportados`).
+    nonisolated static let prefixoArquivoExportacao = "relatorio_"
 
     /// `.bloqueado` quando a assinatura barra a exportação (§3.5): a tela
     /// de planos abre no lugar e nenhum alerta de erro aparece.
