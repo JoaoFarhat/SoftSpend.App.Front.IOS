@@ -85,39 +85,48 @@ nonisolated struct RegistrarGastoIntent: AppIntent {
             return .result(dialog: "Não consegui gravar a compra. Lance no app.")
         }
 
-        switch resultado {
-        case .gravado(let titulo, let valor, let viagem, let dia):
+        if case .gravado = resultado {
             // Se o SyncManager já está configurado (app aberto) sobe agora; sem
             // conexão ou sem configurar, o pedido é ignorado sem erro.
             Task { await SyncManager.shared.sync(forcar: true) }
-            let numero = dia.dia
-            var resposta = "Gasto de \(formatarBRL(valor)) em \(titulo) registrado em \(viagem), dia \(numero)."
-            if let cartao, !cartao.isEmpty {
-                resposta += " (\(cartao))"
-            }
-            return .result(dialog: IntentDialog(stringLiteral: resposta))
+        }
+        let bloqueado = PainelHoje.bloqueioAtivo(em: PainelHojeApp.userDefaults)
+        return .result(dialog: IntentDialog(stringLiteral:
+            Self.resposta(para: resultado, cartao: cartao, bloqueado: bloqueado)))
+    }
+
+    /// O texto que o Atalhos mostra (inclusive como notificação na tela
+    /// bloqueada do iPhone). Com "Bloquear o app" ligado
+    /// (docs/bloqueio-do-app.md) a compra é gravada do mesmo jeito — a
+    /// automação do Apple Pay roda sem abrir o app e não pode pedir o Face
+    /// ID —, mas a resposta não mostra valor, estabelecimento, viagem, dia
+    /// nem cartão.
+    static func resposta(para resultado: ResultadoRegistro, cartao: String?, bloqueado: Bool) -> String {
+        let sufixoCartao = (cartao?.isEmpty == false) ? " (\(cartao!))" : ""
+        switch resultado {
+        case .gravado(let titulo, let valor, let viagem, let dia):
+            if bloqueado { return "Compra registrada no SoftSpend." }
+            return "Gasto de \(formatarBRL(valor)) em \(titulo) registrado em \(viagem), dia \(dia.dia)." + sufixoCartao
 
         case .guardadoSemViagem(let titulo, let valor):
-            var resposta = "Gasto de \(formatarBRL(valor)) em \(titulo) guardado: abra o SoftSpend para lançar numa viagem."
-            if let cartao, !cartao.isEmpty {
-                resposta += " (\(cartao))"
-            }
-            return .result(dialog: IntentDialog(stringLiteral: resposta))
+            if bloqueado { return "Compra guardada: abra o SoftSpend para lançar numa viagem." }
+            return "Gasto de \(formatarBRL(valor)) em \(titulo) guardado: abra o SoftSpend para lançar numa viagem." + sufixoCartao
 
         case .ignoradoCartaoDesligado(let cartao):
-            return .result(dialog: IntentDialog(stringLiteral: "Compra do cartão “\(cartao)” ignorada (desligado no SoftSpend)."))
+            if bloqueado { return "Compra ignorada (cartão desligado no SoftSpend)." }
+            return "Compra do cartão “\(cartao)” ignorada (desligado no SoftSpend)."
 
         case .duplicado:
-            return .result(dialog: "Essa compra já estava registrada.")
+            return "Essa compra já estava registrada."
 
         case .recusado(.semUsuario):
-            return .result(dialog: "Abra o SoftSpend e entre na sua conta.")
+            return "Abra o SoftSpend e entre na sua conta."
 
         case .recusado(.moedaEstrangeira):
-            return .result(dialog: "Compra em outra moeda: lance no app.")
+            return "Compra em outra moeda: lance no app."
 
         case .recusado(.valorInvalido):
-            return .result(dialog: "Não entendi o valor da compra. Lance no app.")
+            return "Não entendi o valor da compra. Lance no app."
         }
     }
 }

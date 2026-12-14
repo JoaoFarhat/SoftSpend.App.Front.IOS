@@ -1,0 +1,77 @@
+{
+  "nome": "nota-23-autorizacao-vence-data-solta",
+  "cobre": "linha de autorização tem preferência sobre a primeira data sem rótulo",
+  "trechos": [
+    {
+      "texto": "PADARIA AUTORIZADA",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.246,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.281,
+      "altura": 0.021
+    },
+    {
+      "texto": "CUPOM 15/07/2026",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.232,
+      "altura": 0.021
+    },
+    {
+      "texto": "AUTORIZACAO 22/07/2026 10:20",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.316,
+      "altura": 0.021
+    },
+    {
+      "texto": "PAO 9,90",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.176,
+      "altura": 0.021
+    },
+    {
+      "texto": "BOLO 9,00",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.183,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL R$ 18,90",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.218,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 18,90",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.204,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "PADARIA AUTORIZADA",
+    "CNPJ 00.000.000/0001-00",
+    "CUPOM 15/07/2026",
+    "AUTORIZACAO 22/07/2026 10:20",
+    "PAO 9,90",
+    "BOLO 9,00",
+    "TOTAL R$ 18,90",
+    "CARTAO 18,90"
+  ],
+  "gabarito": {
+    "valor": "18.90",
+    "data": "2026-07-22",
+    "loja_contem": "padaria autorizada"
+  }
+}

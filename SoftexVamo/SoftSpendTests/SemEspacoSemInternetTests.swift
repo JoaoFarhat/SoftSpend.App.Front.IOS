@@ -33,7 +33,8 @@ struct SemEspacoSemInternetTests {
     /// `pedirEnvio` neutro não dispara o `SyncManager.shared` (que iria
     /// para o banco do app hospedeiro com o usuário do simulador).
     func viewModel(semEspaco: Bool, conectado: Bool) -> CiclosViewModel {
-        let vm = CiclosViewModel(estaConectado: { conectado }, semEspaco: { semEspaco })
+        let vm = CiclosViewModel(estaConectado: { conectado }, semEspaco: { semEspaco },
+                                 crypto: ComprovanteCrypto(armazem: ArmazemDeChaveFalso()))
         vm.modelContext = ctx
         vm.pedirEnvio = {}
         return vm

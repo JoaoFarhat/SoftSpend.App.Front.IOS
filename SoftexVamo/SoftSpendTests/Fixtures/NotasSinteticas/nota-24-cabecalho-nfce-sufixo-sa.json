@@ -1,0 +1,125 @@
+{
+  "nome": "nota-24-cabecalho-nfce-sufixo-sa",
+  "cobre": "cabeçalho de NFC-e é ruído e a razão social vem acima do CNPJ, sem sufixo S/A",
+  "trechos": [
+    {
+      "texto": "DANFE NFC-E",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.197,
+      "altura": 0.021
+    },
+    {
+      "texto": "DOCUMENTO AUXILIAR",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.246,
+      "altura": 0.021
+    },
+    {
+      "texto": "VIA DO CONSUMIDOR",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.239,
+      "altura": 0.021
+    },
+    {
+      "texto": "CUPOM FISCAL ELETRONICO",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.281,
+      "altura": 0.021
+    },
+    {
+      "texto": "MERCEARIA NOVA ALIANCA S/A",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.302,
+      "altura": 0.021
+    },
+    {
+      "texto": "RUA DAS PALMEIRAS, 100",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.274,
+      "altura": 0.021
+    },
+    {
+      "texto": "IE 123456",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.183,
+      "altura": 0.021
+    },
+    {
+      "texto": "IM 54321",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.176,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.317,
+      "largura": 0.281,
+      "altura": 0.021
+    },
+    {
+      "texto": "DATA EMITIDA 25/07/2026 09:00",
+      "x": 0.08,
+      "y": 0.351,
+      "largura": 0.323,
+      "altura": 0.021
+    },
+    {
+      "texto": "ARROZ 20,40",
+      "x": 0.08,
+      "y": 0.385,
+      "largura": 0.197,
+      "altura": 0.021
+    },
+    {
+      "texto": "FEIJAO 13,00",
+      "x": 0.08,
+      "y": 0.419,
+      "largura": 0.204,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL R$ 33,40",
+      "x": 0.08,
+      "y": 0.453,
+      "largura": 0.218,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 33,40",
+      "x": 0.08,
+      "y": 0.487,
+      "largura": 0.204,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "DANFE NFC-E",
+    "DOCUMENTO AUXILIAR",
+    "VIA DO CONSUMIDOR",
+    "CUPOM FISCAL ELETRONICO",
+    "MERCEARIA NOVA ALIANCA S/A",
+    "RUA DAS PALMEIRAS, 100",
+    "IE 123456",
+    "IM 54321",
+    "CNPJ 00.000.000/0001-00",
+    "DATA EMITIDA 25/07/2026 09:00",
+    "ARROZ 20,40",
+    "FEIJAO 13,00",
+    "TOTAL R$ 33,40",
+    "CARTAO 33,40"
+  ],
+  "gabarito": {
+    "valor": "33.40",
+    "data": "2026-07-25",
+    "loja_contem": "mercearia nova alianca"
+  }
+}

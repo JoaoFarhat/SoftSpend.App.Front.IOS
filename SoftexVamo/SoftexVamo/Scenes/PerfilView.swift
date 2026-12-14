@@ -16,6 +16,12 @@ struct PerfilView: View {
     @ObservedObject private var authService = AuthService.shared
     @ObservedObject private var assinatura = AssinaturaViewModel.shared
     @State private var mostrarGerenciarAssinatura = false
+    /// "Bloquear o app" (docs/bloqueio-do-app.md, seção Perfil).
+    @ObservedObject private var bloqueio = BloqueioDoApp.shared
+    /// O iPhone tem código; relido ao abrir o Perfil e ao voltar dos Ajustes.
+    @State private var aparelhoTemTrava = true
+    @State private var confirmandoBloqueio = false
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Ausente = ligado (`AvisoDiaria.ativos`).
     @AppStorage(AvisoDiaria.chaveAtivos) private var avisosDiaria = true
@@ -57,6 +63,8 @@ struct PerfilView: View {
                 }
                 secao("Preferências")
                 grupo {
+                    linhaBloqueio
+                    divisoria
                     linhaToggle("Avisos de diária", isOn: $avisosDiaria)
                     divisoria
                     linhaToggle("Leitura automática (comprovante e fatura)", isOn: Binding(
@@ -152,7 +160,13 @@ struct PerfilView: View {
         .background(Tema.fundo.ignoresSafeArea())
         .navigationTitle("Perfil e ajustes")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { recarregarCartoes() }
+        .onAppear {
+            recarregarCartoes()
+            aparelhoTemTrava = bloqueio.aparelhoTemTrava()
+        }
+        .onChange(of: scenePhase) { _, fase in
+            if fase == .active { aparelhoTemTrava = bloqueio.aparelhoTemTrava() }
+        }
         .task { await assinatura.carregarEstado() }
         .confirmationDialog("Excluir conta permanentemente?", isPresented: $confirmarExclusao,
                             titleVisibility: .visible) {
@@ -178,6 +192,41 @@ struct PerfilView: View {
             return
         }
         cartoesApplePay = CartoesApplePay.shared.ler(userId: userId)
+    }
+
+    /// Ligar e desligar pedem antes o Face ID, o Touch ID ou o código;
+    /// cancelou, fica como estava. Sem código no iPhone a chave fica apagada
+    /// (ligada, ainda dá para desligar: o pedido responde "sem código" e desliga).
+    private var linhaBloqueio: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            linhaToggle("Bloquear o app", isOn: Binding(
+                get: { bloqueio.ativo },
+                set: { ligar in alternarBloqueio(ligar) }
+            ))
+            .disabled(confirmandoBloqueio || (!aparelhoTemTrava && !bloqueio.ativo))
+            Text(aparelhoTemTrava
+                 ? "Pede o Face ID, o Touch ID ou o código do iPhone ao abrir o SoftSpend."
+                 : "Ligue o código do iPhone para usar esta opção.")
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Espaco.g)
+                .padding(.bottom, Espaco.m)
+        }
+    }
+
+    private func alternarBloqueio(_ ligar: Bool) {
+        guard !confirmandoBloqueio, ligar != bloqueio.ativo else { return }
+        confirmandoBloqueio = true
+        Task {
+            if ligar {
+                await bloqueio.ligarComConfirmacao()
+            } else {
+                await bloqueio.desligarComConfirmacao()
+            }
+            confirmandoBloqueio = false
+            aparelhoTemTrava = bloqueio.aparelhoTemTrava()
+        }
     }
 
     private var cabecalho: some View {

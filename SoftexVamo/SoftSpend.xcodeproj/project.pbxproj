@@ -381,8 +381,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SoftexVamo/Info-Debug.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Precisamos da câmera para escanear comprovantes";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "O Face ID protege seus gastos quando o bloqueio do app está ligado.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Necessário para conectar ao servidor local em desenvolvimento";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Precisamos acessar suas fotos para escanear comprovantes";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para anexar a foto do comprovante ao seu gasto.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -417,7 +418,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SoftexVamo/Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Precisamos da câmera para escanear comprovantes";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Precisamos acessar suas fotos para escanear comprovantes";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "O Face ID protege seus gastos quando o bloqueio do app está ligado.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para anexar a foto do comprovante ao seu gasto.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

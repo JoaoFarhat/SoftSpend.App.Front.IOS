@@ -72,8 +72,20 @@ enum AvisoDiaria: Equatable {
         }
     }
 
-    /// Título e texto da notificação, como na tela 13.
-    func conteudo(cidade: String, diaria: Decimal) -> (titulo: String, corpo: String) {
+    /// Título e texto da notificação, como na tela 13. Com "Bloquear o app"
+    /// ligado (`bloqueado`, docs/bloqueio-do-app.md) a notificação não
+    /// mostra valor nem cidade — os mesmos textos do Android.
+    func conteudo(cidade: String, diaria: Decimal, bloqueado: Bool = false) -> (titulo: String, corpo: String) {
+        if bloqueado {
+            switch self {
+            case .oitentaPorCento:
+                return ("Você usou 80% da diária de hoje",
+                        "Abra o SoftSpend para ver quanto ainda dá para gastar.")
+            case .passou:
+                return ("Você passou da diária de hoje",
+                        "Abra o SoftSpend para ver os detalhes.")
+            }
+        }
         switch self {
         case .oitentaPorCento(let livre, _, _):
             return ("Você usou 80% da diária de hoje",
@@ -144,7 +156,10 @@ enum AvisoDiaria: Equatable {
             return
         }
 
-        let (titulo, corpo) = aviso.conteudo(cidade: cidade, diaria: diaria)
+        // A chave do bloqueio mora no App Group (`BloqueioSalvo`).
+        let grupo = UserDefaults(suiteName: PainelHoje.suite) ?? .standard
+        let (titulo, corpo) = aviso.conteudo(cidade: cidade, diaria: diaria,
+                                             bloqueado: PainelHoje.bloqueioAtivo(em: grupo))
         let conteudo = UNMutableNotificationContent()
         conteudo.title = titulo
         conteudo.body = corpo

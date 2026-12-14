@@ -1,0 +1,93 @@
+{
+  "nome": "nota-05-total-de-itens-descartado",
+  "cobre": "total de itens é subtotal, não a resposta",
+  "trechos": [
+    {
+      "texto": "SUPERMERCADO BOM PRECO",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.266,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 24/07/2026 11:11",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "ARROZ 25,00",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "FEIJAO 18,40",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "OLEO 15,00",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL DE ITENS 58,40",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "DESCONTO 5,50",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL A PAGAR 52,90",
+      "x": 0.08,
+      "y": 0.317,
+      "largura": 0.235,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 52,90",
+      "x": 0.08,
+      "y": 0.351,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "SUPERMERCADO BOM PRECO",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 24/07/2026 11:11",
+    "ARROZ 25,00",
+    "FEIJAO 18,40",
+    "OLEO 15,00",
+    "TOTAL DE ITENS 58,40",
+    "DESCONTO 5,50",
+    "TOTAL A PAGAR 52,90",
+    "CARTAO 52,90"
+  ],
+  "gabarito": {
+    "valor": "52.90",
+    "data": "2026-07-24",
+    "loja_contem": "supermercado bom preco"
+  }
+}

@@ -58,6 +58,13 @@ final class AuthService: ObservableObject {
         _ = PainelHojeApp.apagar()
     }
 
+    /// Costura de teste: desliga "Bloquear o app" (docs/bloqueio-do-app.md,
+    /// regra 6). Toda saída de sessão desliga — inclusive o "Sair da conta"
+    /// da cortina, para quem perdeu o desbloqueio não ficar preso fora.
+    var desligarBloqueio: () -> Void = {
+        BloqueioDoApp.shared.desligar()
+    }
+
     /// Costura de teste: a gravação do par de tokens na entrada (login e
     /// cadastro, §1.2 de docs/keychain-login.md). Refresh primeiro, access
     /// depois — como na renovação; se o refresh recusa, o access nem tenta.
@@ -232,6 +239,7 @@ final class AuthService: ObservableObject {
         apagarResumoDoWidget()
         currentUser = nil
         isAuthenticated = false
+        desligarBloqueio()
 
         guard revogandoNoServidor, let refreshToken else { return }
 

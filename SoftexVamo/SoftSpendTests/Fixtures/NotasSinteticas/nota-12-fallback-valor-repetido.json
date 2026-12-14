@@ -1,0 +1,75 @@
+{
+  "nome": "nota-12-fallback-valor-repetido",
+  "cobre": "sem rótulo, o valor repetido vence um preço unitário maior",
+  "trechos": [
+    {
+      "texto": "EMPORIO GRAO DOURADO",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 31/07/2026 10:12",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "20,50",
+      "x": 0.78,
+      "y": 0.147,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "CAFE 0,25KG",
+      "x": 0.08,
+      "y": 0.151,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "X 82,00/KG",
+      "x": 0.46,
+      "y": 0.155,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "20,50",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 20,50",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "EMPORIO GRAO DOURADO",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 31/07/2026 10:12",
+    "CAFE 0,25KG X 82,00/KG 20,50",
+    "20,50",
+    "CARTAO 20,50"
+  ],
+  "gabarito": {
+    "valor": "20.50",
+    "data": "2026-07-31",
+    "loja_contem": "emporio grao dourado"
+  }
+}

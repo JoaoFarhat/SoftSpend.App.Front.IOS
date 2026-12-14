@@ -1,0 +1,89 @@
+{
+  "nome": "nota-03-ultimo-valor-da-linha",
+  "cobre": "na linha do rótulo vale o último valor, não o maior",
+  "trechos": [
+    {
+      "texto": "ACOUGUE CENTRAL LTDA",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 22.07.2026 10:05",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARNE 0,400KG",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "X 89,90/KG",
+      "x": 0.48,
+      "y": 0.151,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "35,96",
+      "x": 0.78,
+      "y": 0.155,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "35,96",
+      "x": 0.78,
+      "y": 0.181,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL 0,400KG",
+      "x": 0.08,
+      "y": 0.185,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "X 89,90/KG",
+      "x": 0.48,
+      "y": 0.189,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 35,96",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "ACOUGUE CENTRAL LTDA",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 22.07.2026 10:05",
+    "CARNE 0,400KG X 89,90/KG 35,96",
+    "TOTAL 0,400KG X 89,90/KG 35,96",
+    "CARTAO 35,96"
+  ],
+  "gabarito": {
+    "valor": "35.96",
+    "data": "2026-07-22",
+    "loja_contem": "acougue central"
+  }
+}

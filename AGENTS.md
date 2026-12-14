@@ -617,6 +617,30 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   `UserDefaults(suiteName:)` cai no `.standard` (fallback já embutido).
   Testes em `SoftSpendTests/PainelHojeTests.swift`.
 
+### Bloqueio do app (Face ID, Touch ID ou código)
+
+Spec: `docs/bloqueio-do-app.md` (a tabela de estados é a do Android, a mesma
+linha a linha).
+
+- `Services/EstadoDoBloqueio.swift`: máquina pura
+  (`MaquinaDoBloqueio.transicao`, `nonisolated`), um ramo por linha.
+  `Services/BloqueioDoApp.swift`: `BloqueioDoApp.shared` (`@MainActor`)
+  traduz o `scenePhase` da raiz (`.active` = `comecou`, `.background` =
+  `parou`; `.inactive` só mexe na cortina) e os pedidos ao `LAContext`
+  (`Biometria`, `.deviceOwnerAuthentication`). Relógio `CLOCK_MONOTONIC`
+  (conta com o iPhone dormindo), injetado nos testes.
+- Cortina: `CortinaNaCena` (`Scenes/BloqueioView.swift`) põe uma `UIWindow`
+  em `.alert + 1` por cena — cobre folhas e alertas e a foto do seletor de
+  apps. Não trocar por overlay na raiz (folhas ficariam por cima).
+- A chave `bloqueioAtivo` mora no `UserDefaults` do App Group
+  (`PainelHoje.chaveBloqueio`): ligada, o `PainelHojeApp.atualizar` apaga o
+  resumo e o widget só pode ler `PainelHoje.conteudoDoWidget` (`.bloqueado`).
+  O atalho do Apple Pay grava mesmo assim, sem detalhes na resposta
+  (`RegistrarGastoIntent.resposta`); avisos de diária sem valor nem cidade.
+- Todo `logout` desliga (`AuthService.desligarBloqueio`). Erro do pedido vai
+  ao log só com tipo/domínio/código e não se confunde com cancelamento.
+- Testes: `EstadoDoBloqueioTests` (um por linha) e `BloqueioDoAppTests`.
+
 ### Assinatura no app (I1, StoreKit 2)
 
 Spec: `docs/assinatura.md` §3.2. O servidor é a única autoridade sobre o

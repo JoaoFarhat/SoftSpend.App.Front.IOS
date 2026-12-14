@@ -1,0 +1,100 @@
+{
+  "nome": "nota-02-valor-duas-linhas-depois",
+  "cobre": "rótulo sem valor: a linha descartada seguinte não vira total",
+  "trechos": [
+    {
+      "texto": "PADARIA ESTRELA DO CAMPO",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 21-07-2026 08:15",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "PAO FRANCES 17,00",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.214,
+      "altura": 0.021
+    },
+    {
+      "texto": "LEITE 5,70",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.14,
+      "altura": 0.021
+    },
+    {
+      "texto": "QUEIJO 15,00",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "A PAGAR",
+      "x": 0.34,
+      "y": 0.249,
+      "largura": 0.109,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL",
+      "x": 0.1,
+      "y": 0.253,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "DESCONTO 5,00",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "32,70",
+      "x": 0.08,
+      "y": 0.317,
+      "largura": 0.088,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 32,70",
+      "x": 0.08,
+      "y": 0.351,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "PADARIA ESTRELA DO CAMPO",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 21-07-2026 08:15",
+    "PAO FRANCES 17,00",
+    "LEITE 5,70",
+    "QUEIJO 15,00",
+    "TOTAL A PAGAR",
+    "DESCONTO 5,00",
+    "32,70",
+    "CARTAO 32,70"
+  ],
+  "gabarito": {
+    "valor": "32.70",
+    "data": "2026-07-21",
+    "loja_contem": "padaria estrela do campo"
+  }
+}

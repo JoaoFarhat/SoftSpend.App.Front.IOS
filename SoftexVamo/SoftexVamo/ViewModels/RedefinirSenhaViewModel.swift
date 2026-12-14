@@ -6,7 +6,7 @@
 //  nova. O servidor responde igual com ou sem conta, então os textos dizem
 //  "se houver uma conta". Depois de trocar a senha, entra direto com ela.
 //
-//  Depois de 5 códigos errados o servidor não manda código novo por 24 h e
+//  Depois de 5 códigos errados o servidor não manda código novo por 1 h e
 //  responde 202 do mesmo jeito — a tela conta as recusas por e-mail e bloqueia
 //  em vez de prometer um e-mail que não chega.
 //
@@ -34,7 +34,11 @@ final class RedefinirSenhaViewModel: ObservableObject {
         static let muitasTentativas = "Muitas tentativas. Tente de novo em instantes."
         static let semConexao = "Sem conexão com o servidor. Confira a internet e tente de novo."
         static let inesperado = "Não foi possível concluir agora. Tente de novo."
-        static let bloqueado = "Muitas tentativas erradas. Por segurança, peça um novo código daqui a \(RedefinirSenhaViewModel.horasBloqueio) horas."
+        static var bloqueado: String {
+            let horas = RedefinirSenhaViewModel.horasBloqueio
+            let unidade = horas == 1 ? "hora" : "horas"
+            return "Muitas tentativas erradas. Por segurança, peça um novo código daqui a \(horas) \(unidade)."
+        }
     }
 
     static let codigoInvalidoServidor = "invalid_reset_code"
@@ -44,7 +48,7 @@ final class RedefinirSenhaViewModel: ObservableObject {
     // (`services/redefinicao_senha_service.py`): com tantas recusas o servidor
     // não manda código novo nesse período.
     static let maxTentativas = 5
-    static let horasBloqueio = 24
+    static let horasBloqueio = 1
 
     @Published var email: String
     @Published var codigo: String = "" {

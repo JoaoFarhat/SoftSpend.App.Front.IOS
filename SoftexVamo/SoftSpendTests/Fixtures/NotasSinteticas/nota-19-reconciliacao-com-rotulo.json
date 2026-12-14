@@ -1,0 +1,85 @@
+{
+  "nome": "nota-19-reconciliacao-com-rotulo",
+  "cobre": "um candidato de rótulo igual a dinheiro menos troco vence a hierarquia",
+  "trechos": [
+    {
+      "texto": "LOJA FRUTAS DA SERRA",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.245,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 07/08/2026 09:45",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "FRUTAS 91,50",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "DESCONTO 3,80",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "TOTAL 91,50",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "VENDA 87,70",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "VALOR PAGO 100,00",
+      "x": 0.08,
+      "y": 0.283,
+      "largura": 0.214,
+      "altura": 0.021
+    },
+    {
+      "texto": "TROCO 12,30",
+      "x": 0.08,
+      "y": 0.317,
+      "largura": 0.151,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "LOJA FRUTAS DA SERRA",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 07/08/2026 09:45",
+    "FRUTAS 91,50",
+    "DESCONTO 3,80",
+    "TOTAL 91,50",
+    "VENDA 87,70",
+    "VALOR PAGO 100,00",
+    "TROCO 12,30"
+  ],
+  "gabarito": {
+    "valor": "87.70",
+    "data": "2026-08-07",
+    "loja_contem": "loja frutas da serra"
+  }
+}

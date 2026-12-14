@@ -77,12 +77,15 @@ struct MudancaDuranteEnvioTests {
         return ciclos[0]
     }
 
+    /// Cifra com chave em memória: o Keychain do simulador sem assinatura não grava.
+    let crypto = ComprovanteCrypto(armazem: ArmazemDeChaveFalso())
+
     func sync() async -> Int {
-        await SyncActor(modelContainer: container, api: api).sync(agora: .now, userId: userId)
+        await SyncActor(modelContainer: container, api: api, crypto: crypto).sync(agora: .now, userId: userId)
     }
 
     func iniciarSync() -> Task<Int, Never> {
-        let syncActor = SyncActor(modelContainer: container, api: api)
+        let syncActor = SyncActor(modelContainer: container, api: api, crypto: crypto)
         let usuario = userId
         return Task { await syncActor.sync(agora: .now, userId: usuario) }
     }
@@ -195,21 +198,21 @@ struct MudancaDuranteEnvioTests {
 
         let notaA = Data("nota fiscal A".utf8)
         let notaB = Data("nota fiscal B".utf8)
-        try editarGasto { try $0.gravarComprovante(notaA) }
-        try #require(try lerGasto().comprovanteData == notaA, "a nota não foi cifrada (Keychain do simulador)")
+        try editarGasto { try $0.gravarComprovante(notaA, crypto: crypto) }
+        try #require(try lerGasto().lerComprovante(crypto: crypto) == notaA, "a nota não foi cifrada (Keychain do simulador)")
 
         let upload1 = api.segurar(.uploadComprovante)
         let tarefa = iniciarSync()
         await upload1.aguardarChegada()
 
-        try editarGasto { try $0.gravarComprovante(notaB) }
+        try editarGasto { try $0.gravarComprovante(notaB, crypto: crypto) }
         let upload2 = api.segurar(.uploadComprovante)
         await upload1.liberar()
         try #require(await upload2.chegouAntes(doFimDe: tarefa), "a nota anexada durante o upload não foi enviada")
 
         let meio = try lerGasto()
         esperarPendenteSemBackoff(meio)
-        #expect(meio.comprovanteData == notaB)
+        #expect(try meio.lerComprovante(crypto: crypto) == notaB)
         #expect(meio.comprovanteUrl != nil)
         #expect(api.gastos.first?.comprovante == notaA)
 

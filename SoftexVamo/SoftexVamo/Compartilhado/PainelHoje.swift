@@ -35,6 +35,15 @@ nonisolated enum SituacaoHoje: Equatable, Sendable {
     case encerrada
 }
 
+/// O que o widget pode desenhar (`PainelHoje.conteudoDoWidget`).
+nonisolated enum ConteudoWidget: Equatable, Sendable {
+    /// "Bloquear o app" ligado: só `PainelHoje.textoBloqueado`, sem dado da viagem.
+    case bloqueado
+    /// Sem resumo gravado.
+    case semViagem
+    case painel(PainelHoje)
+}
+
 nonisolated struct PainelHoje: Codable, Equatable, Sendable {
     /// Versão do formato guardado: o widget ignora o que não entende.
     var versao: Int = 1
@@ -72,6 +81,33 @@ nonisolated struct PainelHoje: Codable, Equatable, Sendable {
         // Buraco no meio (dia fora da lista): hoje conta como dia sem gasto.
         let posicao = ordenados.filter { $0.data < hoje }.count + 1
         return .durante(livre: diaria, gasto: 0, dia: posicao, de: ordenados.count)
+    }
+
+    // MARK: Bloqueio do app (docs/bloqueio-do-app.md)
+
+    /// Chave da escolha "Bloquear o app" no mesmo `UserDefaults` do App
+    /// Group: o app grava (`BloqueioSalvo`) e o widget lê a cada linha do tempo.
+    static let chaveBloqueio = "bloqueioAtivo"
+
+    /// O que o widget mostra no lugar da viagem com o bloqueio ligado.
+    static let textoBloqueado = "Abra o app para ver"
+
+    /// "Bloquear o app" ligado (ausente = desligado).
+    static func bloqueioAtivo(em defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: chaveBloqueio)
+    }
+
+    static func gravarBloqueioAtivo(_ ativo: Bool, em defaults: UserDefaults) {
+        defaults.set(ativo, forKey: chaveBloqueio)
+    }
+
+    /// O conteúdo do widget: com o bloqueio ligado, nunca o resumo — nem
+    /// cidade, nem dia, nem valor —, mesmo que um resumo antigo tenha ficado
+    /// gravado. É a única leitura que o widget deve fazer.
+    static func conteudoDoWidget(de defaults: UserDefaults) -> ConteudoWidget {
+        if bloqueioAtivo(em: defaults) { return .bloqueado }
+        guard let painel = ler(de: defaults) else { return .semViagem }
+        return .painel(painel)
     }
 
     /// O resumo gravado; `nil` sem nada salvo ou com conteúdo ilegível

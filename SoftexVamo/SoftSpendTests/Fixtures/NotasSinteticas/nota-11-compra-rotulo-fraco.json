@@ -1,0 +1,69 @@
+{
+  "nome": "nota-11-compra-rotulo-fraco",
+  "cobre": "compra é rótulo fraco válido",
+  "trechos": [
+    {
+      "texto": "PAPELARIA FOLHA CLARA",
+      "x": 0.08,
+      "y": 0.045,
+      "largura": 0.256,
+      "altura": 0.021
+    },
+    {
+      "texto": "CNPJ 00.000.000/0001-00",
+      "x": 0.08,
+      "y": 0.079,
+      "largura": 0.277,
+      "altura": 0.021
+    },
+    {
+      "texto": "EMISSAO 30/07/2026 17:40",
+      "x": 0.08,
+      "y": 0.113,
+      "largura": 0.287,
+      "altura": 0.021
+    },
+    {
+      "texto": "CANETA 4,90",
+      "x": 0.08,
+      "y": 0.147,
+      "largura": 0.151,
+      "altura": 0.021
+    },
+    {
+      "texto": "CADERNO 15,00",
+      "x": 0.08,
+      "y": 0.181,
+      "largura": 0.172,
+      "altura": 0.021
+    },
+    {
+      "texto": "COMPRA 19,90",
+      "x": 0.08,
+      "y": 0.215,
+      "largura": 0.161,
+      "altura": 0.021
+    },
+    {
+      "texto": "CARTAO 19,90",
+      "x": 0.08,
+      "y": 0.249,
+      "largura": 0.161,
+      "altura": 0.021
+    }
+  ],
+  "linhas": [
+    "PAPELARIA FOLHA CLARA",
+    "CNPJ 00.000.000/0001-00",
+    "EMISSAO 30/07/2026 17:40",
+    "CANETA 4,90",
+    "CADERNO 15,00",
+    "COMPRA 19,90",
+    "CARTAO 19,90"
+  ],
+  "gabarito": {
+    "valor": "19.90",
+    "data": "2026-07-30",
+    "loja_contem": "papelaria folha clara"
+  }
+}
