@@ -16,6 +16,8 @@ struct ExclusaoDeContaPendenteTests {
     let cartoes: CartoesApplePay
     let painel: UserDefaults
     let pastaTemporaria: URL
+    /// Faz o papel de `Application Support`: banco ativo e `softspend-backup-*`.
+    let pastaDoBanco: URL
     let limpezas: LimpezasDeContaPendentes
     let userId = "u1"
     let outroUserId = "u2"
@@ -36,6 +38,8 @@ struct ExclusaoDeContaPendenteTests {
         cartoes = CartoesApplePay(arquivo: dir.appendingPathComponent("cartoes.json"))
         pastaTemporaria = dir.appendingPathComponent("tmp", isDirectory: true)
         try FileManager.default.createDirectory(at: pastaTemporaria, withIntermediateDirectories: true)
+        pastaDoBanco = dir.appendingPathComponent("banco", isDirectory: true)
+        try FileManager.default.createDirectory(at: pastaDoBanco, withIntermediateDirectories: true)
         painel = UserDefaults(suiteName: "painel-\(UUID().uuidString)")!
         limpezas = LimpezasDeContaPendentes(
             defaults: UserDefaults(suiteName: "limpezas-\(UUID().uuidString)")!)
@@ -46,11 +50,12 @@ struct ExclusaoDeContaPendenteTests {
     /// A limpeza de verdade, apontada para o banco, os arquivos e o App
     /// Group deste teste.
     private func limpezaReal() -> (String) throws -> Void {
-        let ctx = ctx, fila = fila, cartoes = cartoes, painel = painel, pasta = pastaTemporaria
+        let ctx = ctx, fila = fila, cartoes = cartoes, painel = painel
+        let pasta = pastaTemporaria, banco = pastaDoBanco
         return { uid in
             try ApagarDadosLocais.apagar(userId: uid, contexto: ctx, fila: fila,
                                          cartoes: cartoes, defaults: painel,
-                                         pastaTemporaria: pasta)
+                                         pastaTemporaria: pasta, pastaDoBanco: banco)
         }
     }
 
@@ -280,6 +285,69 @@ struct ExclusaoDeContaPendenteTests {
         #expect(limpezas.todas().isEmpty)
         // O outro usuário segue inteiro.
         #expect(try dadosDo(outroUserId) == 7)
+    }
+
+    // MARK: - Cópias de quarentena
+
+    /// A exclusão confirmada apaga as cópias de quarentena — as pastas
+    /// `softspend-backup-*` do banco e os `*.corrompido-*` da fila e dos
+    /// cartões, que misturam todas as contas e o app nunca lê. Os arquivos
+    /// ativos (o banco e as listas com os itens do outro usuário) ficam.
+    @Test func copiasDeQuarentenaSomemEArquivosAtivosDoOutroUsuarioFicam() async throws {
+        let fm = FileManager.default
+        try semearTudo(userId: userId, base: 1_000)
+        try semearTudo(userId: outroUserId, base: 2_000)
+
+        let bancoAtivo = pastaDoBanco.appendingPathComponent("softspend_v1.sqlite")
+        try Data([0x53, 0x51]).write(to: bancoAtivo)
+        let backup = pastaDoBanco.appendingPathComponent(
+            "\(BancoLocal.prefixoBackup)20261201-101010", isDirectory: true)
+        try fm.createDirectory(at: backup, withIntermediateDirectories: true)
+        try Data([0x01]).write(to: backup.appendingPathComponent("softspend_v1.sqlite"))
+        try Data([0x02]).write(to: backup.appendingPathComponent("softspend_v1.sqlite-wal"))
+        let filaCorrompida = QuarentenaArquivo.destino(para: fila.arquivo, em: .now)
+        let cartoesCorrompidos = QuarentenaArquivo.destino(para: cartoes.arquivo, em: .now)
+        try Data("{lixo".utf8).write(to: filaCorrompida)
+        try Data("{lixo".utf8).write(to: cartoesCorrompidos)
+
+        let service = servicoLogado(cofre: CofreDeTeste())
+        service.deletarContaNoServidor = {}
+
+        await service.deleteAccount()
+
+        // Cópias de quarentena: todas saem.
+        #expect(!fm.fileExists(atPath: backup.path))
+        #expect(!fm.fileExists(atPath: filaCorrompida.path))
+        #expect(!fm.fileExists(atPath: cartoesCorrompidos.path))
+        // Arquivos ativos: ficam, com os itens do outro usuário.
+        #expect(fm.fileExists(atPath: bancoAtivo.path))
+        #expect(fm.fileExists(atPath: fila.arquivo.path))
+        #expect(fm.fileExists(atPath: cartoes.arquivo.path))
+        #expect(fila.ler(userId: outroUserId).count == 1)
+        #expect(cartoes.ler(userId: outroUserId).count == 1)
+        #expect(try dadosDo(outroUserId) == 7)
+        #expect(limpezas.todas().isEmpty)
+    }
+
+    /// Cópia que não sai (aqui, uma pasta sem permissão de escrita) faz a
+    /// limpeza falhar: o marcador fica para a próxima abertura.
+    @Test func copiaQueNaoSaiDeixaOMarcador() async throws {
+        let fm = FileManager.default
+        let backup = pastaDoBanco.appendingPathComponent(
+            "\(BancoLocal.prefixoBackup)20261201-101010", isDirectory: true)
+        try fm.createDirectory(at: backup, withIntermediateDirectories: true)
+        try Data([0x01]).write(to: backup.appendingPathComponent("softspend_v1.sqlite"))
+        // Sem escrita na pasta do banco, a pasta do backup não pode sair dela.
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: pastaDoBanco.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pastaDoBanco.path) }
+
+        let service = servicoLogado(cofre: CofreDeTeste())
+        service.deletarContaNoServidor = {}
+
+        await service.deleteAccount()
+
+        #expect(fm.fileExists(atPath: backup.path))
+        #expect(limpezas.estado(de: userId) == .confirmada)
     }
 
     // MARK: - Quando o marcador sai sem apagar

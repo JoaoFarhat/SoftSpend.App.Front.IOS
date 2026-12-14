@@ -52,8 +52,9 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
   completo (com `userInfo`) e `.sqlite`, `-wal` e `-shm` são **movidos** para
   `Application Support/softspend-backup-<yyyyMMdd-HHmmss>/`; depois um banco
-  novo é criado. Nunca `removeItem`. Abertura normal não loga "backup" nem
-  "quarentena".
+  novo é criado. Nunca `removeItem` — a única exceção é a exclusão de conta
+  confirmada, que apaga todas as `softspend-backup-*` (ver "Exclusão de
+  conta" abaixo). Abertura normal não loga "backup" nem "quarentena".
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
@@ -705,6 +706,13 @@ Spec: `docs/exclusao-de-conta.md`.
   (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
   `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
   memória lança `bancoSoEmMemoria`.
+- **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
+  inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
+  `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)
+  —, mesmo misturando outras contas: o app nunca as lê e o sincronizado das
+  outras contas está no servidor. Só com a exclusão `confirmada`; cópia que
+  não sai faz a limpeza falhar e o marcador fica. Os arquivos ativos não são
+  tocados. Fora daqui, a quarentena continua sem apagar nada.
 - Testes em `SoftSpendTests/ExclusaoDeContaPendenteTests.swift`.
 
 ### Pegadinhas SwiftData / SwiftUI (crashes conhecidos)

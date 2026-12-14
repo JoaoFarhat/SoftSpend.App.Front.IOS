@@ -53,19 +53,27 @@ enum ApagarDadosLocais {
     /// - o resumo do widget no App Group (`PainelHoje`);
     /// - os itens dela na fila de compras e na lista de cartões do Apple Pay
     ///   (arquivos JSON fora do SwiftData);
-    /// - os relatórios exportados (`relatorio_*`) na pasta temporária.
+    /// - os relatórios exportados (`relatorio_*`) na pasta temporária;
+    /// - as cópias de quarentena: as pastas `softspend-backup-*` do banco
+    ///   (em `pastaDoBanco`) e os `*.corrompido-*` da fila e dos cartões.
+    ///
+    /// As cópias de quarentena misturam todas as contas do aparelho e saem
+    /// inteiras — é a única exceção ao "a quarentena nunca apaga". O app
+    /// nunca as lê, o que as outras contas sincronizaram continua no
+    /// servidor, e a exigência das lojas pesa mais que um backup manual.
     ///
     /// Depois do `save`, confere que nada do usuário ficou no banco.
     ///
     /// **Lança** em qualquer falha — `fetch`/`save` do SwiftData (banco
     /// ocupado pelo envio), sobra no banco, arquivo da fila ou dos cartões
-    /// que não lê ou não grava, relatório que não sai. O chamador mantém o
-    /// marcador e tenta de novo na próxima abertura.
+    /// que não lê ou não grava, relatório ou cópia de quarentena que não sai.
+    /// O chamador mantém o marcador e tenta de novo na próxima abertura.
     static func apagar(userId: String, contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
                        cartoes: CartoesApplePay = .shared,
                        defaults: UserDefaults = PainelHojeApp.userDefaults,
-                       pastaTemporaria: URL = FileManager.default.temporaryDirectory) throws {
+                       pastaTemporaria: URL = FileManager.default.temporaryDirectory,
+                       pastaDoBanco: URL = BancoLocal.pastaDoBanco) throws {
         let ciclos = try contexto.fetch(FetchDescriptor<CicloSoftex>(
             predicate: #Predicate { $0.userId == userId }
         ))
@@ -105,6 +113,19 @@ enum ApagarDadosLocais {
         try fila.removerTodos(userId: userId)
         try cartoes.removerTodos(userId: userId)
         try apagarRelatoriosExportados(em: pastaTemporaria)
+        try apagarCopiasDeQuarentena(pastaDoBanco: pastaDoBanco,
+                                     arquivosJSON: [fila.arquivo, cartoes.arquivo])
+    }
+
+    /// Apaga as pastas `softspend-backup-*` de `pastaDoBanco` e as cópias
+    /// `<nome>.corrompido-*` de cada arquivo JSON (na pasta dele). Os
+    /// arquivos ativos (o banco, a fila e os cartões) não são tocados.
+    static func apagarCopiasDeQuarentena(pastaDoBanco: URL, arquivosJSON: [URL]) throws {
+        try apagarItens(em: pastaDoBanco, comPrefixo: BancoLocal.prefixoBackup)
+        for arquivo in arquivosJSON {
+            try apagarItens(em: arquivo.deletingLastPathComponent(),
+                            comPrefixo: QuarentenaArquivo.prefixoDasCopias(de: arquivo))
+        }
     }
 
     /// Conta, depois do `save`, o que ainda é do `userId` em cada entidade
@@ -135,6 +156,12 @@ enum ApagarDadosLocais {
     /// Apaga os relatórios exportados (`CiclosViewModel.prefixoArquivoExportacao`)
     /// da pasta. Pasta ausente não é erro; arquivo que não sai, lança.
     static func apagarRelatoriosExportados(em pasta: URL) throws {
+        try apagarItens(em: pasta, comPrefixo: CiclosViewModel.prefixoArquivoExportacao)
+    }
+
+    /// Apaga (arquivo ou pasta inteira) todo item de `pasta` cujo nome começa
+    /// com `prefixo`. Pasta ausente não é erro; item que não sai, lança.
+    private static func apagarItens(em pasta: URL, comPrefixo prefixo: String) throws {
         let fm = FileManager.default
         let itens: [URL]
         do {
@@ -143,8 +170,7 @@ enum ApagarDadosLocais {
             guard fm.fileExists(atPath: pasta.path) else { return }
             throw error
         }
-        for item in itens
-        where item.lastPathComponent.hasPrefix(CiclosViewModel.prefixoArquivoExportacao) {
+        for item in itens where item.lastPathComponent.hasPrefix(prefixo) {
             try fm.removeItem(at: item)
         }
     }

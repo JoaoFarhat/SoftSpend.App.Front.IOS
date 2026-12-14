@@ -31,6 +31,14 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
   (`conferirQueNadaSobrou`), fila/cartões do Apple Pay que não leem ou não
   gravam (`removerTodos` agora lança), relatório exportado (`relatorio_*` na
   pasta temporária) que não sai.
+- Cópias de quarentena (decisão de 14/12/2026): a limpeza também apaga as
+  pastas `softspend-backup-*` do banco (em `Application Support`) e os
+  `*.corrompido-*` da fila e dos cartões. Elas misturam todas as contas do
+  aparelho e saem inteiras: o app nunca as lê, o que as outras contas
+  sincronizaram continua no servidor e a exigência das lojas pesa mais que
+  um backup manual. É a única exceção ao "a quarentena nunca apaga" e só
+  vale com a exclusão `confirmada`. Cópia que não sai faz a limpeza falhar
+  (o marcador fica). O banco ativo e as listas ativas não são tocados.
 - Banco aberto só em memória (sem espaço no iPhone): a limpeza lança
   `bancoSoEmMemoria` — apagar ali não tiraria nada do arquivo.
 - Tokens: o logout apaga o Keychain e o par pendente em memória, como antes.
@@ -56,8 +64,9 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
   "Sair") apaga os dados locais dela. Se o DELETE na verdade não foi aplicado,
   o que já subiu volta no próximo login; só o que não tinha subido se perde —
   de uma conta que a pessoa pediu para excluir.
-- Cópias de quarentena (`softspend-backup-*` do banco e `*.corrompido-*` da
-  fila/cartões) misturam todos os usuários e não são apagadas.
+- Apagar as cópias de quarentena leva junto a parte das outras contas do
+  aparelho; só se perde o que elas nunca tinham sincronizado e já tinha ido
+  para a quarentena (o app não recuperava isso de qualquer jeito).
 
 ## Testes
 
