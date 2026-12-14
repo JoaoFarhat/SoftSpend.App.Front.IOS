@@ -527,7 +527,7 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Intents/SoftSpendAtalhos.swift` — `AppShortcutsProvider` com frases em
   português contendo `\(.applicationName)` (exigência da Apple).
 - `Services/RegistroApplePay.swift` — regra pura (recebe `ModelContext`,
-  `userId`, `agora`, `calendario`, fila, cartoes): filtro por cartão
+  `userId`, `agora`, `calendario`, fila, cartoes e `avisar`): filtro por cartão
   (`CartoesApplePay.registrarChegada` — todo nome que chega entra na lista,
   desligado devolve `.ignoradoCartaoDesligado` antes de gravar ou ir para a
   fila), parse do valor (`ValorDaCompra`), categoria por
@@ -535,6 +535,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   (em sobreposição, a que começou primeiro), duplicata em janela
   deslizante de 60 s (mesmo valor + estabelecimento normalizado, em gasto
   vivo **ou** item da fila). Sem viagem/dia de hoje, vai para a fila.
+  No `.gravado`, depois do `save`, chama `avisar` — o padrão é
+  `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
+  quando a permissão já foi concedida e nunca abre o pedido do sistema sem
+  tela; fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
   token é `WhenUnlockedThisDeviceOnly`. Sem `user_data`, recusa
