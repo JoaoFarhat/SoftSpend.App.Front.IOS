@@ -55,9 +55,21 @@ nonisolated final class GastosDia {
     /// - lança `ComprovanteCryptoError.invalidKeySize`: a chave guardada tem
     ///   tamanho errado; não volta sozinha (o sync marca falha).
     func lerComprovante(crypto: ComprovanteCrypto = .shared) throws -> Data? {
-        guard let comprovanteDataCriptografado else { return nil }
+        try Self.lerComprovante(
+            dadosCriptografados: comprovanteDataCriptografado,
+            crypto: crypto
+        )
+    }
+
+    /// Mesma leitura sem o `@Model`: quem vai sair da thread principal carrega
+    /// só os bytes cifrados, em vez de atravessar actors com o objeto do SwiftData.
+    static func lerComprovante(
+        dadosCriptografados: Data?,
+        crypto: ComprovanteCrypto = .shared
+    ) throws -> Data? {
+        guard let dadosCriptografados else { return nil }
         do {
-            return try crypto.descriptografar(comprovanteDataCriptografado)
+            return try crypto.descriptografar(dadosCriptografados)
         } catch let erro as ComprovanteCryptoError where erro == .keyNotAvailable || erro == .invalidKeySize {
             throw erro
         } catch {

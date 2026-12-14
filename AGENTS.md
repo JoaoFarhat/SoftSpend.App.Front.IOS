@@ -450,10 +450,17 @@ nota por `GastosDia.lerComprovante(crypto:)`. Ordem dos ramos de
 5. bytes que a chave atual não abre: `erroNotaNaoAbre` + `marcarFalha`.
 
 O `DetalheGastoView` separa do mesmo jeito: com `keyNotAvailable` não mostra
-"não abre" nem "Descartar nota". Testes em `SoftSpendTests/ChaveInacessivelTests.swift`
-(espera, desbloqueio e a remoção com bytes guardados e a chave fora) e
-`ChaveIndisponivelSyncTests.swift` (gasto já enviado e chave inválida), com
-`ArmazemDeChaveFalso`.
+"não abre" nem "Descartar nota". A tela nunca decifra nem decodifica a nota no
+`body`: a leitura acontece uma vez por abertura em `.task(id: gasto.id)`, pelo
+`CarregadorComprovante` (actor fora do MainActor, com cache da abertura e sem
+cachear `keyNotAvailable`, que é passageiro), e o resultado fica em `@State`.
+O trabalho usa `GastosDia.lerComprovante(dadosCriptografados:crypto:)`, que
+recebe só os bytes cifrados em vez de atravessar actors com o `@Model`.
+Testes em `SoftSpendTests/ChaveInacessivelTests.swift`
+(espera, desbloqueio e a remoção com bytes guardados e a chave fora),
+`ChaveIndisponivelSyncTests.swift` (gasto já enviado e chave inválida) e
+`CarregadorComprovanteTests.swift` (uma decifragem em várias renderizações),
+com `ArmazemDeChaveFalso`.
 
 **Exclusão vinda do servidor (T5)**: no `CiclosViewModel`, com a lista completa
 de dias (`listaCompleta`), `removerSumidos` apaga gasto `.synced` com `backendId`

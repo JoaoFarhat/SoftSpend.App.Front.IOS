@@ -290,7 +290,7 @@ final class RascunhoGasto {
         self.dia = dia
     }
 
-    init(editando gasto: GastosDia) {
+    init(editando gasto: GastosDia, imagemComprovante: UIImage? = nil) {
         gastoId = gasto.id
         titulo = gasto.titulo
         valorTexto = textoValorBRL(gasto.valor)
@@ -303,9 +303,15 @@ final class RascunhoGasto {
         // Remoção pendente de sync (feita offline): o comprovante já não conta.
         comprovanteSalvo = temComprovanteValido(gasto)
         urlSalva = comprovanteSalvo ? gasto.comprovanteUrl : nil
-        if comprovanteSalvo, let dados = gasto.comprovanteData {
-            // Comprovante local ainda não enviado: mostra a miniatura.
-            imagem = UIImage(data: dados)
+        if comprovanteSalvo {
+            if let imagemComprovante {
+                // O detalhe já decifrou/decodificou a nota: reutiliza em vez de
+                // repetir AES-GCM e JPEG na thread principal ao abrir a edição.
+                imagem = imagemComprovante
+            } else if let dados = gasto.comprovanteData {
+                // Comprovante local ainda não enviado: mostra a miniatura.
+                imagem = UIImage(data: dados)
+            }
         }
     }
 
