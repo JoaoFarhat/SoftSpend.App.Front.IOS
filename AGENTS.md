@@ -609,7 +609,8 @@ linha a linha).
   traduz o `scenePhase` da raiz (`.active` = `comecou`, `.background` =
   `parou`; `.inactive` só mexe na cortina) e os pedidos ao `LAContext`
   (`Biometria`, `.deviceOwnerAuthentication`). Relógio `CLOCK_MONOTONIC`
-  (conta com o iPhone dormindo), injetado nos testes.
+  (conta com o iPhone dormindo) e consulta da trava do iPhone são injetados
+  nos testes.
 - Cortina: `CortinaNaCena` (`Scenes/BloqueioView.swift`) põe uma `UIWindow`
   em `.alert + 1` por cena — cobre folhas e alertas e a foto do seletor de
   apps. Não trocar por overlay na raiz (folhas ficariam por cima).
@@ -618,8 +619,11 @@ linha a linha).
   resumo e o widget só pode ler `PainelHoje.conteudoDoWidget` (`.bloqueado`).
   O atalho do Apple Pay grava mesmo assim, sem detalhes na resposta
   (`RegistrarGastoIntent.resposta`); avisos de diária sem valor nem cidade.
-- Todo `logout` desliga (`AuthService.desligarBloqueio`). Erro do pedido vai
-  ao log só com tipo/domínio/código e não se confunde com cancelamento.
+- Todo `logout` desliga (`AuthService.desligarBloqueio`). iPhone sem código
+  não desliga a chave: `.semTrava` destranca só desta vez e, enquanto a
+  consulta der `false`, nem a partida a frio nem a volta depois de 30 s
+  trancam. Erro do pedido vai ao log só com tipo/domínio/código e não se
+  confunde com cancelamento.
 - Testes: `EstadoDoBloqueioTests` (um por linha) e `BloqueioDoAppTests`.
 
 ### Assinatura no app (I1, StoreKit 2)
