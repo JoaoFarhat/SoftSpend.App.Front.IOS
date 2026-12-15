@@ -54,6 +54,15 @@ nonisolated func deveDeslogarAposFalhaDeRefresh(_ error: Error) -> Bool {
     return true
 }
 
+/// O servidor respondeu e recusou o refresh token (401/403) — diferente de
+/// rede ou 5xx esgotando as tentativas, que também deslogam mas não dizem
+/// nada sobre a conta. Só esta recusa confirma uma exclusão de conta que
+/// ficou sem resposta (docs/exclusao-de-conta.md).
+nonisolated func refreshRecusadoPeloServidor(_ error: Error) -> Bool {
+    guard case APIError.serverError(_, _, let statusCode) = error else { return false }
+    return statusCode == 401 || statusCode == 403
+}
+
 /// Executa `operacao` e, se falhar de forma transitória, repete após cada
 /// espera de `esperas` (no máximo `esperas.count` repetições). Erro não
 /// transitório ou o erro da última tentativa é propagado.
@@ -309,6 +318,7 @@ private actor TokenRefresher {
         // Todas as tentativas reenviam este mesmo token.
         let task = Task {
             let response: AuthResponse
+            let inicio = Date()
             do {
                 response = try await repetindoSeTransitorio(esperas: esperasRefreshTransitorio) {
                     try await manager.refreshAccessToken(refreshToken: refreshToken)
@@ -328,6 +338,10 @@ private actor TokenRefresher {
                 refreshToken: response.refreshToken,
                 accessToken: response.accessToken
             ))
+            // O servidor aceitou o refresh token: a conta existe
+            // (docs/exclusao-de-conta.md — os refresh tokens saem junto com
+            // a conta, então esta é a prova que um 2xx comum não dá).
+            manager.avisarSessaoRenovada(userId: response.id, iniciadoEm: inicio)
             return response
         }
 
@@ -354,7 +368,16 @@ nonisolated func deveRenovarToken(statusCode: Int, logout401: Bool) -> Bool {
 
 final class NetworkManager: Sendable {
 
-    nonisolated static let shared = NetworkManager()
+    /// O app de verdade liga também os avisos da exclusão de conta
+    /// (docs/exclusao-de-conta.md); os managers de teste ficam sem eles.
+    nonisolated static let shared = NetworkManager(
+        aoRecusarSessao: {
+            Task { @MainActor in AuthService.shared.logoutPorSessaoRecusada() }
+        },
+        aoRenovarSessao: { userId, iniciadoEm in
+            Task { @MainActor in AuthService.shared.sessaoRenovada(userId: userId, iniciadoEm: iniciadoEm) }
+        }
+    )
     nonisolated private let logger = Logger(subsystem: "br.com.softspend", category: "NetworkManager")
     private nonisolated let refresher: TokenRefresher
     private nonisolated let session: URLSession
@@ -377,6 +400,16 @@ final class NetworkManager: Sendable {
     /// (§2.2 de docs/keychain-login.md); nos testes, conta a chamada como o
     /// `aoDeslogar`.
     private nonisolated let aoDeslogarPorLoginIlegivel: @Sendable () -> Void
+
+    /// O logout quando o servidor **recusou** o refresh token
+    /// (`refreshRecusadoPeloServidor`): no app, o logout que confirma uma
+    /// exclusão de conta pendente. Sem valor no `init`, é o `aoDeslogar`.
+    private nonisolated let aoRecusarSessao: @Sendable () -> Void
+
+    /// Refresh aceito pelo servidor, com o `userId` da resposta e a hora em
+    /// que a renovação começou: no app, prova que a conta existe e tira uma
+    /// exclusão que ficou sem resposta. Sem valor no `init`, não faz nada.
+    private nonisolated let aoRenovarSessao: @Sendable (String, Date) -> Void
 
     /// Par renovado que o Keychain recusou gravar, esperando nova tentativa
     /// (§1.1 de docs/keychain-login.md). Com pendente, as leituras o
@@ -424,13 +457,17 @@ final class NetworkManager: Sendable {
         },
         aoDeslogarPorLoginIlegivel: @escaping @Sendable () -> Void = {
             Task { @MainActor in AuthService.shared.logoutPorLoginIlegivel() }
-        }
+        },
+        aoRecusarSessao: (@Sendable () -> Void)? = nil,
+        aoRenovarSessao: (@Sendable (String, Date) -> Void)? = nil
     ) {
         self.session = session
         self.uploadSession = uploadSession
         self.tokens = tokens
         self.aoDeslogar = aoDeslogar
         self.aoDeslogarPorLoginIlegivel = aoDeslogarPorLoginIlegivel
+        self.aoRecusarSessao = aoRecusarSessao ?? aoDeslogar
+        self.aoRenovarSessao = aoRenovarSessao ?? { _, _ in }
         self.refresher = TokenRefresher()
     }
 
@@ -584,6 +621,11 @@ final class NetworkManager: Sendable {
     /// O `AuthService` chama junto com o `deleteAllTokens`.
     nonisolated func descartarParDeTokensPendente() {
         parPendente.withLock { $0 = nil }
+    }
+
+    /// Chamado pelo `TokenRefresher` quando o servidor aceitou o refresh.
+    nonisolated func avisarSessaoRenovada(userId: String, iniciadoEm: Date) {
+        aoRenovarSessao(userId, iniciadoEm)
     }
 
     /// `.ilegivel` na leitura: o login deste aparelho não volta com o
@@ -742,11 +784,22 @@ final class NetworkManager: Sendable {
                 // O refresh token que a renovação devolveu: é a sessão do
                 // reenvio (o 401 dele só desloga se o cofre ainda a tem).
                 let refreshRenovado = OSAllocatedUnfairLock<String?>(initialState: nil)
+                // O servidor respondeu recusando o refresh (e não só rede/5xx):
+                // o logout vai pelo `aoRecusarSessao`.
+                let recusadoPeloServidor = OSAllocatedUnfairLock(initialState: false)
                 // O reenvio com o token novo roda fora do catch do refresh:
                 // falha dele não é falha de login e não desloga.
                 return try await renovandoEReenviando(
                     renovar: { [self] in
-                        let par = try await refresher.refresh(atravesDe: self, refreshToken: refreshAtual)
+                        let par: AuthResponse
+                        do {
+                            par = try await refresher.refresh(atravesDe: self, refreshToken: refreshAtual)
+                        } catch {
+                            if refreshRecusadoPeloServidor(error) {
+                                recusadoPeloServidor.withLock { $0 = true }
+                            }
+                            throw error
+                        }
                         refreshRenovado.withLock { $0 = par.refreshToken }
                         return par.accessToken
                     },
@@ -762,7 +815,11 @@ final class NetworkManager: Sendable {
                         // Cofre trancado agora (`.indisponivel` nunca é igual):
                         // também não.
                         guard buscarRefreshToken() == ResultadoLeituraToken(refreshAtual) else { return }
-                        aoDeslogar()
+                        if recusadoPeloServidor.withLock({ $0 }) {
+                            aoRecusarSessao()
+                        } else {
+                            aoDeslogar()
+                        }
                     }
                 )
             }

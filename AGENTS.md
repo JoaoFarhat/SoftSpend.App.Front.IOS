@@ -52,8 +52,9 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
   completo (com `userInfo`) e `.sqlite`, `-wal` e `-shm` são **movidos** para
   `Application Support/softspend-backup-<yyyyMMdd-HHmmss>/`; depois um banco
-  novo é criado. Nunca `removeItem`. Abertura normal não loga "backup" nem
-  "quarentena".
+  novo é criado. Nunca `removeItem` — a única exceção é a exclusão de conta
+  confirmada, que apaga todas as `softspend-backup-*` (ver "Exclusão de
+  conta" abaixo). Abertura normal não loga "backup" nem "quarentena".
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
@@ -720,6 +721,36 @@ excluir a conta ficam livres.
   importar fatura.
 - Testes: `SoftSpendTests/BloqueiosAssinaturaTests.swift` (`Fabrica` monta o
   VM com `FakeLojaAssinatura`/`FakeAssinaturaAPI`).
+
+### Exclusão de conta (marcador de limpeza pendente)
+
+Spec: `docs/exclusao-de-conta.md`.
+
+- `LimpezasDeContaPendentes` (`UserDefaults`) guarda por `userId`
+  `aguardandoServidor` (gravado **antes** do `DELETE /auth/conta`; sem ele o
+  DELETE não sai) ou `confirmada`. Vira `confirmada` só no 2xx do DELETE ou
+  no `AuthService.logoutPorSessaoRecusada` (o servidor recusou o refresh com
+  401/403 — `refreshRecusadoPeloServidor`; o `NetworkManager.shared` liga
+  esse caminho em `aoRecusarSessao`, os managers de teste caem no
+  `aoDeslogar`). **Logout comum nunca confirma**: "Sair", refresh por rede e
+  login ilegível tiram o marcador sem apagar. Também sai no 4xx do DELETE
+  (exceto 404/408), no login da mesma conta, num refresh aceito que começou
+  depois do fim do DELETE (`aoRenovarSessao` → `sessaoRenovada`; um 2xx
+  comum não prova que a conta existe) e quando a limpeza termina.
+- `AuthService.retomarLimpezasPendentes()` roda em todo `logout` e sempre
+  que a cena fica `.active`; nunca apaga a conta logada.
+- `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
+  (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
+  `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
+  memória lança `bancoSoEmMemoria`.
+- **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
+  inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
+  `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)
+  —, mesmo misturando outras contas: o app nunca as lê e o sincronizado das
+  outras contas está no servidor. Só com a exclusão `confirmada`; cópia que
+  não sai faz a limpeza falhar e o marcador fica. Os arquivos ativos não são
+  tocados. Fora daqui, a quarentena continua sem apagar nada.
+- Testes em `SoftSpendTests/ExclusaoDeContaPendenteTests.swift`.
 
 ### Pegadinhas SwiftData / SwiftUI (crashes conhecidos)
 
