@@ -13,6 +13,8 @@ nonisolated struct CicloCreateRequest: Codable, Sendable {
     let valor_total: Decimal
     let diaria: Decimal
     let periodo: String
+    /// Moeda da viagem (ISO 4217).
+    var moeda: String = "BRL"
 }
 
 nonisolated struct CicloUpdateRequest: Codable, Sendable {
@@ -20,6 +22,8 @@ nonisolated struct CicloUpdateRequest: Codable, Sendable {
     let valor_total: Decimal
     let diaria: Decimal
     let periodo: String
+    /// Moeda da viagem (ISO 4217).
+    var moeda: String = "BRL"
 }
 
 nonisolated struct CicloResponse: Codable, Sendable {
@@ -31,7 +35,10 @@ nonisolated struct CicloResponse: Codable, Sendable {
     let diaria: Decimal
     let titulo: String
     let dias: [DiaSoftexResponse]?
-    
+    /// `nil` na resposta de servidor que ainda não conhece o campo (a viagem
+    /// fica em `"BRL"`).
+    var moeda: String? = nil
+
     enum CodingKeys: String, CodingKey {
         case id
         case clientId = "client_id"
@@ -41,5 +48,6 @@ nonisolated struct CicloResponse: Codable, Sendable {
         case diaria
         case titulo
         case dias
+        case moeda
     }
 }

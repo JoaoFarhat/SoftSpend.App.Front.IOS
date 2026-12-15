@@ -20,6 +20,10 @@ struct ApagarDadosLocaisTests {
     let pasta: URL
     let userId = "u1"
     let outroUserId = "u2"
+    /// Pasta que não existe: a limpeza não acha relatório nem quarentena e
+    /// não mexe nos arquivos de verdade do app de teste.
+    let pastaVazia = FileManager.default.temporaryDirectory
+        .appendingPathComponent("vazia-\(UUID().uuidString)", isDirectory: true)
 
     init() throws {
         container = try ModelContainer(
@@ -41,7 +45,8 @@ struct ApagarDadosLocaisTests {
     private func apagar(removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
         try ApagarDadosLocais.apagar(userId: userId, contexto: ctx,
                                      fila: fila, cartoes: cartoes,
-                                     pastaDoBanco: pasta, removerItem: removerItem)
+                                     pastaTemporaria: pasta, pastaDoBanco: pasta,
+                                     removerItem: removerItem)
     }
 
     /// A `FalhaNaLimpeza` que o `apagar` lançou; `nil` se não lançou (ou
@@ -276,7 +281,7 @@ struct ApagarDadosLocaisTests {
     /// jeito (a conta não existe mais) e a tela de entrada avisa que os
     /// dados não saíram todos do iPhone.
     @Test func limpezaFalhandoFechaSessaoEAvisa() async throws {
-        let service = AuthService()
+        let service = AuthService.deTeste()
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         service.deletarContaNoServidor = {}
@@ -299,7 +304,7 @@ struct ApagarDadosLocaisTests {
         try semearViagem(userId: userId)
 
         var chamadas: [String] = []
-        let service = AuthService()
+        let service = AuthService.deTeste()
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         service.deletarContaNoServidor = {
@@ -315,13 +320,15 @@ struct ApagarDadosLocaisTests {
         #expect(service.currentUser?.id == userId)
         #expect(service.errorMessage == "falhou")
         #expect(service.isLoading == false)
+        // 500 não diz se o servidor apagou: o marcador fica esperando.
+        #expect(service.limpezasPendentes.estado(de: userId) == .aguardandoServidor)
     }
 
     /// DELETE deu certo: a limpeza roda com o `userId` da sessão **antes** do
     /// logout apagar `currentUser`, e a sessão fecha no fim.
     @Test func deleteCertoLimpaAntesDoLogout() async throws {
         var chamadas: [String] = []
-        let service = AuthService()
+        let service = AuthService.deTeste()
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         service.deletarContaNoServidor = {}
@@ -334,5 +341,7 @@ struct ApagarDadosLocaisTests {
         #expect(service.isAuthenticated == false)
         #expect(service.errorMessage == nil)
         #expect(service.isLoading == false)
+        // A limpeza terminou: o marcador saiu.
+        #expect(service.limpezasPendentes.todas().isEmpty)
     }
 }

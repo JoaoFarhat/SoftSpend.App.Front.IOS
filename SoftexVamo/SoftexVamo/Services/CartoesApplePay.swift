@@ -162,7 +162,8 @@ final class CartoesApplePay {
     /// outros usuários ficam. Ao contrário do `definirLigado`, **lança**
     /// quando a leitura ou a gravação falha: os cartões da conta excluída
     /// ficariam no aparelho, e o `ApagarDadosLocais` trata isso como falha
-    /// da limpeza. O arquivo não é tocado.
+    /// da limpeza (o `AuthService` mantém o marcador e tenta de novo na
+    /// próxima abertura). Nunca grava por cima de um arquivo ilegível.
     func removerTodos(userId: String) throws {
         trava.lock()
         defer { trava.unlock() }

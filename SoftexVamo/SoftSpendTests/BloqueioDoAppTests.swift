@@ -16,6 +16,7 @@ struct BloqueioDoAppTests {
     final class Bancada {
         var agora: Int64 = 1_000_000
         var sessao = true
+        var temTrava: Bool
         let guarda: BloqueioEmMemoria
         /// Respostas do pedido, na ordem; vazia = desbloqueou.
         var respostas: [() throws -> ResultadoBiometria?] = []
@@ -29,8 +30,9 @@ struct BloqueioDoAppTests {
         var outrosResultados: [ResultadoBiometria?] = []
         var bloqueio: BloqueioDoApp!
 
-        init(ativo: Bool = true, temTrava: Bool = true) {
-            guarda = BloqueioEmMemoria(ativo: ativo)
+        init(ativo: Bool = true, temTrava: Bool = true, guarda compartilhada: BloqueioEmMemoria? = nil) {
+            self.temTrava = temTrava
+            guarda = compartilhada ?? BloqueioEmMemoria(ativo: ativo)
             bloqueio = BloqueioDoApp(
                 guarda: guarda,
                 agora: { [unowned self] in self.agora },
@@ -44,7 +46,7 @@ struct BloqueioDoAppTests {
                         self.respostas.isEmpty ? { .desbloqueou } : self.respostas.removeFirst()
                     return try resposta()
                 },
-                aparelhoTemTrava: { temTrava },
+                temTrava: { [unowned self] in self.temTrava },
                 registrar: { [unowned self] in self.logs.append($0) }
             )
             bloqueio.aoMudarCortina = { [unowned self] cortina, teclado in self.cortinas.append((cortina, teclado)) }
@@ -288,20 +290,67 @@ struct BloqueioDoAppTests {
 
     // MARK: Sem código no iPhone
 
-    @Test func semTravaDesligaAbreEAvisa() async {
+    @Test func semTravaDestrancaSemDesligar() async {
         let b = Bancada()
         b.respostas = [{ .semTrava }]
         await b.abertoNaFrente()
         #expect(b.bloqueio.estado == .livre)
         #expect(b.bloqueio.cortina == .aberta)
-        #expect(!b.bloqueio.ativo)
-        #expect(b.guarda.gravados == [false])
-        #expect(b.bloqueio.avisoSemTrava)
-        #expect(b.mudancasDeAtivo == [false])
-        // Na próxima volta não tranca mais.
-        b.sair()
-        b.voltar(depoisDe: 90_000)
+        #expect(b.bloqueio.ativo)
+        #expect(b.guarda.gravados.isEmpty)
+        #expect(b.mudancasDeAtivo.isEmpty)
+    }
+
+    @Test func primeiraAberturaComIPhoneSemCodigoNaoTrancaNemPede() {
+        let b = Bancada(temTrava: false)
+        b.bloqueio.mudouFase(.active)
         #expect(b.bloqueio.estado == .livre)
+        #expect(b.bloqueio.cortina == .aberta)
+        #expect(b.bloqueio.tarefaAutomatica == nil)
+        #expect(b.pedidos == 0)
+        #expect(b.bloqueio.ativo)
+    }
+
+    @Test func voltaDepoisDe30sComIPhoneSemCodigoNaoTrancaNemPede() {
+        let b = Bancada(temTrava: false)
+        b.bloqueio.mudouFase(.active)
+        b.sair()
+        b.voltar(depoisDe: 31_000)
+        #expect(b.bloqueio.estado == .livre)
+        #expect(b.bloqueio.cortina == .aberta)
+        #expect(b.bloqueio.tarefaAutomatica == nil)
+        #expect(b.pedidos == 0)
+    }
+
+    @Test func codigoDeVoltaFazVoltaDepoisDe30sTrancar() async {
+        let b = Bancada(temTrava: false)
+        b.bloqueio.mudouFase(.active)
+        #expect(b.bloqueio.estado == .livre)
+
+        b.temTrava = true
+        b.sair()
+        b.voltar(depoisDe: 31_000)
+        #expect(b.bloqueio.cortina == .trancada)
+        #expect(b.bloqueio.tarefaAutomatica != nil)
+        _ = await b.bloqueio.tarefaAutomatica?.value
+        #expect(b.pedidos == 1)
+        #expect(b.bloqueio.estado == .livre)
+    }
+
+    @Test func codigoDeVoltaFazAAberturaSeguinteTrancar() async {
+        let guarda = BloqueioEmMemoria(ativo: true)
+        let primeira = Bancada(temTrava: false, guarda: guarda)
+        primeira.bloqueio.mudouFase(.active)
+        #expect(primeira.bloqueio.estado == .livre)
+        #expect(primeira.pedidos == 0)
+
+        let segunda = Bancada(temTrava: true, guarda: guarda)
+        segunda.bloqueio.mudouFase(.active)
+        #expect(segunda.bloqueio.cortina == .trancada)
+        #expect(segunda.bloqueio.tarefaAutomatica != nil)
+        _ = await segunda.bloqueio.tarefaAutomatica?.value
+        #expect(segunda.pedidos == 1)
+        #expect(guarda.gravados.isEmpty)
     }
 
     @Test func traducaoDosErrosDoLAContext() {
@@ -343,12 +392,15 @@ struct BloqueioDoAppTests {
         #expect(b.guarda.gravados == [false])
     }
 
-    @Test func desligarComOPedidoDoAparelhoSemCodigoDesligaDireto() async {
+    @Test func desligarComOPedidoDoAparelhoSemCodigoNaoGrava() async {
         let b = Bancada()
         await b.abertoNaFrente()
+        b.temTrava = false
         b.respostas = [{ .semTrava }]
-        await b.bloqueio.desligarComConfirmacao()
-        #expect(!b.bloqueio.ativo)
+        let resultado = await b.bloqueio.desligarComConfirmacao()
+        #expect(resultado == .semTrava)
+        #expect(b.bloqueio.ativo)
+        #expect(b.guarda.gravados.isEmpty)
     }
 
     @Test func desligarDestrancaNaHora() {
@@ -362,7 +414,7 @@ struct BloqueioDoAppTests {
     }
 
     @Test func sairDaContaDesligaOBloqueio() {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var desligou = 0
         auth.desligarBloqueio = { desligou += 1 }
         auth.apagarTokensDoKeychain = {}
@@ -371,6 +423,23 @@ struct BloqueioDoAppTests {
         auth.lerRefreshTokenParaRevogar = { nil }
         auth.logout(revogandoNoServidor: false)
         #expect(desligou == 1)
+    }
+
+    @Test func sairDaContaComIPhoneSemCodigoAindaDesliga() {
+        let b = Bancada(temTrava: false)
+        b.bloqueio.mudouFase(.active)
+        #expect(b.bloqueio.estado == .livre)
+
+        let auth = AuthService()
+        auth.desligarBloqueio = { b.bloqueio.desligar() }
+        auth.apagarTokensDoKeychain = {}
+        auth.descartarTokensEmMemoria = {}
+        auth.apagarResumoDoWidget = {}
+        auth.lerRefreshTokenParaRevogar = { nil }
+        auth.logout(revogandoNoServidor: false)
+
+        #expect(!b.bloqueio.ativo)
+        #expect(b.guarda.gravados == [false])
     }
 
     // MARK: Widget, atalho e avisos
