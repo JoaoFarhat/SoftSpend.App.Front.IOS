@@ -25,6 +25,9 @@ struct PerfilView: View {
 
     /// Ausente = ligado (`AvisoDiaria.ativos`).
     @AppStorage(AvisoDiaria.chaveAtivos) private var avisosDiaria = true
+    /// Ausente = ligado (`LembreteFimDoDiaApp.ativo`).
+    @AppStorage(LembreteFimDoDiaApp.chaveAtivo) private var lembreteFimDoDia = true
+    @Environment(\.modelContext) private var modelContext
     /// `nil` = ainda não perguntado; `true` = permitiu; `false` = "Agora não".
     @AppStorage(Consentimento.chave) private var leituraAutomatica: Bool?
     @AppStorage(PreferenciaTema.chave) private var tema: PreferenciaTema = .automatico
@@ -66,6 +69,11 @@ struct PerfilView: View {
                     linhaBloqueio
                     divisoria
                     linhaToggle("Avisos de diária", isOn: $avisosDiaria)
+                    divisoria
+                    linhaToggle("Lembrete de fim do dia", isOn: Binding(
+                        get: { lembreteFimDoDia },
+                        set: { alternarLembrete($0) }
+                    ))
                     divisoria
                     linhaToggle("Leitura automática (comprovante e fatura)", isOn: Binding(
                         get: { leituraAutomatica == true },
@@ -221,6 +229,21 @@ struct PerfilView: View {
             return "O iPhone está sem código: o SoftSpend abre sem pedir até você ligar de novo."
         }
         return "Ligue o código do iPhone para usar esta opção."
+    }
+
+    /// "Lembrete de fim do dia": grava a chave e refaz os lembretes lendo o
+    /// banco. Ligar pede a permissão de notificação se ela ainda não foi
+    /// perguntada (regra 7) e só replaneja depois da resposta; desligar
+    /// tira todos os `lembrete-` pendentes.
+    private func alternarLembrete(_ ligar: Bool) {
+        guard ligar != lembreteFimDoDia else { return }
+        lembreteFimDoDia = ligar
+        let userId = authService.currentUser?.id ?? ""
+        let contexto = modelContext
+        Task {
+            if ligar { await LembreteFimDoDiaApp.pedirPermissaoAoLigar() }
+            LembreteFimDoDiaApp.replanejar(contexto: contexto, userId: userId)
+        }
     }
 
     private func alternarBloqueio(_ ligar: Bool) {
