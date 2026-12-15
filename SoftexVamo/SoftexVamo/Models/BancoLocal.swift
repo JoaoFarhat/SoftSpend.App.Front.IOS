@@ -33,6 +33,16 @@ nonisolated enum BancoLocal {
 
     static let avisoSemEspaco = "Sem espaço no iPhone; libere espaço e abra de novo"
 
+    /// Começo do nome das pastas de quarentena do banco, em `Application
+    /// Support`. A quarentena nunca apaga; a única exceção é a exclusão de
+    /// conta confirmada (`ApagarDadosLocais`, docs/exclusao-de-conta.md).
+    static let prefixoBackup = "softspend-backup-"
+
+    /// Onde ficam o banco e as pastas de quarentena.
+    static var pastaDoBanco: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+    }
+
     private static let logger = Logger(subsystem: "br.com.softspend", category: "BancoLocal")
 
     /// O que fazer quando o `ModelContainer` não abre. Decisão pura sobre o
@@ -176,9 +186,9 @@ nonisolated enum BancoLocal {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        var backupDir = supportDir.appendingPathComponent("softspend-backup-\(formatter.string(from: Date()))")
+        var backupDir = supportDir.appendingPathComponent("\(prefixoBackup)\(formatter.string(from: Date()))")
         if fm.fileExists(atPath: backupDir.path) {
-            backupDir = supportDir.appendingPathComponent("softspend-backup-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8))")
+            backupDir = supportDir.appendingPathComponent("\(prefixoBackup)\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8))")
         }
 
         do {
