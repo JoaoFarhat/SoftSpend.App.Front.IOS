@@ -47,8 +47,12 @@ nonisolated enum DatasDaAPI {
 
     /// Lê os três formatos aceitos da API; `nil` se nenhum serve.
     static func ler(_ texto: String) -> Date? {
-        if let data = isoComFracao.date(from: texto) { return data }
-        if let data = isoSemFracao.date(from: texto) { return data }
+        // O `ISO8601DateFormatter` aceita mais que "Z" e deslocamento como fuso
+        // (ex.: o sufixo "UTC"); só esses dois vêm no fio.
+        if texto.range(of: #"(Z|[+-]\d{2}:?\d{2})$"#, options: .regularExpression) != nil {
+            if let data = isoComFracao.date(from: texto) { return data }
+            if let data = isoSemFracao.date(from: texto) { return data }
+        }
         return utcSemFusoEstrito(texto)
     }
 
