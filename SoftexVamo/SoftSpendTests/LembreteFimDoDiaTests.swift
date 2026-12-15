@@ -47,7 +47,7 @@ struct LembreteFimDoDiaTests {
     }
 
     func dia(_ c: CicloSoftex, _ n: Int) -> DiaSoftex {
-        c.dias!.first { cal.component(.day, from: $0.data) == n }!
+        c.dias!.first { $0.diaCivil.dia == n }!
     }
 
     @discardableResult
