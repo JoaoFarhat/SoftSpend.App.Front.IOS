@@ -78,6 +78,11 @@ enum ApagarDadosLocais {
         }
     }
 
+    /// Frase que a tela de entrada mostra quando a conta saiu do servidor
+    /// mas a limpeza local não terminou (`AuthService.deleteAccount`).
+    static let mensagemLimpezaIncompleta =
+        "Sua conta foi excluída, mas alguns dados não puderam ser apagados deste iPhone. Para apagar tudo, remova o app do iPhone."
+
     /// Tira do aparelho tudo que é do `userId`:
     ///
     /// - do `contexto`: os `CicloSoftex` (a cascata leva dias, gastos e os
