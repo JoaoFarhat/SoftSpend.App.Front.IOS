@@ -414,7 +414,7 @@ struct BloqueioDoAppTests {
     }
 
     @Test func sairDaContaDesligaOBloqueio() {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var desligou = 0
         auth.desligarBloqueio = { desligou += 1 }
         auth.apagarTokensDoKeychain = {}
@@ -430,7 +430,7 @@ struct BloqueioDoAppTests {
         b.bloqueio.mudouFase(.active)
         #expect(b.bloqueio.estado == .livre)
 
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         auth.desligarBloqueio = { b.bloqueio.desligar() }
         auth.apagarTokensDoKeychain = {}
         auth.descartarTokensEmMemoria = {}

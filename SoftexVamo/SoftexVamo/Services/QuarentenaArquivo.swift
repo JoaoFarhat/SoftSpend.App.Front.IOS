@@ -29,11 +29,17 @@ nonisolated enum QuarentenaArquivo {
     /// mais novos — o carimbo no nome já ordena do mais velho para o mais
     /// novo. Falha na poda não derruba a quarentena: o pior caso é sobrar
     /// cópia velha. Chamada depois do `moveItem`, sob a trava de quem usa.
+    /// Começo do nome de toda cópia de `arquivo` (`<nome>.corrompido-`),
+    /// usado pela poda e pela exclusão de conta (`ApagarDadosLocais`).
+    static func prefixoDasCopias(de arquivo: URL) -> String {
+        "\(arquivo.lastPathComponent).corrompido-"
+    }
+
     static func podar(de arquivo: URL) {
         let pasta = arquivo.deletingLastPathComponent()
         guard let nomes = try? FileManager.default.contentsOfDirectory(atPath: pasta.path)
         else { return }
-        let prefixo = "\(arquivo.lastPathComponent).corrompido-"
+        let prefixo = prefixoDasCopias(de: arquivo)
         for nome in nomes.filter({ $0.hasPrefix(prefixo) }).sorted().dropLast(maximoGuardadas) {
             try? FileManager.default.removeItem(at: pasta.appendingPathComponent(nome))
         }
