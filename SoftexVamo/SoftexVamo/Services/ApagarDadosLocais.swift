@@ -31,10 +31,10 @@ nonisolated enum ErroApagarDadosLocais: Error, Equatable {
 ///
 /// Os dados dos outros usuários do aparelho ficam intocados: cada usuário só
 /// vê os próprios dados (filtro por `userId`), então a limpeza é por usuário,
-/// nunca um `delete(model:)` geral. As exceções são as cópias de quarentena
-/// (`.corrompido-*` e `softspend-backup-*`), que não dão para separar, e os
-/// relatórios exportados na pasta temporária, que não levam o `userId` no
-/// nome (são cópias que o servidor gera de novo): saem todos.
+/// nunca um `delete(model:)` geral. A exceção são os relatórios exportados na
+/// pasta temporária, que não levam o `userId` no nome (saem todos: o servidor
+/// gera de novo), e as cópias de quarentena (`.corrompido-*` e
+/// `softspend-backup-*`), que não dão para separar.
 ///
 /// Como a conta já não existe no servidor, não há o que sincronizar: os itens
 /// são apagados localmente mesmo marcados `.pending`/`deletadoEm` — o sync
@@ -47,20 +47,21 @@ enum ApagarDadosLocais {
     /// Uma parte da limpeza que não saiu. Sobrar qualquer uma delas é dado da
     /// conta excluída ficando no aparelho — por isso é erro, não só log.
     nonisolated enum Etapa: String, Sendable, CaseIterable {
-        /// Viagens, dias, gastos, notas, Open Finance e `UserModel` (SwiftData).
+        /// Viagens, dias, gastos, notas, Open Finance e `UserModel` (SwiftData),
+        /// mais a conferência de que nada do usuário sobrou.
         case bancoLocal
         /// Compras do Apple Pay que aguardavam viagem (`compras-apple-pay.json`).
         case filaDeCompras
         /// Cartões do Apple Pay (`cartoes-apple-pay.json`).
         case cartoesApplePay
+        /// Relatórios exportados (`relatorio_*`) na pasta temporária.
+        case relatoriosExportados
         /// Cópias `.corrompido-*` da fila de compras.
         case copiasCorrompidasDaFila
         /// Cópias `.corrompido-*` da lista de cartões.
         case copiasCorrompidasDosCartoes
         /// Pastas `softspend-backup-*` da quarentena do banco.
         case backupsDoBanco
-        /// Relatórios exportados (`relatorio_*`) na pasta temporária.
-        case relatoriosExportados
     }
 
     /// A limpeza rodou inteira, mas alguma etapa falhou. `falhas` traz cada
@@ -90,6 +91,7 @@ enum ApagarDadosLocais {
     ///   dele já gravado também é da conta) e o `UserModel` dela;
     /// - o resumo do widget no App Group (`PainelHoje`);
     /// - os itens dela na fila de compras e na lista de cartões do Apple Pay;
+    /// - os relatórios exportados (`relatorio_*`) na pasta temporária;
     /// - **todas** as cópias `.corrompido-*` desses dois arquivos — depois
     ///   de tirar os itens, porque ler um arquivo corrompido o põe em
     ///   quarentena e cria mais uma cópia;
@@ -105,11 +107,16 @@ enum ApagarDadosLocais {
     /// excluída: saem inteiros. Só servem para recuperação manual, e o que
     /// já estava sincronizado das outras contas volta do servidor.
     ///
+    /// Depois do `save`, confere que nada do usuário ficou no banco (sobra é
+    /// falha da etapa do banco).
+    ///
     /// Cada etapa roda mesmo que uma anterior falhe (tirar o máximo
-    /// possível); no fim, se alguma falhou, lança `FalhaNaLimpeza` com todas.
-    /// `removerItem` é a costura de teste da remoção de arquivo (cópias,
-    /// backups e relatórios). O chamador mantém o marcador e tenta de novo
-    /// na próxima abertura.
+    /// possível); dentro das etapas de quarentena, uma cópia ou backup que
+    /// não sai também não impede os próximos — `QuarentenaArquivo` lança o
+    /// primeiro erro depois de tentar todos. No fim, se alguma etapa falhou,
+    /// lança `FalhaNaLimpeza` com todas; o chamador mantém o marcador e tenta
+    /// de novo na próxima abertura. `removerItem` é a costura de teste da
+    /// remoção de arquivo (relatórios, cópias e backups).
     static func apagar(userId: String, contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
                        cartoes: CartoesApplePay = .shared,
@@ -130,6 +137,11 @@ enum ApagarDadosLocais {
         PainelHojeApp.apagar(defaults: defaults)
         etapa(.filaDeCompras) { try fila.removerTodos(userId: userId) }
         etapa(.cartoesApplePay) { try cartoes.removerTodos(userId: userId) }
+        etapa(.relatoriosExportados) {
+            try QuarentenaArquivo.apagarItens(em: pastaTemporaria,
+                                              comPrefixo: CiclosViewModel.prefixoArquivoExportacao,
+                                              removerItem: removerItem)
+        }
         etapa(.copiasCorrompidasDaFila) {
             try QuarentenaArquivo.apagarTodas(de: fila.arquivo, removerItem: removerItem)
         }
@@ -138,11 +150,6 @@ enum ApagarDadosLocais {
         }
         etapa(.backupsDoBanco) {
             try BancoLocal.apagarBackups(em: pastaDoBanco, removerItem: removerItem)
-        }
-        etapa(.relatoriosExportados) {
-            try QuarentenaArquivo.apagarItens(
-                em: pastaTemporaria, comPrefixo: CiclosViewModel.prefixoArquivoExportacao,
-                removerItem: removerItem)
         }
 
         if !falhas.isEmpty {

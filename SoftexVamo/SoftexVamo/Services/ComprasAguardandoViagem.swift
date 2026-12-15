@@ -127,12 +127,9 @@ final class ComprasAguardandoViagem {
 
     /// Tira da fila todos os itens do usuário — excluir a conta apaga os
     /// dados locais dela (docs/publicacao.md §2, "Exclusão de conta"). Os de
-    /// outros usuários ficam. Ao contrário do `remover(id:)`, **lança**
-    /// quando a leitura ou a gravação falha: as compras da conta excluída
-    /// ficariam no aparelho, e o `ApagarDadosLocais` trata isso como falha
-    /// da limpeza (o `AuthService` mantém o marcador e tenta de novo na
-    /// próxima abertura). Nunca grava lista vazia por cima de um arquivo
-    /// ilegível.
+    /// outros usuários ficam. **Lança** se a leitura ou a gravação falha —
+    /// nunca grava por cima de um arquivo ilegível, e o `AuthService` mantém
+    /// o marcador da limpeza para tentar de novo na próxima abertura.
     func removerTodos(userId: String) throws {
         trava.lock()
         defer { trava.unlock() }
