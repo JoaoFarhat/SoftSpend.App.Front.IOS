@@ -63,6 +63,16 @@ actor SyncActor: ModelActor {
     /// as etapas param — todo pedido seguinte daria o mesmo erro.
     private var tokenIndisponivelNesteSync = false
 
+    /// Três falhas seguidas de transporte/`5xx`, em itens diferentes, chegaram
+    /// neste `sync`: o servidor ou a rede está fora. Como o 429, as etapas
+    /// param de chamar a API e as passadas restantes não rodam; os itens que
+    /// falharam ficam com o backoff normal e os não tentados ficam como estavam.
+    private var servidorForaNesteSync = false
+
+    /// A conta da sequência mora na `PoliticaDeReenvio` (a mesma fronteira do
+    /// Android); o motor só guarda a instância desta rodada.
+    private var contadorServidorFora = PoliticaDeReenvio.ContadorDeServidorFora()
+
     /// A sessão deste `sync` deixou de valer (logout, ou logout + login de
     /// outra conta no meio do envio). O `NetworkManager` lê o token a cada
     /// pedido: seguir mandaria os dados de uma conta com o login da outra.
@@ -145,10 +155,10 @@ actor SyncActor: ModelActor {
         logger.warning("SyncActor: a sessão mudou durante o envio (logout ou troca de conta), sync interrompido sem marcar nada")
     }
 
-    /// Alguma trava deste `sync` (429 por minuto, token trancado ou troca de
-    /// conta) mandou parar de chamar a API.
+    /// Alguma trava deste `sync` (429 por minuto, token trancado, servidor
+    /// fora ou troca de conta) mandou parar de chamar a API.
     private var deveParar: Bool {
-        limiteAtingidoNesteSync || tokenIndisponivelNesteSync || !sessaoAindaVale()
+        limiteAtingidoNesteSync || tokenIndisponivelNesteSync || servidorForaNesteSync || !sessaoAindaVale()
     }
 
     /// O dono deste `sync` ainda é quem está logado? Chamado **antes** de cada
@@ -274,6 +284,27 @@ actor SyncActor: ModelActor {
         }
     }
 
+    /// Faz uma chamada à API contando o resultado para o freio "servidor
+    /// fora". O sucesso de qualquer pedido zera a sequência; falha de
+    /// transporte/`5xx` conta uma vez por alvo; `4xx` não conta nem zera.
+    /// Quando a 3ª seguida fecha, `servidorForaNesteSync` entra no `deveParar`
+    /// — os itens ainda não tentados ficam como estavam.
+    private func chamarAPI<T>(
+        para alvo: PoliticaDeReenvio.AlvoDoEnvio,
+        _ operacao: () async throws -> T
+    ) async throws -> T {
+        do {
+            let resposta = try await operacao()
+            contadorServidorFora.registrarSucesso()
+            return resposta
+        } catch {
+            if contadorServidorFora.registrarFalha(error, no: alvo) {
+                servidorForaNesteSync = true
+            }
+            throw error
+        }
+    }
+
     // MARK: - Descarte do que foi apagado em outro aparelho (decisão de 12/11)
 
     /// Apaga o gasto no aparelho e tira o valor dele do `gasto_total` da viagem.
@@ -361,6 +392,8 @@ actor SyncActor: ModelActor {
         aguardandoAssinaturaNesteSync = []
         limiteAtingidoNesteSync = false
         tokenIndisponivelNesteSync = false
+        servidorForaNesteSync = false
+        contadorServidorFora = PoliticaDeReenvio.ContadorDeServidorFora()
         usuarioTrocouNesteSync = false
         defer { self.sessao = nil }
 
@@ -386,6 +419,11 @@ actor SyncActor: ModelActor {
             }
             if tokenIndisponivelNesteSync {
                 logger.info("SyncActor: token ilegível (iPhone trancado), passadas restantes canceladas")
+                break
+            }
+            if servidorForaNesteSync {
+                // Sem texto do gasto/erro aqui: o log não carrega conteúdo do usuário.
+                logger.info("SyncActor: servidor fora (3 falhas seguidas), passadas restantes canceladas")
                 break
             }
             if !sessaoAindaVale() {
@@ -470,7 +508,9 @@ actor SyncActor: ModelActor {
             // apagava no servidor (com os gastos) os dias que este aparelho não
             // conhecia. Dia novo sobe pelo syncDias e dia removido pelo
             // syncDeletions. Ver T3 em docs/revisao-sync-offline-ios.md.
-            let cicloEditado = try await api.putCiclo(cicloId: backendId, request: updateRequest)
+            let cicloEditado = try await chamarAPI(para: .item(cicloUUID)) {
+                try await api.putCiclo(cicloId: backendId, request: updateRequest)
+            }
             guard await mesmoUsuario() else { return }
             logger.info("sincronizarEdicaoCiclo: PUT ok backendId=\(backendId, privacy: .public)")
 
@@ -538,7 +578,9 @@ actor SyncActor: ModelActor {
             )
             guard await mesmoUsuario() else { break }
             do {
-                let response = try await api.postCiclo(request: createRequest)
+                let response = try await chamarAPI(para: .item(cicloUUID)) {
+                    try await api.postCiclo(request: createRequest)
+                }
                 guard await mesmoUsuario() else { break }
                 gravarCiclo(cicloUUID, etapa: "syncCiclos") { atual, _ in
                     atual.backendId = response.backendId
@@ -644,7 +686,10 @@ actor SyncActor: ModelActor {
         let pedidos = dias.map { DiaLoteRequest(clientId: $0.clientId, dia: $0.diaCivil) }
         guard await mesmoUsuario() else { return }
         do {
-            let resposta = try await api.postDiasLote(cicloId: cicloId, dias: pedidos)
+            let alvo = PoliticaDeReenvio.AlvoDoEnvio.loteDias(cicloId: cicloId, ids: dias.map(\.id))
+            let resposta = try await chamarAPI(para: alvo) {
+                try await api.postDiasLote(cicloId: cicloId, dias: pedidos)
+            }
             guard await mesmoUsuario() else { return }
             var porClientId: [String: DiaSoftex] = [:]
             for remoto in resposta { porClientId[remoto.clientId] = remoto }
@@ -752,7 +797,9 @@ actor SyncActor: ModelActor {
                         valor_original: gasto.valorOriginal,
                         cotacao: gasto.cotacao
                     )
-                    response = try await api.putGasto(gastoId: backendId, request: updateRequest)
+                    response = try await chamarAPI(para: .item(gastoUUID)) {
+                        try await api.putGasto(gastoId: backendId, request: updateRequest)
+                    }
                 } else {
                     let createRequest = GastoCreateRequest(
                         client_id: gasto.clientId,
@@ -764,7 +811,9 @@ actor SyncActor: ModelActor {
                         valor_original: gasto.valorOriginal,
                         cotacao: gasto.cotacao
                     )
-                    response = try await api.postGasto(request: createRequest)
+                    response = try await chamarAPI(para: .item(gastoUUID)) {
+                        try await api.postGasto(request: createRequest)
+                    }
                     guard response.backendId != nil else {
                         throw URLError(.cannotParseResponse)
                     }
@@ -858,11 +907,13 @@ actor SyncActor: ModelActor {
         switch passo {
         case .enviar(let comprovanteData):
             guard await mesmoUsuario() else { return }
-            let atualizado = try await api.uploadComprovante(
-                gastoId: backendId,
-                imageData: comprovanteData,
-                mime: gasto.comprovanteMime
-            )
+            let atualizado = try await chamarAPI(para: .item(gastoUUID)) {
+                try await api.uploadComprovante(
+                    gastoId: backendId,
+                    imageData: comprovanteData,
+                    mime: gasto.comprovanteMime
+                )
+            }
             // Erro do upload: o `catch` do `syncComprovantes` confere o usuário.
             guard await mesmoUsuario() else { return }
             gravarGasto(gastoUUID, etapa: "syncComprovantes-upload") { atual in
@@ -872,7 +923,9 @@ actor SyncActor: ModelActor {
         case .remover:
             guard await mesmoUsuario() else { return }
             do {
-                _ = try await api.deleteComprovante(gastoId: backendId)
+                _ = try await chamarAPI(para: .item(gastoUUID)) {
+                    try await api.deleteComprovante(gastoId: backendId)
+                }
             } catch {
                 if PoliticaDeReenvio.classificar(error) != .naoEncontrado {
                     throw error
@@ -945,7 +998,9 @@ actor SyncActor: ModelActor {
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
-            let resposta = try await api.postGasto(request: request)
+            let resposta = try await chamarAPI(para: .item(gasto.id)) {
+                try await api.postGasto(request: request)
+            }
             guard await mesmoUsuario() else { return .usuarioTrocou }
             guard let id = resposta.backendId else { return .falhou("Resposta do servidor sem id do gasto") }
             return .encontrado(id)
@@ -961,7 +1016,9 @@ actor SyncActor: ModelActor {
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
             // POST /dias/lote deduplica por client_id (o PUT, por data, não é usado aqui).
-            let resposta = try await api.postDiasLote(cicloId: cicloId, dias: [request])
+            let resposta = try await chamarAPI(para: .item(dia.id)) {
+                try await api.postDiasLote(cicloId: cicloId, dias: [request])
+            }
             guard await mesmoUsuario() else { return .usuarioTrocou }
             guard let id = resposta.first?.backendId else { return .falhou("Resposta do servidor sem id do dia") }
             return .encontrado(id)
@@ -983,7 +1040,9 @@ actor SyncActor: ModelActor {
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
-            let resposta = try await api.postCiclo(request: request)
+            let resposta = try await chamarAPI(para: .item(ciclo.id)) {
+                try await api.postCiclo(request: request)
+            }
             guard await mesmoUsuario() else { return .usuarioTrocou }
             guard let id = resposta.backendId else { return .falhou("Resposta do servidor sem id da viagem") }
             return .encontrado(id)
@@ -1020,6 +1079,14 @@ actor SyncActor: ModelActor {
             case .gasto(let gasto): return gasto.backendId
             case .dia(let dia): return dia.backendId
             case .ciclo(let ciclo): return ciclo.backendId
+            }
+        }
+
+        var uuid: UUID {
+            switch self {
+            case .gasto(let gasto): return gasto.id
+            case .dia(let dia): return dia.id
+            case .ciclo(let ciclo): return ciclo.id
             }
         }
 
@@ -1079,7 +1146,9 @@ actor SyncActor: ModelActor {
 
         guard await mesmoUsuario() else { return .parar }
         do {
-            try await mandarDelete(apagado, id: id)
+            try await chamarAPI(para: .item(apagado.uuid)) {
+                try await mandarDelete(apagado, id: id)
+            }
         } catch {
             guard await mesmoUsuario() else { return .parar }
             let classe = PoliticaDeReenvio.classificar(error)

@@ -40,8 +40,9 @@ nonisolated enum BancoLocal {
     static let avisoSemEspaco = "Sem espaço no iPhone; libere espaço e abra de novo"
 
     /// Começo do nome das pastas de quarentena do banco, em `Application
-    /// Support`. A quarentena nunca apaga; a única exceção é a exclusão de
-    /// conta confirmada (`ApagarDadosLocais`, docs/exclusao-de-conta.md).
+    /// Support` (`softspend-backup-<yyyyMMdd-HHmmss>[-<uuid8>]`). A quarentena
+    /// nunca apaga; a única exceção é a exclusão de conta confirmada
+    /// (`ApagarDadosLocais`, docs/exclusao-de-conta.md).
     static let prefixoBackup = "softspend-backup-"
 
     /// Onde ficam o banco e as pastas de quarentena.
@@ -56,7 +57,8 @@ nonisolated enum BancoLocal {
     /// guarda viagens, gastos e notas da conta excluída. É o único lugar que
     /// apaga backup; a quarentena em si continua só movendo. **Lança** se
     /// não conseguir listar a pasta ou apagar algum backup (dado da conta
-    /// ficaria no aparelho). Pasta ausente não lança.
+    /// ficaria no aparelho); um backup que não sai não impede os próximos,
+    /// e o primeiro erro sobe no fim. Pasta ausente não lança.
     static func apagarBackups(
         em pasta: URL = pastaDoBanco,
         removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }

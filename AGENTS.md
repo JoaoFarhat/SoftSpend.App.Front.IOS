@@ -59,6 +59,18 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
   novo é criado. Nunca `removeItem` — a única exceção é a exclusão de conta
   confirmada, que apaga todas as `softspend-backup-*` (ver "Exclusão de
   conta" abaixo). Abertura normal não loga "backup" nem "quarentena".
+- **Exclusão de conta apaga as quarentenas** (`ApagarDadosLocais.apagar`):
+  além dos dados do `userId`, saem **todas** as pastas `softspend-backup-*`
+  (`BancoLocal.apagarBackups`) e todas as `.corrompido-*` da fila e dos
+  cartões (`QuarentenaArquivo.apagarTodas`, depois do `removerTodos`, que
+  pode criar mais uma). Não dá para separar por usuário. Cada etapa roda
+  mesmo se outra falhar; dentro de cada etapa de quarentena, uma cópia ou
+  backup que não sai não impede os próximos — todas são tentadas e o primeiro
+  erro delas é lançado ao terminar a etapa. Qualquer falha (inclusive
+  leitura/gravação da fila ou dos cartões, e sobra no banco depois do `save`)
+  vira `FalhaNaLimpeza` com as `etapas`; o marcador de limpeza pendente fica
+  e a próxima abertura tenta de novo. Testes em
+  `SoftSpendTests/ApagarDadosLocaisTests.swift`.
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
