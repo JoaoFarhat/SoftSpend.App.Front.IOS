@@ -1406,12 +1406,13 @@ final class CiclosViewModel: ObservableObject {
         }
     }
     
-    /// `moedaOriginal`/`valorOriginal`/`cotacao`: `nil` (padrão) deixa o gasto
-    /// em reais — o `PUT` manda as três chaves com `null` e o servidor apaga a
-    /// moeda antiga.
+    /// `moeda`: `.manter` (padrão) deixa a moeda, o valor original e a cotação
+    /// que o gasto já tem — a tela de edição de hoje não conhece moeda e não
+    /// pode apagar a cotação de um gasto em euros lançado em outro aparelho.
+    /// Só `.reais` manda as três chaves com `null` no `PUT`.
     func editGasto(
         gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria,
-        moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil
+        moeda: MoedaDoGasto = .manter
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
@@ -1442,9 +1443,7 @@ final class CiclosViewModel: ObservableObject {
         gastoLocal.titulo = LimiteTexto.titulo(titulo)
         gastoLocal.valor = value
         gastoLocal.categoria = categoria
-        gastoLocal.moedaOriginal = moedaOriginal
-        gastoLocal.valorOriginal = valorOriginal
-        gastoLocal.cotacao = cotacao
+        moeda.aplicar(em: gastoLocal)
         gastoLocal.syncStatus = .pending
         gastoLocal.syncError = nil
 

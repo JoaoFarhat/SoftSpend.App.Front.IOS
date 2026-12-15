@@ -207,7 +207,7 @@ struct MoedaSyncTests {
         let local = try lerLocal()
         let vm = viewModel(local)
         try await vm.editGasto(gastoId: local.gasto.id, novoDia: local.dia, titulo: "Almoço",
-                               value: 60, categoria: .ALIMENTACAO)
+                               value: 60, categoria: .ALIMENTACAO, moeda: .reais)
         #expect(local.gasto.moedaOriginal == nil)
         #expect(local.gasto.valorOriginal == nil)
         #expect(local.gasto.cotacao == nil)
@@ -234,6 +234,54 @@ struct MoedaSyncTests {
         #expect(remoto.valorOriginal == nil)
         #expect(remoto.cotacao == nil)
         #expect(try lerLocal().gasto.syncStatus == .synced)
+    }
+
+    /// A tela de edição de hoje não passa moeda: o gasto em euros continua em
+    /// euros, e o `PUT` reenvia os três campos em vez de `null`.
+    @Test func editarSemInformarMoedaMantemOsTresCamposNoPut() async throws {
+        try criarViagemEmEuro()
+        #expect(await sync() == 0)
+        api.limparChamadas()
+
+        let local = try lerLocal()
+        try await viewModel(local).editGasto(gastoId: local.gasto.id, novoDia: local.dia,
+                                             titulo: "Almoço e café", value: 55, categoria: .ALIMENTACAO)
+        #expect(local.gasto.moedaOriginal == "EUR")
+        #expect(local.gasto.valorOriginal == 10)
+        #expect(local.gasto.cotacao == dec("5.5"))
+
+        #expect(await sync() == 0)
+
+        guard case .editar(_, let pedido)? = api.pedidosGasto.last else {
+            Issue.record("a edição não subiu por PUT")
+            return
+        }
+        #expect(pedido.titulo == "Almoço e café")
+        #expect(pedido.moeda_original == "EUR")
+        #expect(pedido.valor_original == 10)
+        #expect(pedido.cotacao == dec("5.5"))
+        let remoto = try #require(api.gastos.first)
+        #expect(remoto.moedaOriginal == "EUR")
+        #expect(remoto.valorOriginal == 10)
+        #expect(remoto.cotacao == dec("5.5"))
+    }
+
+    @Test func editarDefinindoOutraMoedaSobeOsCamposNovos() async throws {
+        try criarViagemEmEuro()
+        #expect(await sync() == 0)
+
+        let local = try lerLocal()
+        try await viewModel(local).editGasto(
+            gastoId: local.gasto.id, novoDia: local.dia, titulo: "Almoço", value: 50,
+            categoria: .ALIMENTACAO, moeda: .definir(moeda: "USD", valor: 10, cotacao: 5)
+        )
+
+        #expect(await sync() == 0)
+
+        let remoto = try #require(api.gastos.first)
+        #expect(remoto.moedaOriginal == "USD")
+        #expect(remoto.valorOriginal == 10)
+        #expect(remoto.cotacao == 5)
     }
 
     // MARK: Mudança durante o envio

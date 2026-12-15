@@ -489,9 +489,12 @@ servidor manter a cotação antiga. `GastosDiaResponse` lê os três com
 nulo ou ilegível vira `nil`) e `CicloResponse.moeda` é opcional (sem ela, a
 viagem fica `"BRL"`). `FotoGasto`/`FotoCiclo` incluem os campos: trocar a
 cotação durante o envio é mudança (`.pending`). Na leitura do servidor
-entram só sem alteração local, como o resto. `createNewGasto`/`editGasto`
-recebem os três com padrão `nil` (editar sem eles deixa o gasto em reais);
-`createNewCiclo` recebe `moeda` com padrão `"BRL"` e `editCiclo` com padrão
+entram só sem alteração local, como o resto. `createNewGasto` recebe os
+três com padrão `nil` (gasto em reais). `editGasto` recebe
+`moeda: MoedaDoGasto` (`GastosDiaModel.swift`): `.manter` (padrão) deixa e
+reenvia o que o gasto já tem — a tela de hoje não conhece moeda e não pode
+apagar a cotação —, `.reais` limpa os três (`null` no `PUT`) e
+`.definir(moeda:valor:cotacao:)` troca. `createNewCiclo` recebe `moeda` com padrão `"BRL"` e `editCiclo` com padrão
 `nil`, que mantém a moeda atual. Testes em `SoftSpendTests/MoedaSyncTests.swift`.
 
 ### ComprovanteCrypto
