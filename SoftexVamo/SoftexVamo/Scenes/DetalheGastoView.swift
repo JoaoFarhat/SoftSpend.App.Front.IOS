@@ -80,6 +80,14 @@ struct DetalheGastoView: View {
                         .accessibilityAddTraits(.isHeader)
                     ValorMonetario(gasto.valor, destaque: true)
                         .foregroundStyle(Tema.texto)
+                    // Gasto em outra moeda: o valor original e a cotação
+                    // guardada, menor ("€ 12,50 a 6,21").
+                    if let conversao = MoedaNaTela.textoConversao(gasto) {
+                        Text(conversao)
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(Tema.textoFraco)
+                    }
                 }
                 .padding(.horizontal, Espaco.g + 2)
                 .padding(.top, Espaco.g + 4)

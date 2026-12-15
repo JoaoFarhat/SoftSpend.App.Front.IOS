@@ -19,6 +19,8 @@ struct LinhaGasto: View {
     let criadoEm: Date
     let faltaFoto: Bool
     let estadoEnvio: EstadoEnvio
+    /// "€ 12,50 a 6,21" do gasto em outra moeda, menor, sob o valor em reais.
+    let textoConversao: String?
 
     init(gasto: GastosDia) {
         self.init(
@@ -27,7 +29,8 @@ struct LinhaGasto: View {
             categoria: gasto.categoria,
             criadoEm: gasto.criadoEm,
             faltaFoto: gasto.comprovanteUrl == nil && gasto.comprovanteDataCriptografado == nil,
-            estadoEnvio: EstadoEnvio.de(gasto)
+            estadoEnvio: EstadoEnvio.de(gasto),
+            textoConversao: MoedaNaTela.textoConversao(gasto)
         )
     }
 
@@ -38,18 +41,20 @@ struct LinhaGasto: View {
             categoria: observado.categoria,
             criadoEm: observado.criadoEm,
             faltaFoto: !observado.comprovantePresente,
-            estadoEnvio: observado.estadoEnvio
+            estadoEnvio: observado.estadoEnvio,
+            textoConversao: observado.textoConversao
         )
     }
 
     private init(titulo: String, valor: Decimal, categoria: Categoria, criadoEm: Date,
-                 faltaFoto: Bool, estadoEnvio: EstadoEnvio) {
+                 faltaFoto: Bool, estadoEnvio: EstadoEnvio, textoConversao: String?) {
         self.titulo = titulo
         self.valor = valor
         self.categoria = categoria
         self.criadoEm = criadoEm
         self.faltaFoto = faltaFoto
         self.estadoEnvio = estadoEnvio
+        self.textoConversao = textoConversao
     }
 
     @ScaledMetric(relativeTo: .body) private var tamanhoIcone: CGFloat = 36
@@ -67,7 +72,8 @@ struct LinhaGasto: View {
             ? "\(categoria.localizedName), \(hora), falta a foto"
             : "\(categoria.localizedName), \(hora)"
         let envio = estadoEnvio.rotuloAcessivel.map { ", \($0)" } ?? ""
-        return "\(titulo), \(apoio), \(formatarBRL(valor))\(envio)"
+        let conversao = textoConversao.map { ", \($0)" } ?? ""
+        return "\(titulo), \(apoio), \(formatarBRL(valor))\(conversao)\(envio)"
     }
 
     var body: some View {
@@ -98,10 +104,25 @@ struct LinhaGasto: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            ValorMonetario(valor, simbolo: false)
-                .font(.body)
-                .foregroundStyle(Tema.texto)
+            if let textoConversao {
+                // Gasto em outra moeda: "R$ 77,63" e, menor, "€ 12,50 a 6,21".
+                VStack(alignment: .trailing, spacing: 2) {
+                    ValorMonetario(valor)
+                        .font(.body)
+                        .foregroundStyle(Tema.texto)
+                    Text(textoConversao)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Tema.textoFraco)
+                        .lineLimit(1)
+                }
                 .layoutPriority(1)
+            } else {
+                ValorMonetario(valor, simbolo: false)
+                    .font(.body)
+                    .foregroundStyle(Tema.texto)
+                    .layoutPriority(1)
+            }
         }
         .padding(.horizontal, Espaco.g)
         .padding(.vertical, 10)

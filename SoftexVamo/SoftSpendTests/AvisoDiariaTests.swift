@@ -74,7 +74,14 @@ struct AvisoDiariaTests {
         #expect(AvisoDiaria.decidir(status: .denied, podePedirPermissao: false) == .naoAgendar)
 
         #expect(AvisoDiaria.decidir(status: .notDetermined, podePedirPermissao: true) == .pedirAntes)
-        #expect(AvisoDiaria.decidir(status: .notDetermined, podePedirPermissao: false) == .naoAgendar)
+        #expect(AvisoDiaria.decidir(status: .notDetermined, podePedirPermissao: false) == .aindaNaoPerguntado)
+    }
+
+    @Test func deveEsquecerSoQuandoAindaNaoPerguntado() {
+        #expect(AvisoDiaria.deveEsquecer(.aindaNaoPerguntado))
+        #expect(!AvisoDiaria.deveEsquecer(.agendar))
+        #expect(!AvisoDiaria.deveEsquecer(.pedirAntes))
+        #expect(!AvisoDiaria.deveEsquecer(.naoAgendar))
     }
 
     @Test func chaves() {
@@ -108,6 +115,22 @@ struct AvisoDiariaTests {
         AvisoDiaria.registrar([chave("80", cicloA, "2025-07-21")], em: defaults)
         AvisoDiaria.registrar([chave("passou", cicloA, "2025-07-21")], em: defaults)
         #expect(AvisoDiaria.avisados(em: defaults) == [chave("80", cicloA, "2025-07-21"), chave("passou", cicloA, "2025-07-21")])
+    }
+
+    @Test func esquecerTiraSoAsChavesPassadas() {
+        let nome = "AvisoDiariaTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: nome)!
+        defer { defaults.removePersistentDomain(forName: nome) }
+
+        let oitentaA = chave("80", cicloA, "2025-07-21")
+        let passouA = chave("passou", cicloA, "2025-07-21")
+        let oitentaB = chave("80", cicloB, "2025-07-21")
+        let outroDiaA = chave("80", cicloA, "2025-07-20")
+        AvisoDiaria.registrar([oitentaA, passouA, oitentaB, outroDiaA], em: defaults)
+
+        AvisoDiaria.esquecer([oitentaA, passouA, "chave-inexistente"], em: defaults)
+
+        #expect(AvisoDiaria.avisados(em: defaults) == [oitentaB, outroDiaA])
     }
 
     @Test func registrarGuardaSoAs120MaisRecentes() {

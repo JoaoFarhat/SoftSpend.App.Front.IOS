@@ -39,6 +39,11 @@ nonisolated enum ErroRegistro: Error, Equatable {
     case semEspaco
 }
 
+/// Destino de uma compra da fila "sem viagem": a viagem e o dia em que ela aconteceu.
+typealias DestinoCompraSemViagem = (ciclo: CicloSoftex, dia: DiaSoftex)
+/// Destino por `id` da compra.
+typealias DestinosComprasSemViagem = [UUID: DestinoCompraSemViagem]
+
 /// Valor da compra, como texto: "R$ 12,34", "12,34", "12.34", "1.234,56",
 /// "1,234.56", "1.234" — o que a automação do Atalhos entrega, no idioma
 /// do aparelho.
@@ -248,6 +253,30 @@ enum RegistroApplePay {
         fila.remover(id: compra.id)
     }
 
+    /// Destino de cada compra da fila, com a busca das viagens injetada.
+    /// Uma falha da busca volta como `.failure` — nunca como mapa vazio:
+    /// vazio significa "não há viagem para esta data" e a folha não pode
+    /// confundir os dois casos.
+    static func destinosDaFila(
+        compras: [CompraAguardandoViagem],
+        userId: String,
+        buscarCiclos: () throws -> [CicloSoftex],
+        calendario: Calendar = .current
+    ) -> Result<DestinosComprasSemViagem, Error> {
+        do {
+            let ciclos = try buscarCiclos()
+            var mapa: DestinosComprasSemViagem = [:]
+            for compra in compras {
+                mapa[compra.id] = viagemEDia(
+                    para: compra.recebidaEm, userId: userId,
+                    ciclos: ciclos, calendario: calendario)
+            }
+            return .success(mapa)
+        } catch {
+            return .failure(error)
+        }
+    }
+
     /// Viagem do usuário cujo intervalo contém `data` (em sobreposição, a que
     /// começou primeiro — mesma regra de `cicloDoInicio`) e o `DiaSoftex`
     /// vivo desse dia. `nil` quando não há onde lançar: a folha "sem viagem"
@@ -339,8 +368,8 @@ enum RegistroApplePay {
         viagemEDia(para: hoje, userId: userId, em: contexto, calendario: calendario)
     }
 
-    /// Viagens vivas do usuário, lidas do banco local. Interna para a folha
-    /// "sem viagem" reaproveitar a lista num fetch só por render (§1.5).
+    /// Viagens vivas do usuário, lidas do banco local com a falha trocada por
+    /// lista vazia — a compra do atalho vai para a fila em vez de se perder.
     static func ciclosVivos(userId: String, em contexto: ModelContext) -> [CicloSoftex] {
         CiclosLocais.vivos(userId: userId, em: contexto)
     }
