@@ -77,7 +77,8 @@ nonisolated struct RegistrarGastoIntent: AppIntent {
                 estabelecimento: estabelecimento,
                 cartao: cartao,
                 userId: UsuarioSalvo.id(),
-                em: BancoLocal.container.mainContext
+                em: BancoLocal.container.mainContext,
+                calendario: DiaDoCalendario.calendarioDoAparelho()
             )
         } catch {
             Self.logger.error("Falha ao gravar gasto do Apple Pay: \(error.localizedDescription, privacy: .public)")
@@ -100,13 +101,14 @@ nonisolated struct RegistrarGastoIntent: AppIntent {
     /// automação do Apple Pay roda sem abrir o app e não pode pedir o Face
     /// ID —, mas a resposta não mostra valor, estabelecimento, viagem, dia
     /// nem cartão.
-    static func resposta(para resultado: ResultadoRegistro, cartao: String?, bloqueado: Bool,
-                         calendario: Calendar = .current) -> String {
+    static func resposta(para resultado: ResultadoRegistro, cartao: String?, bloqueado: Bool) -> String {
         let sufixoCartao = (cartao?.isEmpty == false) ? " (\(cartao!))" : ""
         switch resultado {
         case .gravado(let titulo, let valor, let viagem, let dia):
             if bloqueado { return "Compra registrada no SoftSpend." }
-            let numero = calendario.component(.day, from: dia)
+            // `dia` é a data de calendário do dia da viagem: o número não
+            // depende do fuso do aparelho.
+            let numero = dia.dia
             return "Gasto de \(formatarBRL(valor)) em \(titulo) registrado em \(viagem), dia \(numero)." + sufixoCartao
 
         case .guardadoSemViagem(let titulo, let valor):

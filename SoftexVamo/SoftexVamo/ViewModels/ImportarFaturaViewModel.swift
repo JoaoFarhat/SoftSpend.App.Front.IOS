@@ -367,9 +367,10 @@ final class ImportarFaturaViewModel: ObservableObject {
     /// Dia local da viagem com a data da compra (`diasValidos` já desempata
     /// duplicatas antigas ficando com o dia sincronizado).
     private func diaPara(_ data: Date) -> DiaSoftex? {
-        diasValidos(ciclo).first {
-            Calendar.current.isDate($0.data, inSameDayAs: data)
-        }
+        // A data da compra chega da `FaturaDTO` como o início do dia no fuso
+        // do aparelho; volta a ser data de calendário com o mesmo fuso.
+        let alvo = DiaCivil(instante: data, fuso: DiaDoCalendario.fusoDoAparelho())
+        return diasValidos(ciclo).first { $0.diaCivil == alvo }
     }
 
     /// "Já lançadas": a compra bateu com um gasto da viagem e a pessoa não

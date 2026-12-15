@@ -2,6 +2,12 @@
 
 Especificação escrita em 25/11/2026. **Nenhum código foi alterado nesta etapa.**
 
+> **13/12/2026:** a parte do app (§2 "App", §5 e os testes de app da §6) foi
+> substituída por `docs/fuso-horario.md`: no iOS o dia deixou de ser instante
+> em qualquer lugar (`DiaCivil`, coluna `DiaSoftex.dataLocal` no
+> `SoftSpendSchemaV3`) e o app manda `data` = `…T00:00:00Z`. O servidor
+> (§3, §4) continua como está aqui.
+
 ## 1. O problema, com precisão
 
 O app grava o `DiaSoftex.data` como **meia-noite local** (`Calendar.current`) e

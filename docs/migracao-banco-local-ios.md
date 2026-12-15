@@ -184,7 +184,7 @@ Comportamento esperado:
 | Instalação nova | cria banco V1 |
 | Store de build antiga, incompatível | quarentena + banco novo (dados recuperáveis no backup) |
 | Erro inesperado | idem; nunca apaga |
-| Exclusão de conta (`ApagarDadosLocais`) | **todas** as pastas `softspend-backup-*` são apagadas (guardam dado da conta excluída); falha ao apagar é erro (`FalhaNaLimpeza`, etapa `backupsDoBanco`) |
+| Exclusão de conta (`ApagarDadosLocais`) | **todas** as pastas `softspend-backup-*` são apagadas (guardam dado da conta excluída); uma que não sai não impede as próximas, e a primeira falha vira erro depois de todas as tentativas (`FalhaNaLimpeza`, etapa `backupsDoBanco`) |
 
 A exclusão de conta é o único lugar que apaga backup
 (`BancoLocal.apagarBackups`, 14/12/2026). A abertura continua só movendo.
@@ -226,7 +226,16 @@ Como ficou em `Models/SoftSpendSchema.swift`:
   perdeu; outro teste compara campo a campo o V1 congelado com as classes
   vivas (o V2 só pode ter os campos da moeda a mais).
 
-**O V3 repete o passo:** congelar o V2 em cópias aninhadas dentro de
+**O V3 existe (13/12/2026).** Motivo: o dia da viagem como data de calendário
+(`docs/fuso-horario.md`). O V2 foi congelado em cópias aninhadas em
+`SoftSpendSchemaV2`; o `SoftSpendSchemaV3` aponta para as classes vivas e
+acrescenta `DiaSoftex.dataLocal: String = ""` (stage `.lightweight` V2 → V3).
+O preenchimento dos dias antigos roda logo depois de abrir
+(`BancoLocal.migrarDias` → `DiaSoftex.preencherDataLocal`, idempotente). A
+coluna antiga `DiaSoftex.data` continua no banco, privada. Testes em
+`SoftSpendTests/MigracaoV3Tests.swift`.
+
+**O V4 repete o passo** (o texto abaixo foi escrito para o V3): congelar o V2 em cópias aninhadas dentro de
 `SoftSpendSchemaV2` (copiando as classes vivas como estão antes da mudança),
 criar `SoftSpendSchemaV3` apontando para as vivas, `schemas = [V1, V2, V3]` e
 um stage V2 → V3 (o stage V1 → V2 fica). O V1 congelado não muda. Copiar e

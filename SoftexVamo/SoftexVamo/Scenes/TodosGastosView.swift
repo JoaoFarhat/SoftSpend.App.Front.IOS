@@ -4,13 +4,13 @@ import SwiftUI
 /// gastos que passam no filtro. Value type: filtrar nunca muta o `@Model`
 /// durante o body (`AGENTS.md`, armadilha 2).
 struct SecaoGastosDia: Identifiable {
-    /// Início do dia.
-    let id: Date
+    /// A data de calendário do dia.
+    let id: DiaCivil
     let total: Decimal
     let diaria: Decimal
     let gastos: [GastosDia]
 
-    var data: Date { id }
+    var data: DiaCivil { id }
     var estourou: Bool { diaria > 0 && total > diaria }
     var passou: Decimal { max(0, total - diaria) }
 }
@@ -28,12 +28,11 @@ extension FiltroGastos {
 /// Seções da lista, do dia mais recente para o mais antigo; dentro do dia, do
 /// gasto mais recente para o mais antigo. Dias sem gasto que passe no filtro
 /// (ou na busca, pelo título) ficam de fora.
-func secoesTodosGastos(_ ciclo: CicloSoftex?, filtro: FiltroGastos, busca: String,
-                       calendario: Calendar = .current) -> [SecaoGastosDia] {
+func secoesTodosGastos(_ ciclo: CicloSoftex?, filtro: FiltroGastos, busca: String) -> [SecaoGastosDia] {
     guard let ciclo else { return [] }
-    var porDia: [Date: [GastosDia]] = [:]
+    var porDia: [DiaCivil: [GastosDia]] = [:]
     for dia in ciclo.dias ?? [] where dia.deletadoEm == nil {
-        porDia[calendario.startOfDay(for: dia.data), default: []] += dia.gastos.filter { $0.deletadoEm == nil }
+        porDia[dia.diaCivil, default: []] += dia.gastos.filter { $0.deletadoEm == nil }
     }
     let termo = busca.trimmingCharacters(in: .whitespaces)
     return porDia.keys.sorted(by: >).compactMap { inicio in
@@ -111,7 +110,7 @@ struct TodosGastosView: View {
 
     private func subtitulo(_ ciclo: CicloSoftex) -> String {
         let cidade = nomeCidade(ciclo.titulo)
-        guard let datas = intervaloViagem(ciclo) else { return cidade }
+        guard let datas = intervaloViagem(ciclo, calendario: DiaDoCalendario.calendarioDoAparelho()) else { return cidade }
         return "\(cidade) · \(periodoPorExtenso(de: datas.ini, ate: datas.fim))"
     }
 
@@ -203,7 +202,7 @@ struct TodosGastosView: View {
     // MARK: Seções
 
     private func cabecalho(_ secao: SecaoGastosDia) -> some View {
-        let dia = "\(diaDaSemana(secao.data)), \(Calendar.current.component(.day, from: secao.data))"
+        let dia = "\(diaDaSemana(secao.data)), \(secao.data.dia)"
         let gasto = "\(formatarValorSemSimbolo(secao.total)) de \(valorCurtoSemSimbolo(secao.diaria))"
         let acessivel = secao.estourou
             ? "\(dia): \(formatarBRL(secao.total)) de \(formatarBRLCurto(secao.diaria)), passou \(formatarBRLCurto(secao.passou))"

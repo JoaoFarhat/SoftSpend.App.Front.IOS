@@ -11,7 +11,7 @@ final class DadosExemplo {
     let ciclo: CicloSoftex
     /// Viagens anteriores (Porto Alegre em junho, Recife em abril), para a tela de Viagens.
     private(set) var anteriores: [CicloSoftex] = []
-    let calendario: Calendar = .current
+    let calendario: Calendar = DiaDoCalendario.calendarioDoAparelho()
     let periodo = "20 a 25 de julho"
 
     /// "Hoje" fixo da viagem de exemplo: 23/07/2026, meio-dia.
@@ -27,8 +27,8 @@ final class DadosExemplo {
 
     /// Gastos do dia de hoje (23/07), do mais recente para o mais antigo.
     var gastosDeHoje: [GastosDia] {
-        let hojeInicio = calendario.startOfDay(for: hoje)
-        let diaHoje = (ciclo.dias ?? []).first { calendario.startOfDay(for: $0.data) == hojeInicio }
+        let hojeDia = DiaCivil(ano: 2026, mes: 7, dia: 23)!
+        let diaHoje = (ciclo.dias ?? []).first { $0.diaCivil == hojeDia }
         return (diaHoje?.gastos ?? []).sorted { $0.criadoEm > $1.criadoEm }
     }
 
@@ -45,7 +45,7 @@ final class DadosExemplo {
 
         var dias: [Int: DiaSoftex] = [:]
         for n in 20...25 {
-            let d = DiaSoftex(data: dia(n, 0), saldo: diaria)
+            let d = DiaSoftex(dia: DiaCivil(ano: 2026, mes: 7, dia: n)!, saldo: diaria)
             ctx.insert(d)
             d.ciclo = ciclo
             dias[n] = d
@@ -89,8 +89,7 @@ final class DadosExemplo {
                                 diaria: total / Decimal(n), titulo: titulo, dias: [])
             ctx.insert(c)
             for d in ini...fim {
-                let data = calendario.date(from: DateComponents(year: 2026, month: mes, day: d))!
-                let dia = DiaSoftex(data: data, saldo: total / Decimal(n))
+                let dia = DiaSoftex(dia: DiaCivil(ano: 2026, mes: mes, dia: d)!, saldo: total / Decimal(n))
                 ctx.insert(dia)
                 dia.ciclo = c
             }

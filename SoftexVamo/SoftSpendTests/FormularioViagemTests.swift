@@ -166,7 +166,7 @@ struct FormularioViagemTests {
         #expect(f.erro == nil)
         let total = try #require(f.total)
 
-        try await vm.createNewCiclo(startDate: f.ida, endDate: f.volta, totalValue: total, titulo: f.destino)
+        try await vm.createNewCiclo(inicio: f.idaDia, fim: f.voltaDia, totalValue: total, titulo: f.destino)
 
         #expect(vm.allCiclos.first?.valor_total == dec("99999999.99"))
     }
@@ -363,7 +363,7 @@ struct FormularioViagemTests {
         #expect(f.erro == nil)
         let total = try #require(f.total)
 
-        try await vm.createNewCiclo(startDate: f.ida, endDate: f.volta, totalValue: total, titulo: f.destino)
+        try await vm.createNewCiclo(inicio: f.idaDia, fim: f.voltaDia, totalValue: total, titulo: f.destino)
 
         let ciclo = try #require(vm.allCiclos.first)
         #expect(ciclo.valor_total == 2700)
@@ -421,7 +421,7 @@ struct ViagensTests {
         let c = CicloSoftex(valor_total: 1000, gasto_total: 0, periodo: "", diaria: 100, titulo: titulo, dias: [])
         ctx.insert(c)
         for n in ini...fim {
-            let dia = DiaSoftex(data: d(n, mes), saldo: 100)
+            let dia = DiaSoftex(data: d(n, mes), fuso: cal.timeZone, saldo: 100)
             ctx.insert(dia)
             dia.ciclo = c
         }
@@ -449,7 +449,7 @@ struct ViagensTests {
         c.criadoEm = d(1, 12)
         ctx.insert(c)
         let intervalo = intervaloViagem(c, calendario: cal)
-        #expect(intervalo.map { cal.component(.day, from: $0.ini) } == 28)
-        #expect(intervalo.map { cal.component(.year, from: $0.fim) } == 2027)
+        #expect(intervalo?.ini == DiaCivil.de("2026-12-28"))
+        #expect(intervalo?.fim == DiaCivil.de("2027-01-02"))
     }
 }

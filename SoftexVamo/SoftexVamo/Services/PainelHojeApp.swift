@@ -31,22 +31,20 @@ enum PainelHojeApp {
     /// a última — `cicloDoInicio`), com os dias e gastos de `ResumoViagem`,
     /// que já ignora os marcados `deletadoEm`. `nil` sem usuário ou sem
     /// viagem — o chamador decide entre gravar e apagar (`atualizar`).
+    /// O `calendario` (fuso de quem chama, sem padrão) só converte `hoje`; os
+    /// dias vão como as datas de calendário que são.
     static func montar(ciclos: [CicloSoftex], userId: String, hoje: Date,
-                       calendario: Calendar = .current) -> PainelHoje? {
+                       calendario: Calendar) -> PainelHoje? {
         guard !userId.isEmpty else { return nil }
         let vivos = ciclos.filter { $0.deletadoEm == nil && $0.userId == userId }
         guard let ciclo = cicloDoInicio(vivos, hoje: hoje, calendario: calendario) else { return nil }
         let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
-        let gregoriano = PainelHoje.gregoriano(calendario)
         return PainelHoje(
             userId: userId,
             cicloId: ciclo.id,
             cidade: ciclo.titulo,
             diaria: resumo.diaria,
-            dias: resumo.dias.map {
-                DiaPainel(data: PainelHoje.texto(de: $0.data, calendario: gregoriano),
-                          gasto: $0.gasto)
-            }
+            dias: resumo.dias.map { DiaPainel(data: $0.data.texto, gasto: $0.gasto) }
         )
     }
 
@@ -55,7 +53,7 @@ enum PainelHojeApp {
     /// particular o `scenePhase == .background`.
     @discardableResult
     static func atualizar(contexto: ModelContext, userId: String, hoje: Date = .now,
-                          defaults: UserDefaults? = nil, calendario: Calendar = .current) -> Bool {
+                          defaults: UserDefaults? = nil, calendario: Calendar) -> Bool {
         atualizar(ciclos: CiclosLocais.vivos(userId: userId, em: contexto),
                   userId: userId, hoje: hoje, defaults: defaults, calendario: calendario)
     }
@@ -65,7 +63,8 @@ enum PainelHojeApp {
     /// sempre — o conteúdo dele depende da chave mesmo sem resumo gravado.
     static func bloqueioMudou(contexto: ModelContext, userId: String,
                               defaults: UserDefaults? = nil) {
-        atualizar(contexto: contexto, userId: userId, defaults: defaults)
+        atualizar(contexto: contexto, userId: userId, defaults: defaults,
+                  calendario: DiaDoCalendario.calendarioDoAparelho())
         recarregarWidget()
     }
 
@@ -87,7 +86,7 @@ enum PainelHojeApp {
     /// global compartilhado com as suítes que rodam em paralelo.
     @discardableResult
     static func atualizar(ciclos: [CicloSoftex], userId: String, hoje: Date = .now,
-                          defaults: UserDefaults? = nil, calendario: Calendar = .current) -> Bool {
+                          defaults: UserDefaults? = nil, calendario: Calendar) -> Bool {
         let destino = defaults ?? userDefaults
         let mudou: Bool
         // Com "Bloquear o app" ligado nenhum valor da viagem sai do app: o
