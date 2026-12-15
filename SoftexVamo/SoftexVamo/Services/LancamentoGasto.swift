@@ -257,14 +257,65 @@ final class RascunhoGasto {
 
     private(set) var camposEditados: Set<Campo> = []
     private(set) var gastoId: UUID?
-    /// Valor e dia do gasto antes da edição (já contados no resumo do dia).
-    private(set) var valorOriginal: Decimal = 0
+    /// Valor (em reais) e dia do gasto antes da edição (já contados no resumo do dia).
+    private(set) var valorAntesDaEdicao: Decimal = 0
     private(set) var diaOriginal: DiaSoftex?
     private var tarefaLeitura: Task<Void, Never>?
 
+    // MARK: Moeda (gasto em outra moeda)
+
+    /// Código ISO da moeda em que `valorTexto` está. Real (`"BRL"`) = gasto em
+    /// reais, sem cotação. Muda só por `trocarMoeda(_:)`.
+    private(set) var moeda: String
+    /// Campo da cotação (reais por 1 unidade da moeda), como aparece na tela.
+    private(set) var cotacaoTexto: String = ""
+    /// A pessoa digitou a cotação (ou ela veio guardada no gasto em edição):
+    /// a sugestão que chega depois não a troca.
+    private(set) var cotacaoFixada = false
+    private(set) var origemCotacao: OrigemCotacao?
+    private(set) var buscandoCotacao = false
+    /// A busca em andamento (os testes esperam por ela).
+    private(set) var tarefaCotacao: Task<Void, Never>?
+    private let cotacaoAPI: any CotacaoAPI
+    private let defaults: UserDefaults
+
+    /// De onde veio a cotação que está no campo.
+    enum OrigemCotacao: Equatable {
+        /// Sugestão do servidor (Banco Central), com o dia dela.
+        case bancoCentral(data: String?)
+        /// A busca falhou: a última usada nesta moeda.
+        case ultimaUsada
+        /// Digitada pela pessoa.
+        case digitada
+        /// A do gasto em edição, sem buscar de novo (regra 4).
+        case guardada
+    }
+
     var editando: Bool { gastoId != nil }
-    /// "43,10" ou "43.10" (teclado decimal em inglês) → 43.10, arredondado a 2 casas. Inválido = 0.
-    var valor: Decimal { lerValorDigitado(valorTexto) ?? 0 }
+    var emReais: Bool { moeda == MoedaNaTela.real }
+    /// O número digitado, na moeda escolhida: "43,10" ou "43.10" (teclado
+    /// decimal em inglês) → 43.10, arredondado a 2 casas. Inválido = 0.
+    var valorDigitado: Decimal { lerValorDigitado(valorTexto) ?? 0 }
+    /// Cotação do campo; `nil` em reais ou com o campo vazio/zero/ilegível.
+    var cotacao: Decimal? { emReais ? nil : MoedaNaTela.lerCotacao(cotacaoTexto) }
+    /// O valor em reais — o que vai para o total, a diária e o teto. Em outra
+    /// moeda, `valorDigitado × cotacao` (2 casas); sem cotação, 0.
+    var valor: Decimal {
+        if emReais { return valorDigitado }
+        // Edição sem mexer em moeda, valor original e cotação: fica o valor em
+        // reais guardado. O servidor aceita 1 centavo de diferença na conta, e
+        // recalcular mudaria o total da viagem numa edição só do título.
+        if let guardado = moedaGuardada, guardado.moeda == moeda,
+           guardado.valor == valorDigitado, guardado.cotacao == cotacao {
+            return valorAntesDaEdicao
+        }
+        return GastoEmMoeda.converter(valorOriginal: valorDigitado, cotacao: cotacao) ?? 0
+    }
+    /// Moeda, valor original e cotação do gasto em edição, como estavam.
+    @ObservationIgnored
+    private var moedaGuardada: (moeda: String, valor: Decimal, cotacao: Decimal)? = nil
+    /// Outra moeda sem cotação válida: o Salvar fica desligado.
+    var faltaCotacao: Bool { !emReais && cotacao == nil }
 
     var temComprovante: Bool {
         dadosComprovante != nil || imagem != nil || (comprovanteSalvo && !removerSalvo)
@@ -276,7 +327,7 @@ final class RascunhoGasto {
 
     var podeSalvar: Bool {
         !titulo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && valor > 0 && valor <= LimiteValor.maximo && dia != nil && !salvando
+            && !faltaCotacao && valor > 0 && valor <= LimiteValor.maximo && dia != nil && !salvando
     }
 
     /// Motivo mostrado no formulário quando o valor passa do teto do servidor:
@@ -286,17 +337,46 @@ final class RascunhoGasto {
         valor > LimiteValor.maximo ? LimiteValor.mensagem : nil
     }
 
-    init(dia: DiaSoftex?) {
+    /// `moeda`: a que vem marcada; o padrão é a da viagem do dia (regra 5).
+    /// Em outra moeda, a busca da cotação só começa em `prepararCotacao()`
+    /// (a tela chama ao aparecer): o `init` pode rodar várias vezes no
+    /// `State(initialValue:)` da view.
+    init(dia: DiaSoftex?, moeda: String? = nil,
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
         self.dia = dia
+        self.moeda = MoedaNaTela.codigoValido(moeda ?? dia?.ciclo?.moeda)
+        self.cotacaoAPI = cotacaoAPI
+        self.defaults = defaults
     }
 
-    init(editando gasto: GastosDia) {
+    /// Abre com a moeda, o valor original e a cotação guardados no gasto,
+    /// sem buscar a cotação de novo (regra 4). Sem os três juntos, em reais.
+    init(editando gasto: GastosDia,
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+        self.cotacaoAPI = cotacaoAPI
+        self.defaults = defaults
+        let guardado: (moeda: String, valor: Decimal, cotacao: Decimal)?
+        if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
+           let original = gasto.valorOriginal, let cotacao = gasto.cotacao, cotacao > 0 {
+            guardado = (codigo, original, cotacao)
+        } else {
+            guardado = nil
+        }
+        self.moeda = guardado?.moeda ?? MoedaNaTela.real
+        moedaGuardada = guardado
+        if let guardado {
+            valorTexto = textoValorBRL(guardado.valor)
+            cotacaoTexto = MoedaNaTela.textoCotacao(guardado.cotacao)
+            cotacaoFixada = true
+            origemCotacao = .guardada
+        } else {
+            valorTexto = textoValorBRL(gasto.valor)
+        }
         gastoId = gasto.id
         titulo = gasto.titulo
-        valorTexto = textoValorBRL(gasto.valor)
         categoria = gasto.categoria
         dia = gasto.dia
-        valorOriginal = gasto.valor
+        valorAntesDaEdicao = gasto.valor
         diaOriginal = gasto.dia
         criadoEm = gasto.criadoEm
         mime = gasto.comprovanteMime
@@ -313,6 +393,77 @@ final class RascunhoGasto {
     func marcarEditado(_ campo: Campo) {
         camposEditados.insert(campo)
     }
+
+    // MARK: Moeda e cotação
+
+    /// Troca a moeda do valor digitado. Real limpa a cotação (o gasto salva
+    /// sem os três campos); outra moeda zera a cotação e busca a sugestão.
+    /// O número digitado fica: a pessoa escolheu a moeda dele.
+    func trocarMoeda(_ codigo: String) {
+        let nova = MoedaNaTela.codigoValido(codigo)
+        guard nova != moeda else { return }
+        tarefaCotacao?.cancel()
+        tarefaCotacao = nil
+        buscandoCotacao = false
+        moeda = nova
+        cotacaoTexto = ""
+        cotacaoFixada = false
+        origemCotacao = nil
+        prepararCotacao()
+    }
+
+    /// Cotação digitada: fica fixa, a sugestão que chegar depois não a troca.
+    func editarCotacao(_ texto: String) {
+        cotacaoTexto = texto
+        cotacaoFixada = true
+        origemCotacao = .digitada
+    }
+
+    /// Em outra moeda, sem cotação fixada nem busca em andamento e com o campo
+    /// vazio, pede a sugestão ao servidor. A tela chama ao aparecer.
+    func prepararCotacao() {
+        guard !emReais, !cotacaoFixada, !buscandoCotacao, cotacaoTexto.isEmpty else { return }
+        buscarCotacao()
+    }
+
+    private func buscarCotacao() {
+        let moeda = self.moeda
+        let api = cotacaoAPI
+        buscandoCotacao = true
+        tarefaCotacao = Task { [weak self] in
+            let resultado: Result<CotacaoSugerida, any Error>
+            do {
+                resultado = .success(try await api.cotacao(moeda: moeda))
+            } catch {
+                resultado = .failure(error)
+            }
+            guard let self, !Task.isCancelled, self.moeda == moeda else { return }
+            self.buscandoCotacao = false
+            self.receberSugestao(resultado, moeda: moeda)
+        }
+    }
+
+    /// Sugestão do servidor, ou — na falha — a última cotação usada nesta
+    /// moeda; sem nenhuma, o campo fica vazio para a pessoa digitar. Nunca
+    /// mostra erro: o lançamento não trava por causa da busca.
+    private func receberSugestao(_ resultado: Result<CotacaoSugerida, any Error>, moeda: String) {
+        guard !cotacaoFixada else { return }
+        switch resultado {
+        case .success(let sugestao) where sugestao.cotacao > 0:
+            cotacaoTexto = MoedaNaTela.textoCotacao(sugestao.cotacao)
+            origemCotacao = .bancoCentral(data: sugestao.data)
+        case .success, .failure:
+            if case .failure(let erro) = resultado {
+                Self.logger.info("Cotação sugerida indisponível (\(moeda, privacy: .public)): \(erro.localizedDescription, privacy: .public)")
+            }
+            if let ultima = GastoEmMoeda.ultimaCotacao(moeda: moeda, em: defaults) {
+                cotacaoTexto = MoedaNaTela.textoCotacao(ultima)
+                origemCotacao = .ultimaUsada
+            }
+        }
+    }
+
+    private static let logger = Logger(subsystem: "br.com.softspend", category: "RascunhoGasto")
 
     // MARK: Comprovante
 
@@ -407,12 +558,27 @@ final class RascunhoGasto {
         salvando = true
         defer { salvando = false }
         guard let dia else { return }
+        // Outra moeda sem cotação nunca grava (regra: nada de cotação vazia
+        // ou zero). `podeSalvar` já barra; isto cobre troca no meio do toque.
+        let moedaDoGasto: MoedaDoGasto
+        if emReais {
+            moedaDoGasto = .reais
+        } else if let cotacao {
+            moedaDoGasto = .definir(moeda: moeda, valor: valorDigitado, cotacao: cotacao)
+        } else {
+            throw CotacaoFaltando()
+        }
         cancelarLeitura()
+        // A sugestão que ainda estiver a caminho não troca o que foi salvo.
+        tarefaCotacao?.cancel()
+        buscandoCotacao = false
         let titulo = self.titulo.trimmingCharacters(in: .whitespaces)
+        let valor = self.valor
 
         if let gastoId {
             try await viewModel.editGasto(gastoId: gastoId, novoDia: dia, titulo: titulo,
-                                          value: valor, categoria: categoria)
+                                          value: valor, categoria: categoria, moeda: moedaDoGasto)
+            lembrarCotacao(moedaDoGasto)
             do {
                 if let dadosComprovante {
                     try await viewModel.anexarComprovante(gastoId: gastoId, imageData: dadosComprovante, mime: mime)
@@ -424,15 +590,38 @@ final class RascunhoGasto {
                 throw FalhaComprovante(causa: error)
             }
         } else {
+            var moedaOriginal: String?
+            var valorOriginal: Decimal?
+            var cotacaoUsada: Decimal?
+            if case let .definir(codigo, original, taxa) = moedaDoGasto {
+                moedaOriginal = codigo
+                valorOriginal = original
+                cotacaoUsada = taxa
+            }
             try await viewModel.createNewGasto(title: titulo, value: valor, dia: dia, categoria: categoria,
-                                               comprovante: dadosComprovante, comprovanteMime: mime)
+                                               comprovante: dadosComprovante, comprovanteMime: mime,
+                                               moedaOriginal: moedaOriginal, valorOriginal: valorOriginal,
+                                               cotacao: cotacaoUsada)
+            lembrarCotacao(moedaDoGasto)
         }
+    }
+
+    /// Guarda a cotação do gasto salvo como "última usada" da moeda: é a que
+    /// a próxima busca usa quando o servidor não responde.
+    private func lembrarCotacao(_ moedaDoGasto: MoedaDoGasto) {
+        guard case let .definir(codigo, _, taxa) = moedaDoGasto else { return }
+        GastoEmMoeda.gravarUltimaCotacao(taxa, moeda: codigo, em: defaults)
     }
 }
 
 /// A edição do gasto foi salva, mas anexar ou remover o comprovante falhou.
 struct FalhaComprovante: Error {
     let causa: Error
+}
+
+/// Gasto em outra moeda sem cotação: não grava.
+struct CotacaoFaltando: LocalizedError {
+    var errorDescription: String? { "Informe a cotação para salvar." }
 }
 
 /// O gasto tem comprovante que vale: enviado ou pendente de envio, e sem

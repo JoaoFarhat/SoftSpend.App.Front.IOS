@@ -165,6 +165,25 @@ pelos 8 s comuns — o pedido sai com `timeoutInterval` 90.
 
 ### SyncManager e SyncActor
 
+Spec: `docs/sync-em-partes.md`. Mesma fronteira do Android:
+`Services/SyncManager.swift` (fila e sessão; `SyncManager.kt`),
+`Services/Sync/SyncActor.swift` (motor; `SyncEngine.kt`),
+`Services/Sync/PoliticaDeReenvio.swift` (classificar erro, espera, estado
+do item; `PoliticaDeReenvio.kt`) e `Services/Sync/EnvioDeComprovante.swift`
+(ordem dos ramos da nota; `EnvioDeComprovante.kt`). Regra de espera ou de
+contagem de tentativa nova entra na `PoliticaDeReenvio` (com a linha na
+tabela de `PoliticaDeReenvioTests` e no Android), nunca no motor.
+
+**Sessão**: cada pedido abre uma `SessaoDeSync` (`userId` + época,
+`Services/Sync/SessaoDeSync.swift`). O motor a confere antes de cada chamada
+à API, depois de cada `await` e em toda gravação (`salvar`, com a trava do
+`ControleDeSessao` presa). `AuthService.logout` chama
+`SyncManager.encerrarSessao()` primeiro (costura `encerrarSync`): muda a
+época, cancela a tarefa, apaga pedidos guardados e zera a faixa. Pedido na
+mesma sessão vira volta a mais da tarefa (T9); sessão nova espera a antiga
+terminar. O motor tem fila própria (`entrarNaFila`): nunca dois `sync` ao
+mesmo tempo. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
+
 O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 `pendentesRestantes` na UI. O trabalho pesado roda no `SyncActor`, um
 `@ModelActor` (background) com seu próprio `ModelContext`:
@@ -499,7 +518,7 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
 
-**Moeda do gasto e da viagem (sem tela ainda)**: `GastoCreateRequest`/
+**Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
 (do `GastosDia` do V2) e `CicloCreateRequest`/`CicloUpdateRequest` levam
 `moeda`. O `encode(to:)` dos pedidos de gasto manda as três chaves sempre,
@@ -512,10 +531,51 @@ cotação durante o envio é mudança (`.pending`). Na leitura do servidor
 entram só sem alteração local, como o resto. `createNewGasto` recebe os
 três com padrão `nil` (gasto em reais). `editGasto` recebe
 `moeda: MoedaDoGasto` (`GastosDiaModel.swift`): `.manter` (padrão) deixa e
-reenvia o que o gasto já tem — a tela de hoje não conhece moeda e não pode
-apagar a cotação —, `.reais` limpa os três (`null` no `PUT`) e
+reenvia o que o gasto já tem — quem não conhece moeda não pode apagar a
+cotação; o `RascunhoGasto` sempre manda `.definir` ou `.reais` —, `.reais` limpa os três (`null` no `PUT`) e
 `.definir(moeda:valor:cotacao:)` troca. `createNewCiclo` recebe `moeda` com padrão `"BRL"` e `editCiclo` com padrão
 `nil`, que mantém a moeda atual. Testes em `SoftSpendTests/MoedaSyncTests.swift`.
+
+**Moeda nas telas** (plano "Lançar gasto em outra moeda", regras 1 a 6). A
+conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
+`Decimal`, texto "€ 12,50 a 6,21", última cotação por moeda no
+`UserDefaults`); os textos de tela ficam em `Services/MoedaNaTela.swift`
+(`lerCotacao` com até 6 casas, `textoCotacao`, `avisoCotacao`,
+`textoConversao`).
+
+- Viagem: "Moeda da viagem" no `NewCicloView` (padrão Real,
+  `FormularioViagem.moeda`), enviada no `createNewCiclo`/`editCiclo`. Só
+  escolhe a moeda que vem marcada ao lançar; total e diária ficam em reais.
+- `RascunhoGasto`: `moeda` (padrão: a da viagem do dia), `valorTexto` na
+  moeda escolhida (`valorDigitado`), `cotacaoTexto` e `valor` **em reais**
+  (`valorDigitado × cotacao`, 0 sem cotação; na edição com moeda, valor
+  original e cotação iguais aos guardados, fica o valor em reais guardado —
+  o servidor aceita 1 centavo de diferença na conta). Sobra da diária, teto
+  (`erroValor`) e `valorAntesDaEdicao` usam sempre os reais. `podeSalvar`
+  exige cotação válida fora do Real (`faltaCotacao`); o `salvar` lança
+  `CotacaoFaltando` se chegar sem ela. Salvar manda os três campos
+  (`createNewGasto`) ou `MoedaDoGasto` `.definir`/`.reais` (`editGasto`) e
+  grava a cotação como última usada da moeda.
+- Cotação sugerida: `Network/CotacaoAPI.swift` (`GET /cotacao/{moeda}`,
+  injetada no `init` do rascunho, padrão `NetworkManager.shared`; o
+  `NetworkManager` só aceita código de 3 letras maiúsculas no caminho). A
+  busca começa em `prepararCotacao()` (o `.task` do `ConfirmarGastoView`,
+  nunca no `init`, que roda várias vezes no `State(initialValue:)`) ou em
+  `trocarMoeda`. Cotação digitada (`editarCotacao`) fica fixa: a sugestão
+  que chega depois não a troca. Falha da busca (sem internet, 404, 503):
+  usa a última cotação usada da moeda ou deixa o campo vazio — **nunca**
+  mostra erro nem trava o lançamento.
+- Edição (`init(editando:)`): abre com a moeda, o valor original e a
+  cotação guardados (`origemCotacao == .guardada`) e não busca de novo
+  (regra 4); sem os três juntos, abre em reais. Trocar para Real limpa a
+  cotação e o `editGasto(moeda: .reais)` manda `null` nas três chaves.
+- Tela: símbolo da moeda com menu no campo do valor; linha "Cotação 6,21 ·
+  = R$ 77,63" (toque edita) e o texto "Cotação do Banco Central, sem IOF;
+  ajuste se quiser." `LinhaGasto` (início, via
+  `GastoObservado.textoConversao`) e `DetalheGastoView` mostram o valor em
+  reais e, menor, "€ 12,50 a 6,21".
+- Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
+  `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
 
 ### ComprovanteCrypto
 
@@ -782,7 +842,12 @@ Spec: `docs/exclusao-de-conta.md`.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
   (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
   `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
-  memória lança `bancoSoEmMemoria`.
+  memória lança `bancoSoEmMemoria`. Cada etapa (`Etapa`: banco, fila,
+  cartões, cópias `.corrompido-*` de cada lista, backups do banco,
+  relatórios) roda mesmo se outra falhar; no fim, qualquer falha vira
+  `FalhaNaLimpeza` com as `etapas` (`removerItem` é a costura de teste). O
+  `retomarLimpezasPendentes` loga como `fault` e, com a sessão fechada,
+  mostra `mensagemLimpezaIncompleta` na tela de entrada.
 - **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
   inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
   `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)
