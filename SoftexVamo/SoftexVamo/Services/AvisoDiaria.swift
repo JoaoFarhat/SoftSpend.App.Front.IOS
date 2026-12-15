@@ -34,7 +34,9 @@ enum AvisoDiaria: Equatable {
         case agendar
         /// Ainda não foi perguntada e este fluxo pode abrir o pedido do sistema.
         case pedirAntes
-        /// Negada, ou ainda não perguntada num fluxo sem tela para perguntar.
+        /// Ainda não foi perguntada e este fluxo não pode abrir o pedido do sistema.
+        case aindaNaoPerguntado
+        /// Negada.
         case naoAgendar
     }
 
@@ -45,7 +47,7 @@ enum AvisoDiaria: Equatable {
                                     podePedirPermissao: Bool) -> DecisaoAgendamento {
         switch status {
         case .notDetermined:
-            return podePedirPermissao ? .pedirAntes : .naoAgendar
+            return podePedirPermissao ? .pedirAntes : .aindaNaoPerguntado
         case .denied:
             return .naoAgendar
         case .authorized, .provisional, .ephemeral:
@@ -55,6 +57,13 @@ enum AvisoDiaria: Equatable {
             // limitada continua podendo mostrar o que o sistema permitir.
             return .agendar
         }
+    }
+
+    /// Só a permissão ainda não perguntada num fluxo sem tela libera esquecer
+    /// as chaves: o aviso não saiu porque não havia como perguntar, não porque
+    /// a pessoa negou.
+    nonisolated static func deveEsquecer(_ decisao: DecisaoAgendamento) -> Bool {
+        decisao == .aindaNaoPerguntado
     }
 
     // MARK: Regra
@@ -143,6 +152,14 @@ enum AvisoDiaria: Equatable {
         defaults.set(Array(recentes), forKey: chaveEnviados)
     }
 
+    /// Tira só as chaves dadas, mantendo as demais como estavam.
+    static func esquecer(_ chaves: Set<String>, em defaults: UserDefaults = .standard) {
+        guard !chaves.isEmpty else { return }
+        let restantes = (defaults.stringArray(forKey: chaveEnviados) ?? [])
+            .filter { !chaves.contains($0) }
+        defaults.set(restantes, forKey: chaveEnviados)
+    }
+
     // MARK: Disparo
 
     /// Confere o dia de hoje do ciclo depois de salvar ou editar um gasto de hoje
@@ -150,7 +167,8 @@ enum AvisoDiaria: Equatable {
     /// `hoje` é o instante de agora; o `calendario` (fuso de quem chama, sem
     /// padrão) acha a data de hoje.
     /// `podePedirPermissao == false` nunca abre o pedido do sistema (automação
-    /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai.
+    /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai e as
+    /// chaves gravadas aqui são esquecidas para uma próxima verificação com tela.
     @MainActor
     static func verificar(ciclo: CicloSoftex, hoje: Date, calendario: Calendar,
                           defaults: UserDefaults = .standard,
@@ -162,7 +180,8 @@ enum AvisoDiaria: Equatable {
                              jaAvisados: avisados(em: defaults), cicloId: ciclo.id,
                              hoje: DiaCivil(instante: hoje, fuso: calendario.timeZone))
         guard !avisos.isEmpty else { return }
-        registrar(Set(avisos.map(\.chave)), em: defaults)
+        let chavesRegistradas = Set(avisos.map(\.chave))
+        registrar(chavesRegistradas, em: defaults)
 
         // Chegou direto acima da diária: o "ainda dá para gastar R$ 0,00" não ajuda,
         // vai só o de passou (a chave dos 80% fica gravada mesmo assim).
@@ -171,26 +190,38 @@ enum AvisoDiaria: Equatable {
         let cidade = nomeCidade(ciclo.titulo)
         let diaria = resumo.diaria
         Task {
+            var resultados: [DecisaoAgendamento] = []
             for aviso in enviar {
-                await agendar(aviso, cidade: cidade, diaria: diaria,
-                              podePedirPermissao: podePedirPermissao)
+                let resultado = await agendar(aviso, cidade: cidade, diaria: diaria,
+                                              podePedirPermissao: podePedirPermissao)
+                resultados.append(resultado)
+            }
+            if !resultados.isEmpty && resultados.allSatisfy({ deveEsquecer($0) }) {
+                // Nenhum aviso desta verificação saiu: inclusive a chave dos
+                // 80%, gravada quando o gasto já entra acima da diária, volta
+                // a poder avisar no próximo lançamento com tela.
+                esquecer(chavesRegistradas, em: defaults)
             }
         }
     }
 
     /// Mostra a notificação na hora. Pede a permissão na primeira vez, a menos
     /// que `podePedirPermissao` seja `false` (o fluxo veio de uma automação sem
-    /// tela): neste caso, `.notDetermined` não pede nem agenda.
+    /// tela): neste caso, `.notDetermined` não pede nem agenda. Devolve a
+    /// decisão que valeu para o aviso (`.pedirAntes` vira `.agendar` ou
+    /// `.naoAgendar` conforme a resposta da pessoa).
+    @discardableResult
     static func agendar(_ aviso: AvisoDiaria, cidade: String, diaria: Decimal,
-                        podePedirPermissao: Bool = true) async {
+                        podePedirPermissao: Bool = true) async -> DecisaoAgendamento {
         let central = UNUserNotificationCenter.current()
         let status = await central.notificationSettings().authorizationStatus
-        switch decidir(status: status, podePedirPermissao: podePedirPermissao) {
-        case .naoAgendar:
-            return
+        let decisao = decidir(status: status, podePedirPermissao: podePedirPermissao)
+        switch decisao {
+        case .naoAgendar, .aindaNaoPerguntado:
+            return decisao
         case .pedirAntes:
             let permitiu = (try? await central.requestAuthorization(options: [.alert, .sound])) ?? false
-            guard permitiu else { return }
+            guard permitiu else { return .naoAgendar }
         case .agendar:
             break
         }
@@ -209,6 +240,7 @@ enum AvisoDiaria: Equatable {
         } catch {
             logger.error("Falha ao agendar aviso de diária: \(error.localizedDescription, privacy: .public)")
         }
+        return .agendar
     }
 }
 
