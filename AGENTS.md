@@ -479,6 +479,24 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
 
+**Moeda do gasto e da viagem (sem tela ainda)**: `GastoCreateRequest`/
+`GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
+(do `GastosDia` do V2) e `CicloCreateRequest`/`CicloUpdateRequest` levam
+`moeda`. O `encode(to:)` dos pedidos de gasto manda as três chaves sempre,
+com `null` explícito no gasto em reais — no `PUT`, chave ausente faria o
+servidor manter a cotação antiga. `GastosDiaResponse` lê os três com
+`decimalFlexivel` (número ou texto; a `cotacao` vem como texto; ausente,
+nulo ou ilegível vira `nil`) e `CicloResponse.moeda` é opcional (sem ela, a
+viagem fica `"BRL"`). `FotoGasto`/`FotoCiclo` incluem os campos: trocar a
+cotação durante o envio é mudança (`.pending`). Na leitura do servidor
+entram só sem alteração local, como o resto. `createNewGasto` recebe os
+três com padrão `nil` (gasto em reais). `editGasto` recebe
+`moeda: MoedaDoGasto` (`GastosDiaModel.swift`): `.manter` (padrão) deixa e
+reenvia o que o gasto já tem — a tela de hoje não conhece moeda e não pode
+apagar a cotação —, `.reais` limpa os três (`null` no `PUT`) e
+`.definir(moeda:valor:cotacao:)` troca. `createNewCiclo` recebe `moeda` com padrão `"BRL"` e `editCiclo` com padrão
+`nil`, que mantém a moeda atual. Testes em `SoftSpendTests/MoedaSyncTests.swift`.
+
 ### ComprovanteCrypto
 
 `GastosDia.comprovanteData` é uma propriedade `@Transient` de só leitura que
