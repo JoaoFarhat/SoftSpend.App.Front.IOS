@@ -206,16 +206,16 @@ struct CasosDeBordaDecimaisEDatasTests {
     @Test func diaDoCalendarioFazIdaEVoltaNasPontasDoMapa() throws {
         for nome in ["America/Sao_Paulo", "Europe/Paris", "Pacific/Auckland", "Pacific/Honolulu"] {
             let cal = try calendario(nome)
-            let inicio = try #require(DiaDoCalendario.inicioDoDia(de: "2024-02-29", calendario: cal))
-            #expect(DiaDoCalendario.texto(de: inicio, calendario: cal) == "2024-02-29", "\(nome)")
+            let dia = try #require(DiaCivil(texto: "2024-02-29"))
+            let inicio = dia.inicio(no: cal.timeZone)
+            #expect(DiaCivil(instante: inicio, fuso: cal.timeZone).texto == "2024-02-29", "\(nome)")
         }
     }
 
     /// Como no Android, texto fora do formato nunca é normalizado para outra data.
     @Test(arguments: ["2024-02-30", "2024-2-29", "29/02/2024", "2024-02-29T00:00:00Z"])
     func diaDoCalendarioRecusaTextoForaDoFormato(texto: String) throws {
-        let cal = try calendario("America/Sao_Paulo")
-        #expect(DiaDoCalendario.inicioDoDia(de: texto, calendario: cal) == nil)
+        #expect(DiaCivil(texto: texto) == nil)
     }
 
     /// A data da fatura é dia de calendário: data inexistente ou com largura
