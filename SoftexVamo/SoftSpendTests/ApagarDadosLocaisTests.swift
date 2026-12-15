@@ -277,6 +277,27 @@ struct ApagarDadosLocaisTests {
         #expect(cartoes.ler(userId: userId).map(\.nome) == ["Cartão"])
     }
 
+    /// Limpeza falhou depois do DELETE dar certo: a sessão fecha do mesmo
+    /// jeito (a conta não existe mais) e a tela de entrada avisa que os
+    /// dados não saíram todos do iPhone.
+    @Test func limpezaFalhandoFechaSessaoEAvisa() async throws {
+        let service = AuthService.deTeste()
+        service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
+        service.isAuthenticated = true
+        service.deletarContaNoServidor = {}
+        service.apagarDadosLocais = { _ in
+            throw ApagarDadosLocais.FalhaNaLimpeza(
+                falhas: [(etapa: .backupsDoBanco, erro: CocoaError(.fileWriteNoPermission))])
+        }
+
+        await service.deleteAccount()
+
+        #expect(service.currentUser == nil)
+        #expect(service.isAuthenticated == false)
+        #expect(service.errorMessage == ApagarDadosLocais.mensagemLimpezaIncompleta)
+        #expect(service.isLoading == false)
+    }
+
     /// DELETE falhou (rede, 5xx, 401): a limpeza local não roda — nada do
     /// aparelho sai e a sessão continua de pé para o usuário tentar de novo.
     @Test func deleteFalhandoNaoApagaNadaLocal() async throws {

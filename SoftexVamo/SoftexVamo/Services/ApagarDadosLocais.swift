@@ -91,7 +91,11 @@ enum ApagarDadosLocais {
     ///   de tirar os itens, porque ler um arquivo corrompido o põe em
     ///   quarentena e cria mais uma cópia;
     /// - **todas** as pastas `softspend-backup-*` da quarentena do banco em
-    ///   `pastaDoBanco`.
+    ///   `pastaDoBanco`;
+    /// - os relatórios exportados (`relatorio_*`) em `pastaTemporaria`.
+    ///
+    /// Depois do `save`, confere que nada do usuário ficou no banco
+    /// (`sobrouDado`, na etapa `bancoLocal`).
     ///
     /// As cópias corrompidas e os backups do banco não dão para separar por
     /// usuário (não abrem, por definição) e guardam também os dados da conta
