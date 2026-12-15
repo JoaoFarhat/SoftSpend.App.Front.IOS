@@ -295,15 +295,21 @@ uma data de calendário pura em todo o app — `DiaCivil`
   `createNewCiclo(startDate:…)` que convertem com o fuso do aparelho de teste
   (só testes; teste com calendário de fuso fixo usa `DiaSoftex(data:fuso:saldo:)`).
 
-**Backoff exponencial**: base 60s, teto 3600s (1h). `marcarFalha` incrementa
-`tentativas` e seta `proximaTentativaEm`. `deveTentar` só retorna `true` se
+**Backoff exponencial com sorteio**: base 60 s, teto 3600 s (1 h) aplicado
+depois do acréscimo. `marcarFalha` incrementa `tentativas`, sorteia `s` entre
+0 e 0,2 pela fonte injetável do `SyncActor` (`sorteio`, padrão
+`Double.random(in: 0...0.2)`) e seta `proximaTentativaEm` a partir do relógio
+injetável (`relogio`, padrão `Date()`): `min(60 × 2^tentativas × (1 + s),
+3600)`. Cada falha sorteia de novo, então aparelhos e itens que falharam
+juntos não voltam no mesmo instante. `deveTentar` só retorna `true` se
 `proximaTentativaEm <= agora`. Exceção: `429` do limite por minuto
 (`isLimitePorMinuto`; o `429` `daily_ai_limit`, do teto diário de IA, segue
 como falha) não é falha — `marcarAguardandoLimite` deixa `.pending`, sem
 contar tentativa e com `syncError = nil`, e `proximaTentativaEm = agora + 60
-s`. O primeiro 429 também liga `limiteAtingidoNesteSync` (zerado no começo de
-`sync`): todas as etapas param de chamar a API e as passadas restantes não
-rodam, mesmo com `forcar: true`. Testes em
+s`, sem sorteio. O primeiro 429 também liga `limiteAtingidoNesteSync` (zerado
+no começo de `sync`): todas as etapas param de chamar a API e as passadas
+restantes não rodam, mesmo com `forcar: true`. Testes em
+`SoftSpendTests/BackoffComSorteioTests.swift` e
 `SoftSpendTests/LimitePorMinutoTests.swift`.
 
 **Token trancado (iPhone bloqueado no meio do envio)**: os tokens ficam no
@@ -540,7 +546,7 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Intents/SoftSpendAtalhos.swift` — `AppShortcutsProvider` com frases em
   português contendo `\(.applicationName)` (exigência da Apple).
 - `Services/RegistroApplePay.swift` — regra pura (recebe `ModelContext`,
-  `userId`, `agora`, `calendario`, fila, cartoes): filtro por cartão
+  `userId`, `agora`, `calendario`, fila, cartoes e `avisar`): filtro por cartão
   (`CartoesApplePay.registrarChegada` — todo nome que chega entra na lista,
   desligado devolve `.ignoradoCartaoDesligado` antes de gravar ou ir para a
   fila), parse do valor (`ValorDaCompra`), categoria por
@@ -548,6 +554,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   (em sobreposição, a que começou primeiro), duplicata em janela
   deslizante de 60 s (mesmo valor + estabelecimento normalizado, em gasto
   vivo **ou** item da fila). Sem viagem/dia de hoje, vai para a fila.
+  No `.gravado`, depois do `save`, chama `avisar` — o padrão é
+  `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
+  quando a permissão já foi concedida e nunca abre o pedido do sistema sem
+  tela; fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
   token é `WhenUnlockedThisDeviceOnly`. Sem `user_data`, recusa
@@ -628,7 +638,8 @@ linha a linha).
   traduz o `scenePhase` da raiz (`.active` = `comecou`, `.background` =
   `parou`; `.inactive` só mexe na cortina) e os pedidos ao `LAContext`
   (`Biometria`, `.deviceOwnerAuthentication`). Relógio `CLOCK_MONOTONIC`
-  (conta com o iPhone dormindo), injetado nos testes.
+  (conta com o iPhone dormindo) e consulta da trava do iPhone são injetados
+  nos testes.
 - Cortina: `CortinaNaCena` (`Scenes/BloqueioView.swift`) põe uma `UIWindow`
   em `.alert + 1` por cena — cobre folhas e alertas e a foto do seletor de
   apps. Não trocar por overlay na raiz (folhas ficariam por cima).
@@ -637,8 +648,11 @@ linha a linha).
   resumo e o widget só pode ler `PainelHoje.conteudoDoWidget` (`.bloqueado`).
   O atalho do Apple Pay grava mesmo assim, sem detalhes na resposta
   (`RegistrarGastoIntent.resposta`); avisos de diária sem valor nem cidade.
-- Todo `logout` desliga (`AuthService.desligarBloqueio`). Erro do pedido vai
-  ao log só com tipo/domínio/código e não se confunde com cancelamento.
+- Todo `logout` desliga (`AuthService.desligarBloqueio`). iPhone sem código
+  não desliga a chave: `.semTrava` destranca só desta vez e, enquanto a
+  consulta der `false`, nem a partida a frio nem a volta depois de 30 s
+  trancam. Erro do pedido vai ao log só com tipo/domínio/código e não se
+  confunde com cancelamento.
 - Testes: `EstadoDoBloqueioTests` (um por linha) e `BloqueioDoAppTests`.
 
 ### Assinatura no app (I1, StoreKit 2)

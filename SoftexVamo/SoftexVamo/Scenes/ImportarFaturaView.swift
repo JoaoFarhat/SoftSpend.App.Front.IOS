@@ -537,9 +537,17 @@ struct ImportarFaturaView: View {
                     if item.compra.match?.matchStatus == .review {
                         Button("Confirmar") { vm.confirmar(item.id) }
                             .foregroundStyle(Tema.marcaTexto)
+                            .accessibilityLabel(RotulosFatura.confirmar(
+                                descricao: item.compra.descricao,
+                                valor: item.compra.valor
+                            ))
                     }
                     Button("Desvincular") { vm.desvincular(item.id) }
                         .foregroundStyle(Tema.textoFraco)
+                        .accessibilityLabel(RotulosFatura.desvincular(
+                            descricao: item.compra.descricao,
+                            valor: item.compra.valor
+                        ))
                     Spacer(minLength: 0)
                 }
                 .font(.subheadline.weight(.semibold))
@@ -569,15 +577,23 @@ struct ImportarFaturaView: View {
                         Image(systemName: item.marcada ? "checkmark.circle.fill" : "circle")
                             .font(.title2)
                             .foregroundStyle(item.marcada ? Tema.marca : Tema.textoFraco)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(item.marcada ? "Desmarcar compra" : "Marcar compra")
+                    .accessibilityLabel(RotulosFatura.marcar(
+                        descricao: item.compra.descricao,
+                        valor: item.compra.valor,
+                        marcada: item.marcada
+                    ))
                 }
             }
             if item.desvinculada {
                 Button("Vincular de novo") { vm.revincular(item.id) }
+                    .accessibilityLabel(RotulosFatura.vincularDeNovo(
+                        descricao: item.compra.descricao,
+                        valor: item.compra.valor
+                    ))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Tema.marcaTexto)
                     .buttonStyle(.plain)
