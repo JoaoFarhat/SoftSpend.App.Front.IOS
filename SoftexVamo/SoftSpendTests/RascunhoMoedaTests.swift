@@ -354,6 +354,34 @@ struct RascunhoMoedaSalvarTests {
         #expect(gasto.cotacao == dec("6.21"))
     }
 
+    /// O servidor aceita 1 centavo de diferença entre o valor e a conta
+    /// (12,50 × 6,21 = 77,63). Gasto vindo assim de outro aparelho, editado
+    /// só no título, mantém o valor em reais guardado.
+    @Test func edicaoSemMexerNoValorMantemOCentavoGuardado() async throws {
+        let (defaults, limpar) = try defaultsDeTeste()
+        defer { limpar() }
+        let local = try viagemEmEuro(comGasto: true)
+        let gasto = try #require(local.dia.gastos.first)
+        gasto.valor = dec("77.62")
+        try local.ctx.save()
+
+        let r = RascunhoGasto(editando: gasto, cotacaoAPI: FakeCotacaoAPI(), defaults: defaults)
+        #expect(r.valor == dec("77.62"))
+        r.titulo = "Museu do Azulejo"
+        #expect(r.iniciarSalvamento())
+        try await r.salvar(em: viewModel(local))
+
+        #expect(gasto.valor == dec("77.62"))
+        #expect(gasto.cotacao == dec("6.21"))
+
+        // Mexer na cotação recalcula pela conta.
+        let r2 = RascunhoGasto(editando: gasto, cotacaoAPI: FakeCotacaoAPI(), defaults: defaults)
+        r2.editarCotacao("6,22")
+        #expect(r2.valor == dec("77.75"))
+        r2.editarCotacao("6,21")
+        #expect(r2.valor == dec("77.62"))
+    }
+
     @Test func trocarParaReaisNaEdicaoLimpaOsTresCampos() async throws {
         let (defaults, limpar) = try defaultsDeTeste()
         defer { limpar() }

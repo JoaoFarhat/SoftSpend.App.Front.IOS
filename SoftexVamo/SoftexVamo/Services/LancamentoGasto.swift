@@ -302,8 +302,18 @@ final class RascunhoGasto {
     /// moeda, `valorDigitado × cotacao` (2 casas); sem cotação, 0.
     var valor: Decimal {
         if emReais { return valorDigitado }
+        // Edição sem mexer em moeda, valor original e cotação: fica o valor em
+        // reais guardado. O servidor aceita 1 centavo de diferença na conta, e
+        // recalcular mudaria o total da viagem numa edição só do título.
+        if let guardado = moedaGuardada, guardado.moeda == moeda,
+           guardado.valor == valorDigitado, guardado.cotacao == cotacao {
+            return valorAntesDaEdicao
+        }
         return GastoEmMoeda.converter(valorOriginal: valorDigitado, cotacao: cotacao) ?? 0
     }
+    /// Moeda, valor original e cotação do gasto em edição, como estavam.
+    @ObservationIgnored
+    private var moedaGuardada: (moeda: String, valor: Decimal, cotacao: Decimal)? = nil
     /// Outra moeda sem cotação válida: o Salvar fica desligado.
     var faltaCotacao: Bool { !emReais && cotacao == nil }
 
@@ -317,8 +327,7 @@ final class RascunhoGasto {
 
     var podeSalvar: Bool {
         !titulo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !faltaCotacao && valorDigitado > 0
-            && valor > 0 && valor <= LimiteValor.maximo && dia != nil && !salvando
+            && !faltaCotacao && valor > 0 && valor <= LimiteValor.maximo && dia != nil && !salvando
     }
 
     /// Motivo mostrado no formulário quando o valor passa do teto do servidor:
@@ -354,6 +363,7 @@ final class RascunhoGasto {
             guardado = nil
         }
         self.moeda = guardado?.moeda ?? MoedaNaTela.real
+        moedaGuardada = guardado
         if let guardado {
             valorTexto = textoValorBRL(guardado.valor)
             cotacaoTexto = MoedaNaTela.textoCotacao(guardado.cotacao)

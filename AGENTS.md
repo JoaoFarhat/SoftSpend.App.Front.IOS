@@ -510,7 +510,9 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   escolhe a moeda que vem marcada ao lançar; total e diária ficam em reais.
 - `RascunhoGasto`: `moeda` (padrão: a da viagem do dia), `valorTexto` na
   moeda escolhida (`valorDigitado`), `cotacaoTexto` e `valor` **em reais**
-  (`valorDigitado × cotacao`, 0 sem cotação). Sobra da diária, teto
+  (`valorDigitado × cotacao`, 0 sem cotação; na edição com moeda, valor
+  original e cotação iguais aos guardados, fica o valor em reais guardado —
+  o servidor aceita 1 centavo de diferença na conta). Sobra da diária, teto
   (`erroValor`) e `valorAntesDaEdicao` usam sempre os reais. `podeSalvar`
   exige cotação válida fora do Real (`faltaCotacao`); o `salvar` lança
   `CotacaoFaltando` se chegar sem ela. Salvar manda os três campos
