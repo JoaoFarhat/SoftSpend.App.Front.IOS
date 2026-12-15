@@ -167,7 +167,7 @@ nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar) -> 
 /// começou primeiro, para a viagem em andamento não perder o lugar para uma
 /// criada depois); senão o próximo futuro; senão o último encerrado.
 /// Ciclo ainda sem dias locais (instalação nova) conta pelo `periodo`.
-func cicloDoInicio(_ ciclos: [CicloSoftex], hoje: Date, calendario: Calendar) -> CicloSoftex? {
+nonisolated func cicloDoInicio(_ ciclos: [CicloSoftex], hoje: Date, calendario: Calendar) -> CicloSoftex? {
     let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
     let comIntervalo = ciclos.compactMap { c in intervaloViagem(c, calendario: calendario).map { (c, $0.ini, $0.fim) } }
 
@@ -182,7 +182,7 @@ func cicloDoInicio(_ ciclos: [CicloSoftex], hoje: Date, calendario: Calendar) ->
 }
 
 /// Ordem da sobreposição: primeiro dia mais antigo; no empate, a criada antes.
-func comecouAntes(_ a: CicloSoftex, _ iniA: DiaCivil, que b: CicloSoftex, _ iniB: DiaCivil) -> Bool {
+nonisolated func comecouAntes(_ a: CicloSoftex, _ iniA: DiaCivil, que b: CicloSoftex, _ iniB: DiaCivil) -> Bool {
     iniA != iniB ? iniA < iniB : a.criadoEm < b.criadoEm
 }
 
