@@ -17,6 +17,12 @@ class ErrorManager: ObservableObject {
     }
 
     func show(error: Error, requestId: String? = nil) {
+        // Ação do usuário que precisa do servidor (exportar, apagar uma
+        // viagem...): em português, e dizendo que nada se perde.
+        if ErroDeConexao.eh(error) {
+            show(title: "Sem internet", message: ErroDeConexao.mensagem)
+            return
+        }
         let message = (error as? APIError)?.localizedDescription ?? error.localizedDescription
         show(message: message, requestId: requestId ?? (error as? APIError)?.requestId)
     }

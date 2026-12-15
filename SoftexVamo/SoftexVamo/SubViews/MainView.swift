@@ -43,6 +43,7 @@ struct MainView: View {
     @StateObject private var syncManager = SyncManager.shared
     @ObservedObject private var authService = AuthService.shared
     @ObservedObject private var assinatura = AssinaturaViewModel.shared
+    @ObservedObject private var rede = NetworkMonitor.shared
 
     /// "Hoje" fixo (modo de demonstração, DEBUG). `nil` = data atual, que
     /// acompanha a virada do dia e a volta do app para o primeiro plano.
@@ -97,8 +98,9 @@ struct MainView: View {
                 if let texto = assinatura.textoFaixa {
                     faixaAssinatura(texto)
                 }
-                if syncManager.pendentesRestantes > 0 {
-                    avisoPendentes
+                if let texto = textoAvisoDeEnvio(semInternet: !rede.isConnected,
+                                                 pendentes: syncManager.pendentesRestantes) {
+                    avisoDeEnvio(texto)
                 }
 
                 Divider()
@@ -196,13 +198,14 @@ struct MainView: View {
         .accessibilityHint("Abre os planos")
     }
 
-    /// "N alterações aguardando envio": faixa discreta sobre a barra de abas,
-    /// enquanto o sync ainda tem itens na fila.
-    private var avisoPendentes: some View {
+    /// Faixa discreta sobre a barra de abas: "Sem internet" (o app segue
+    /// funcionando com o que está no iPhone) e/ou "N alterações aguardando
+    /// envio" enquanto o sync ainda tem itens na fila (`textoAvisoDeEnvio`).
+    private func avisoDeEnvio(_ texto: String) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: "icloud.slash")
+            Image(systemName: rede.isConnected ? "icloud.slash" : "wifi.slash")
                 .accessibilityHidden(true)
-            Text(textoAlteracoesAguardando(syncManager.pendentesRestantes))
+            Text(texto)
         }
         .font(.caption)
         .foregroundStyle(Tema.textoFraco)
