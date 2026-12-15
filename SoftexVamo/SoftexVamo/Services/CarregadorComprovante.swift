@@ -49,7 +49,9 @@ actor CarregadorComprovante {
         emAndamento[id] = nil
 
         // Um anexo/remoção feito durante a leitura já gravou o resultado novo.
-        if geracoes[id] != geracao {
+        // `geracoes[id]` é nil até o primeiro anexo/remoção: nil conta como geração 0,
+        // senão a primeira leitura nunca entraria no cache.
+        if (geracoes[id] ?? 0) != geracao {
             return leituras[id] ?? leitura
         }
 
