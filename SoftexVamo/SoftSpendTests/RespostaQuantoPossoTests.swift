@@ -1,0 +1,103 @@
+import Testing
+import Foundation
+@testable import SoftSpend
+
+struct RespostaQuantoPossoTests {
+    let cal: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        return c
+    }()
+    let userId = "u1"
+    let neutra = "Não achei uma viagem em andamento. Abra o SoftSpend."
+
+    func d(_ s: String, _ hora: Int = 10, _ min: Int = 0) -> Date {
+        let p = s.split(separator: "/").map { Int($0)! }
+        return cal.date(from: DateComponents(year: 2026, month: p[1], day: p[0],
+                                             hour: hora, minute: min))!
+    }
+
+    func painel(diaria: Decimal = Decimal(180), gastoHoje: Decimal = Decimal(96),
+                dias: [DiaPainel]? = nil) -> PainelHoje {
+        PainelHoje(
+            userId: userId,
+            cicloId: UUID(),
+            cidade: "Cuiabá, MT",
+            diaria: diaria,
+            dias: dias ?? [
+                DiaPainel(data: "2026-07-10", gasto: 0),
+                DiaPainel(data: "2026-07-11", gasto: gastoHoje),
+                DiaPainel(data: "2026-07-12", gasto: 0),
+            ]
+        )
+    }
+
+    func texto(painel: PainelHoje?, userId: String? = "u1", agora: Date) -> String {
+        RespostaQuantoPosso.texto(painel: painel, userIdAtual: userId,
+                                  agora: agora, calendario: cal)
+    }
+
+    @Test func sobraMostraLivreGastoEDiaria() {
+        #expect(texto(painel: painel(), agora: d("11/07"))
+            == "Hoje em Cuiabá você ainda pode gastar R$ 84,00. Já gastou R$ 96,00 da diária de R$ 180,00.")
+    }
+
+    @Test func gastoIgualADiariaUsouToda() {
+        #expect(texto(painel: painel(gastoHoje: Decimal(180)), agora: d("11/07"))
+            == "Você usou toda a diária de hoje em Cuiabá (R$ 180,00).")
+    }
+
+    @Test func gastoAcimaDaDiariaMostraQuantoPassou() {
+        #expect(texto(painel: painel(gastoHoje: Decimal(192)), agora: d("11/07"))
+            == "Você passou R$ 12,00 da diária de hoje em Cuiabá.")
+    }
+
+    @Test func diariaZeroSoInformaOGasto() {
+        #expect(texto(painel: painel(diaria: 0), agora: d("11/07"))
+            == "Você gastou R$ 96,00 hoje em Cuiabá.")
+    }
+
+    @Test func depoisDaMeiaNoiteFalaDoDiaSeguinteComADiariaInteira() {
+        #expect(texto(painel: painel(), agora: d("11/07", 23, 59))
+            == "Hoje em Cuiabá você ainda pode gastar R$ 84,00. Já gastou R$ 96,00 da diária de R$ 180,00.")
+        #expect(texto(painel: painel(), agora: d("12/07", 0, 1))
+            == "Hoje em Cuiabá você ainda pode gastar R$ 180,00. Já gastou R$ 0,00 da diária de R$ 180,00.")
+    }
+
+    @Test func antesDaViagemContaOsDiasEAmanha() {
+        #expect(texto(painel: painel(), agora: d("05/07"))
+            == "Sua viagem para Cuiabá começa em 5 dias")
+        #expect(texto(painel: painel(), agora: d("09/07"))
+            == "Sua viagem para Cuiabá começa amanhã")
+    }
+
+    @Test func depoisDoUltimoDiaAvisaQueTerminou() {
+        #expect(texto(painel: painel(), agora: d("13/07"))
+            == "Sua viagem para Cuiabá já terminou.")
+    }
+
+    @Test func semViagemDentroDoPainelDaRespostaNeutra() {
+        let vazio = painel(dias: [])
+        let resposta = texto(painel: vazio, agora: d("11/07"))
+        #expect(resposta == neutra)
+        #expect(!resposta.contains("Cuiabá"))
+        #expect(!resposta.contains("R$"))
+    }
+
+    @Test func painelNuloDaRespostaNeutraSemCidadeNemValor() {
+        let resposta = texto(painel: nil, agora: d("11/07"))
+        #expect(resposta == neutra)
+        #expect(!resposta.contains("Cuiabá"))
+        #expect(!resposta.contains("R$"))
+    }
+
+    @Test func usuarioNuloVazioOuDeOutraContaDaRespostaNeutra() {
+        let usuarios: [String?] = [nil, "", "u2"]
+        for usuario in usuarios {
+            let resposta = texto(painel: painel(), userId: usuario, agora: d("11/07"))
+            #expect(resposta == neutra)
+            #expect(!resposta.contains("Cuiabá"))
+            #expect(!resposta.contains("R$"))
+        }
+    }
+}
