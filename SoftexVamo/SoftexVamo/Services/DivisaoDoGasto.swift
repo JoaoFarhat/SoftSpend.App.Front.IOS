@@ -36,13 +36,47 @@ nonisolated struct DivisaoDoGasto: Codable, Equatable, Sendable {
     }
 }
 
+/// Chave dinâmica de `partes`: os ids dos participantes não são conhecidos
+/// antes de abrir o JSON.
+nonisolated private struct ChaveDeParte: CodingKey {
+    var stringValue: String
+    init?(stringValue: String) { self.stringValue = stringValue }
+    var intValue: Int? { nil }
+    init?(intValue: Int) { return nil }
+}
+
 nonisolated extension DivisaoDoGasto {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         pagoPor = try c.decode(String.self, forKey: .pagoPor)
         modo = try c.decode(Modo.self, forKey: .modo)
         entre = try c.decode([String].self, forKey: .entre)
-        partes = try c.decodeIfPresent([String: Decimal].self, forKey: .partes)
+
+        guard c.contains(.partes), !(try c.decodeNil(forKey: .partes)) else {
+            partes = nil
+            return
+        }
+        let container = try c.nestedContainer(keyedBy: ChaveDeParte.self, forKey: .partes)
+        var lidas: [String: Decimal] = [:]
+        for chave in container.allKeys {
+            if let numero = try? container.decode(Decimal.self, forKey: chave) {
+                lidas[chave.stringValue] = numero
+            } else if let texto = try? container.decode(String.self, forKey: chave),
+                      let numero = Decimal(string: texto, locale: Locale(identifier: "en_US_POSIX")) {
+                lidas[chave.stringValue] = numero
+            } else {
+                var caminho = container.codingPath
+                caminho.append(chave)
+                throw DecodingError.typeMismatch(
+                    Decimal.self,
+                    DecodingError.Context(
+                        codingPath: caminho,
+                        debugDescription: "partes deve ter valores decimais"
+                    )
+                )
+            }
+        }
+        partes = lidas
     }
 
     /// No modo `igual` a chave `partes` não vai ao servidor nem aparece na
@@ -123,31 +157,38 @@ nonisolated enum AcertoDaViagem {
     /// `aRefazer` e não entra no acerto — os demais continuam fechando.
     static func montar(participantes: [Participante], gastos: [Gasto]) -> Resultado {
         let grupo = grupoOrdenado(participantes)
-        var divididos: [AcertoViagem.GastoDividido] = []
+        var saldosPorId: [String: Decimal] = [:]
         var suaParte: [UUID: Decimal] = [:]
         var refazer: [Gasto] = []
 
         for gasto in gastos {
-            guard let divisao = gasto.divisao else {
-                divididos.append(.init(valor: gasto.valor, pagoPor: idDono,
-                                       partes: [idDono: gasto.valor]))
-                suaParte[gasto.id] = gasto.valor
-                continue
+            let dividido: AcertoViagem.GastoDividido
+            if let divisao = gasto.divisao {
+                guard let partes = partesValidas(divisao, valor: gasto.valor, grupo: grupo) else {
+                    refazer.append(gasto)
+                    continue
+                }
+                dividido = .init(valor: gasto.valor, pagoPor: divisao.pagoPor,
+                                 partes: partes)
+            } else {
+                dividido = .init(valor: gasto.valor, pagoPor: idDono,
+                                 partes: [idDono: gasto.valor])
             }
 
-            guard let partes = partesValidas(divisao, valor: gasto.valor, grupo: grupo) else {
+            // Cada gasto fecha a própria conta antes de entrar no total. Se
+            // uma divisão inconsistente passar pela validação, só ela vira
+            // pendência — nunca zera o acerto dos demais em silêncio.
+            do {
+                let parcial = try AcertoViagem.saldos([dividido])
+                for (id, saldo) in parcial {
+                    saldosPorId[id, default: 0] += saldo
+                }
+                suaParte[gasto.id] = dividido.partes[idDono] ?? 0
+            } catch {
                 refazer.append(gasto)
-                continue
             }
-            divididos.append(.init(valor: gasto.valor, pagoPor: divisao.pagoPor,
-                                   partes: partes))
-            suaParte[gasto.id] = partes[idDono] ?? 0
         }
 
-        // Os gastos que chegaram aqui já tiveram as partes conferidas, então
-        // o erro do `AcertoViagem` não é esperado; o `try?` só protege contra
-        // uma divisão inconsistente montada fora do caminho acima.
-        let saldosPorId = (try? AcertoViagem.saldos(divididos)) ?? [:]
         let saldos = grupo.map {
             Saldo(id: $0.id, nome: $0.nome, saldo: saldosPorId[$0.id] ?? 0)
         }
@@ -194,10 +235,16 @@ nonisolated enum AcertoDaViagem {
                 divisao.entre.contains(pessoa.id) ? pessoa.id : nil
             }
             guard emOrdemDoGrupo.count == Set(divisao.entre).count else { return nil }
-            return AcertoViagem.dividirIgual(valor, entre: emOrdemDoGrupo)
+            let partes = AcertoViagem.dividirIgual(valor, entre: emOrdemDoGrupo)
+            // `dividirIgual` arredonda a centavos antes de dividir. Um valor
+            // com sub-centavo (10,005) não fecha mais ao somar as partes e
+            // precisa virar pendência, nunca um acerto arredondado em segredo.
+            guard partes.values.reduce(0, +) == valor else { return nil }
+            return partes
 
         case .valores:
             guard let partes = divisao.partes,
+                  Set(partes.keys) == Set(divisao.entre),
                   partes.keys.allSatisfy({ idsDoGrupo.contains($0) }),
                   partes.values.allSatisfy({ $0 >= 0 }),
                   partes.values.reduce(0, +) == valor else {

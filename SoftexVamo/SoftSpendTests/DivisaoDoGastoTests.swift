@@ -111,6 +111,48 @@ struct DivisaoDoGastoTests {
         ])
     }
 
+    /// 10,005 tem sub-centavo: `dividirIgual` arredonda antes de dividir e a
+    /// soma das partes deixa de ser o valor do gasto. Ele vira pendência sem
+    /// zerar o acerto do gasto válido.
+    @Test func subCentavoNoModoIgualViraPendenciaSemZerarOutros() {
+        let valido = gasto("80.00", divisao: DivisaoDoGasto(
+            pagoPor: "ana", modo: .igual,
+            entre: ["ana", "beto"], partes: nil
+        ), titulo: "Passeio")
+        let subCentavo = gasto("10.005", divisao: DivisaoDoGasto(
+            pagoPor: "eu", modo: .igual,
+            entre: ["eu", "ana"], partes: nil
+        ), titulo: "Medição errada")
+
+        let resultado = AcertoDaViagem.montar(participantes: grupo(), gastos: [valido, subCentavo])
+
+        #expect(resultado.aRefazer == [subCentavo])
+        #expect(resultado.saldos == [
+            .init(id: "eu", nome: "Você", saldo: 0),
+            .init(id: "ana", nome: "Ana", saldo: 40),
+            .init(id: "beto", nome: "Beto", saldo: -40),
+        ])
+        #expect(resultado.transferencias == [
+            .init(de: "beto", para: "ana", valor: 40),
+        ])
+    }
+
+    /// Em "valores", as chaves de `partes` precisam ser exatamente os ids de
+    /// `entre`; sobrando ou faltando alguém, o gasto é pendência.
+    @Test func partesDiferentesDeEntreViramPendencia() {
+        let furado = gasto("30.00", divisao: DivisaoDoGasto(
+            pagoPor: "ana", modo: .valores,
+            entre: ["eu", "ana"],
+            partes: ["eu": dec("15.00"), "beto": dec("15.00")]
+        ), titulo: "Táxi")
+
+        let resultado = AcertoDaViagem.montar(participantes: grupo(), gastos: [furado])
+
+        #expect(resultado.aRefazer == [furado])
+        #expect(resultado.saldos.allSatisfy { $0.saldo == 0 })
+        #expect(resultado.transferencias.isEmpty)
+    }
+
     /// O texto do "Compartilhar" usa nomes (não ids), valores em pt-BR e uma
     /// transferência por linha, como combinado na tela de acerto.
     @Test func textoDoCompartilhar() {
@@ -181,6 +223,26 @@ struct DivisaoDoGastoTests {
         #expect((partes["eu"] as? NSNumber)?.decimalValue == dec("10.00"))
         #expect((partes["ana"] as? NSNumber)?.decimalValue == dec("10.00"))
         #expect((partes["beto"] as? NSNumber)?.decimalValue == dec("10.00"))
+    }
+
+    /// O servidor pode serializar `Decimal` como texto. Os valores de
+    /// `partes` são lidos como número ou texto, sem derrubar o gasto inteiro.
+    @Test func partesEmTextoNoJsonSaoLidas() throws {
+        let json = """
+        {
+          "pago_por": "ana",
+          "modo": "valores",
+          "entre": ["eu", "ana"],
+          "partes": {"eu": "10.00", "ana": "20.00"}
+        }
+        """
+
+        let divisao = try JSONDecoder().decode(DivisaoDoGasto.self, from: Data(json.utf8))
+
+        #expect(divisao.partes == [
+            "eu": dec("10.00"),
+            "ana": dec("20.00"),
+        ])
     }
 
     /// No modo "igual" o servidor não aceita nem devolve `partes`; o JSON de
