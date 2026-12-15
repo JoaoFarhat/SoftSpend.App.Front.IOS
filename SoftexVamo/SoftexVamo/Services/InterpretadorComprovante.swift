@@ -510,6 +510,9 @@ nonisolated enum InterpretadorComprovante {
         guard datasCandidatas(em: limpa).isEmpty,
               ruidosDePedacoDeTitulo.allSatisfy({ !normalizada.contains($0) }),
               ruidosDeTitulo.allSatisfy({ !contemSequencia($0, em: palavras) }),
+              // "BAIRRO CENTRO" é endereço, mas "Utilidades do Bairro" é nome de loja:
+              // só a palavra no começo da linha derruba.
+              palavras.first != "bairro",
               semSufixo.count >= 4,
               semSufixo.contains(where: { $0.isLetter }),
               // Ignora linhas majoritariamente numericas (data, CNPJ, cupom).
