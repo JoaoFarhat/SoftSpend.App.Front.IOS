@@ -161,6 +161,25 @@ pelos 8 s comuns — o pedido sai com `timeoutInterval` 90.
 
 ### SyncManager e SyncActor
 
+Spec: `docs/sync-em-partes.md`. Mesma fronteira do Android:
+`Services/SyncManager.swift` (fila e sessão; `SyncManager.kt`),
+`Services/Sync/SyncActor.swift` (motor; `SyncEngine.kt`),
+`Services/Sync/PoliticaDeReenvio.swift` (classificar erro, espera, estado
+do item; `PoliticaDeReenvio.kt`) e `Services/Sync/EnvioDeComprovante.swift`
+(ordem dos ramos da nota; `EnvioDeComprovante.kt`). Regra de espera ou de
+contagem de tentativa nova entra na `PoliticaDeReenvio` (com a linha na
+tabela de `PoliticaDeReenvioTests` e no Android), nunca no motor.
+
+**Sessão**: cada pedido abre uma `SessaoDeSync` (`userId` + época,
+`Services/Sync/SessaoDeSync.swift`). O motor a confere antes de cada chamada
+à API, depois de cada `await` e em toda gravação (`salvar`, com a trava do
+`ControleDeSessao` presa). `AuthService.logout` chama
+`SyncManager.encerrarSessao()` primeiro (costura `encerrarSync`): muda a
+época, cancela a tarefa, apaga pedidos guardados e zera a faixa. Pedido na
+mesma sessão vira volta a mais da tarefa (T9); sessão nova espera a antiga
+terminar. O motor tem fila própria (`entrarNaFila`): nunca dois `sync` ao
+mesmo tempo. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
+
 O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 `pendentesRestantes` na UI. O trabalho pesado roda no `SyncActor`, um
 `@ModelActor` (background) com seu próprio `ModelContext`:
@@ -804,7 +823,12 @@ Spec: `docs/exclusao-de-conta.md`.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
   (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
   `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
-  memória lança `bancoSoEmMemoria`.
+  memória lança `bancoSoEmMemoria`. Cada etapa (`Etapa`: banco, fila,
+  cartões, cópias `.corrompido-*` de cada lista, backups do banco,
+  relatórios) roda mesmo se outra falhar; no fim, qualquer falha vira
+  `FalhaNaLimpeza` com as `etapas` (`removerItem` é a costura de teste). O
+  `retomarLimpezasPendentes` loga como `fault` e, com a sessão fechada,
+  mostra `mensagemLimpezaIncompleta` na tela de entrada.
 - **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
   inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
   `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)
