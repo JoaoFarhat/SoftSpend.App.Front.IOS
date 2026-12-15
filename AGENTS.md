@@ -499,7 +499,7 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
 
-**Moeda do gasto e da viagem (sem tela ainda)**: `GastoCreateRequest`/
+**Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
 (do `GastosDia` do V2) e `CicloCreateRequest`/`CicloUpdateRequest` levam
 `moeda`. O `encode(to:)` dos pedidos de gasto manda as três chaves sempre,
@@ -512,10 +512,51 @@ cotação durante o envio é mudança (`.pending`). Na leitura do servidor
 entram só sem alteração local, como o resto. `createNewGasto` recebe os
 três com padrão `nil` (gasto em reais). `editGasto` recebe
 `moeda: MoedaDoGasto` (`GastosDiaModel.swift`): `.manter` (padrão) deixa e
-reenvia o que o gasto já tem — a tela de hoje não conhece moeda e não pode
-apagar a cotação —, `.reais` limpa os três (`null` no `PUT`) e
+reenvia o que o gasto já tem — quem não conhece moeda não pode apagar a
+cotação; o `RascunhoGasto` sempre manda `.definir` ou `.reais` —, `.reais` limpa os três (`null` no `PUT`) e
 `.definir(moeda:valor:cotacao:)` troca. `createNewCiclo` recebe `moeda` com padrão `"BRL"` e `editCiclo` com padrão
 `nil`, que mantém a moeda atual. Testes em `SoftSpendTests/MoedaSyncTests.swift`.
+
+**Moeda nas telas** (plano "Lançar gasto em outra moeda", regras 1 a 6). A
+conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
+`Decimal`, texto "€ 12,50 a 6,21", última cotação por moeda no
+`UserDefaults`); os textos de tela ficam em `Services/MoedaNaTela.swift`
+(`lerCotacao` com até 6 casas, `textoCotacao`, `avisoCotacao`,
+`textoConversao`).
+
+- Viagem: "Moeda da viagem" no `NewCicloView` (padrão Real,
+  `FormularioViagem.moeda`), enviada no `createNewCiclo`/`editCiclo`. Só
+  escolhe a moeda que vem marcada ao lançar; total e diária ficam em reais.
+- `RascunhoGasto`: `moeda` (padrão: a da viagem do dia), `valorTexto` na
+  moeda escolhida (`valorDigitado`), `cotacaoTexto` e `valor` **em reais**
+  (`valorDigitado × cotacao`, 0 sem cotação; na edição com moeda, valor
+  original e cotação iguais aos guardados, fica o valor em reais guardado —
+  o servidor aceita 1 centavo de diferença na conta). Sobra da diária, teto
+  (`erroValor`) e `valorAntesDaEdicao` usam sempre os reais. `podeSalvar`
+  exige cotação válida fora do Real (`faltaCotacao`); o `salvar` lança
+  `CotacaoFaltando` se chegar sem ela. Salvar manda os três campos
+  (`createNewGasto`) ou `MoedaDoGasto` `.definir`/`.reais` (`editGasto`) e
+  grava a cotação como última usada da moeda.
+- Cotação sugerida: `Network/CotacaoAPI.swift` (`GET /cotacao/{moeda}`,
+  injetada no `init` do rascunho, padrão `NetworkManager.shared`; o
+  `NetworkManager` só aceita código de 3 letras maiúsculas no caminho). A
+  busca começa em `prepararCotacao()` (o `.task` do `ConfirmarGastoView`,
+  nunca no `init`, que roda várias vezes no `State(initialValue:)`) ou em
+  `trocarMoeda`. Cotação digitada (`editarCotacao`) fica fixa: a sugestão
+  que chega depois não a troca. Falha da busca (sem internet, 404, 503):
+  usa a última cotação usada da moeda ou deixa o campo vazio — **nunca**
+  mostra erro nem trava o lançamento.
+- Edição (`init(editando:)`): abre com a moeda, o valor original e a
+  cotação guardados (`origemCotacao == .guardada`) e não busca de novo
+  (regra 4); sem os três juntos, abre em reais. Trocar para Real limpa a
+  cotação e o `editGasto(moeda: .reais)` manda `null` nas três chaves.
+- Tela: símbolo da moeda com menu no campo do valor; linha "Cotação 6,21 ·
+  = R$ 77,63" (toque edita) e o texto "Cotação do Banco Central, sem IOF;
+  ajuste se quiser." `LinhaGasto` (início, via
+  `GastoObservado.textoConversao`) e `DetalheGastoView` mostram o valor em
+  reais e, menor, "€ 12,50 a 6,21".
+- Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
+  `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
 
 ### ComprovanteCrypto
 
@@ -576,7 +617,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   No `.gravado`, depois do `save`, chama `avisar` — o padrão é
   `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
   quando a permissão já foi concedida e nunca abre o pedido do sistema sem
-  tela; fila, duplicata, cartão desligado e recusas não avisam.
+  tela; se ela ainda não foi perguntada, as chaves gravadas nesta verificação
+  são esquecidas para o próximo lançamento com tela poder perguntar e avisar.
+  Fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
   token é `WhenUnlockedThisDeviceOnly`. Sem `user_data`, recusa
@@ -609,13 +652,18 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   lido por `recarregarFila` no `task(id: hoje)`) e folha
   `Scenes/ComprasSemViagemView.swift`: cada item mostra estabelecimento,
   valor, cartão e data, com "Lançar em …" (destino por
-  `RegistroApplePay.viagemEDia` — a folha puxa os ciclos num fetch só por
-  render, via `ciclosVivos`, e filtra em memória — `allCiclos` pode ainda
-  não ter carregado) e "Descartar" (pede `.confirmationDialog` com
-  `presenting:` — a compra some para sempre). Sem viagem para a data,
-  só "Descartar" e o texto "Crie a viagem desta data para lançar". `lancar`
-  só grava se o `id` ainda estiver na fila (toque duplo vira no-op), tira o
-  item da fila depois do `save` e grava `criadoEm = recebidaEm`.
+  `RegistroApplePay.destinosDaFila` — função pura que recebe a busca; a folha
+  passa `CiclosLocais.vivosOuErro` num fetch só por render e filtra em
+  memória, porque `allCiclos` pode ainda não ter carregado) e "Descartar"
+  (pede `.confirmationDialog` com `presenting:` — a compra some para sempre).
+  Erro ao ler as viagens não vira lista vazia: a folha mostra no topo "Não
+  foi possível ler suas viagens agora. Tente de novo." e nenhum cartão mostra
+  "Lançar em …" nem "Crie a viagem desta data para lançar". Sem viagem para
+  a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
+  para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
+  duplo vira no-op), tira o item da fila depois do `save` e grava
+  `criadoEm = recebidaEm`. O `CiclosLocais.vivos` segue trocando falha por
+  lista vazia para o registro do Apple Pay guardar a compra na fila.
 - `Scenes/ComoLigarApplePayView.swift` — tela de ajuda na seção Preferências
   de `PerfilView` (linha "Apple Pay (atalho)"); a automação é criada pelo
   usuário no app Atalhos (a Apple não permite criar pelo app). O passo a
@@ -775,7 +823,12 @@ Spec: `docs/exclusao-de-conta.md`.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
   (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
   `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
-  memória lança `bancoSoEmMemoria`.
+  memória lança `bancoSoEmMemoria`. Cada etapa (`Etapa`: banco, fila,
+  cartões, cópias `.corrompido-*` de cada lista, backups do banco,
+  relatórios) roda mesmo se outra falhar; no fim, qualquer falha vira
+  `FalhaNaLimpeza` com as `etapas` (`removerItem` é a costura de teste). O
+  `retomarLimpezasPendentes` loga como `fault` e, com a sessão fechada,
+  mostra `mensagemLimpezaIncompleta` na tela de entrada.
 - **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
   inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
   `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)

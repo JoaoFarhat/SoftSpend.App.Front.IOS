@@ -362,7 +362,12 @@ final class AuthService: ObservableObject {
                 try apagarDadosLocais(userId)
                 limpezasPendentes.remover(userId)
             } catch {
-                Self.logger.error("Limpeza da conta excluída não terminou; tenta de novo depois: \(error.localizedDescription, privacy: .public)")
+                // Dado de conta excluída ficou no aparelho: erro crítico no
+                // log e, com a sessão fechada, a tela de entrada avisa.
+                Self.logger.fault("Limpeza da conta excluída não terminou; tenta de novo depois: \(error.localizedDescription, privacy: .public)")
+                if error is ApagarDadosLocais.FalhaNaLimpeza, !isAuthenticated {
+                    errorMessage = ApagarDadosLocais.mensagemLimpezaIncompleta
+                }
             }
         }
     }
@@ -403,6 +408,8 @@ final class AuthService: ObservableObject {
     }
 
     private func encerrarSessao(revogandoNoServidor: Bool, sessaoRecusada: Bool) {
+        // O sync da conta para antes de qualquer limpeza, para não regravar
+        // o que está sendo apagado.
         encerrarSync()
         // Lido antes de apagar `currentUser` e o `user_data`.
         let userIdQueSai = currentUser?.id ?? UsuarioSalvo.id()
