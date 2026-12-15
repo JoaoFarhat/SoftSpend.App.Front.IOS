@@ -150,16 +150,23 @@ struct PoliticaDeReenvioTests {
         let c = UUID()
         var contador = PoliticaDeReenvio.ContadorDeServidorFora()
 
-        #expect(!contador.registrarFalha(transporte, no: .item(a)))
+        // O retorno de `registrarFalha` (mutating) vai para um `let` antes do
+        // `#expect`: o macro não aceita chamada mutating direto na expressão.
+        let primeira = contador.registrarFalha(transporte, no: .item(a))
+        #expect(!primeira)
         #expect(contador.seguidas == 1)
-        #expect(!contador.registrarFalha(conteudo, no: .item(b)))
+        let recusa = contador.registrarFalha(conteudo, no: .item(b))
+        #expect(!recusa)
         #expect(contador.seguidas == 1)
         // Repetir o mesmo item não aumenta a sequência.
-        #expect(!contador.registrarFalha(transporte, no: .item(a)))
+        let repetida = contador.registrarFalha(transporte, no: .item(a))
+        #expect(!repetida)
         #expect(contador.seguidas == 1)
-        #expect(!contador.registrarFalha(transporte, no: .item(b)))
+        let segunda = contador.registrarFalha(transporte, no: .item(b))
+        #expect(!segunda)
         #expect(contador.seguidas == 2)
-        #expect(contador.registrarFalha(indisponivel, no: .item(c)))
+        let terceira = contador.registrarFalha(indisponivel, no: .item(c))
+        #expect(terceira)
         #expect(contador.seguidas == 3)
         #expect(contador.servidorFora)
 
@@ -167,7 +174,8 @@ struct PoliticaDeReenvioTests {
         #expect(contador.seguidas == 0)
         #expect(!contador.servidorFora)
         // Depois do sucesso, o mesmo item volta a contar em uma sequência nova.
-        #expect(!contador.registrarFalha(transporte, no: .item(a)))
+        let nova = contador.registrarFalha(transporte, no: .item(a))
+        #expect(!nova)
         #expect(contador.seguidas == 1)
     }
 
@@ -177,9 +185,11 @@ struct PoliticaDeReenvioTests {
         var contador = PoliticaDeReenvio.ContadorDeServidorFora()
         let lote = PoliticaDeReenvio.AlvoDoEnvio.loteDias(cicloId: 10, ids: [UUID(), UUID(), UUID()])
 
-        #expect(!contador.registrarFalha(URLError(.timedOut), no: lote))
+        let primeira = contador.registrarFalha(URLError(.timedOut), no: lote)
+        #expect(!primeira)
         #expect(contador.seguidas == 1)
-        #expect(!contador.registrarFalha(URLError(.timedOut), no: lote))
+        let repetida = contador.registrarFalha(URLError(.timedOut), no: lote)
+        #expect(!repetida)
         #expect(contador.seguidas == 1)
     }
 
