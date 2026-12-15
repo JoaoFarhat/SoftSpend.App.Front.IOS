@@ -161,6 +161,25 @@ pelos 8 s comuns — o pedido sai com `timeoutInterval` 90.
 
 ### SyncManager e SyncActor
 
+Spec: `docs/sync-em-partes.md`. Mesma fronteira do Android:
+`Services/SyncManager.swift` (fila e sessão; `SyncManager.kt`),
+`Services/Sync/SyncActor.swift` (motor; `SyncEngine.kt`),
+`Services/Sync/PoliticaDeReenvio.swift` (classificar erro, espera, estado
+do item; `PoliticaDeReenvio.kt`) e `Services/Sync/EnvioDeComprovante.swift`
+(ordem dos ramos da nota; `EnvioDeComprovante.kt`). Regra de espera ou de
+contagem de tentativa nova entra na `PoliticaDeReenvio` (com a linha na
+tabela de `PoliticaDeReenvioTests` e no Android), nunca no motor.
+
+**Sessão**: cada pedido abre uma `SessaoDeSync` (`userId` + época,
+`Services/Sync/SessaoDeSync.swift`). O motor a confere antes de cada chamada
+à API, depois de cada `await` e em toda gravação (`salvar`, com a trava do
+`ControleDeSessao` presa). `AuthService.logout` chama
+`SyncManager.encerrarSessao()` primeiro (costura `encerrarSync`): muda a
+época, cancela a tarefa, apaga pedidos guardados e zera a faixa. Pedido na
+mesma sessão vira volta a mais da tarefa (T9); sessão nova espera a antiga
+terminar. O motor tem fila própria (`entrarNaFila`): nunca dois `sync` ao
+mesmo tempo. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
+
 O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 `pendentesRestantes` na UI. O trabalho pesado roda no `SyncActor`, um
 `@ModelActor` (background) com seu próprio `ModelContext`:
