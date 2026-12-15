@@ -46,7 +46,7 @@ struct CasosDeBordaDecimaisEDatasTests {
     }
 
     private func abrirBanco(em url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: SoftSpendSchemaV2.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV3.self)
         let config = ModelConfiguration("borda-decimais", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
@@ -134,7 +134,7 @@ struct CasosDeBordaDecimaisEDatasTests {
             let ciclo = CicloSoftex(userId: "u1", valor_total: dec("99999999.99"), gasto_total: 0,
                                     periodo: "21/07 - 21/07", diaria: dec("99999999.99"), titulo: "Limites")
             ctx.insert(ciclo)
-            let dia = DiaSoftex(data: .now, saldo: dec("99999999.99"))
+            let dia = DiaSoftex(dia: DiaCivil(instante: .now, fuso: .current), saldo: dec("99999999.99"))
             dia.ciclo = ciclo
             ctx.insert(dia)
             for item in valores {
