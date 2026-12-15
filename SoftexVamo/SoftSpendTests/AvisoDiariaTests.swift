@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import UserNotifications
 @testable import SoftSpend
 
 @MainActor
@@ -63,6 +64,17 @@ struct AvisoDiariaTests {
     @Test func diariaZeroNaoAvisa() {
         #expect(AvisoDiaria.avaliar(gastoHoje: dec("100"), diaria: 0, jaAvisados: [], cicloId: cicloA, hoje: hoje).isEmpty)
         #expect(AvisoDiaria.avaliar(gastoHoje: 0, diaria: 0, jaAvisados: [], cicloId: cicloA, hoje: hoje).isEmpty)
+    }
+
+    @Test func decidirCobreOsTresStatusNosDoisValoresDePodePedirPermissao() {
+        #expect(AvisoDiaria.decidir(status: .authorized, podePedirPermissao: true) == .agendar)
+        #expect(AvisoDiaria.decidir(status: .authorized, podePedirPermissao: false) == .agendar)
+
+        #expect(AvisoDiaria.decidir(status: .denied, podePedirPermissao: true) == .naoAgendar)
+        #expect(AvisoDiaria.decidir(status: .denied, podePedirPermissao: false) == .naoAgendar)
+
+        #expect(AvisoDiaria.decidir(status: .notDetermined, podePedirPermissao: true) == .pedirAntes)
+        #expect(AvisoDiaria.decidir(status: .notDetermined, podePedirPermissao: false) == .naoAgendar)
     }
 
     @Test func chaves() {

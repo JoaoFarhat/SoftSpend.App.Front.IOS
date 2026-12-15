@@ -28,6 +28,35 @@ enum AvisoDiaria: Equatable {
 
     private static let logger = Logger(subsystem: "br.com.softspend", category: "AvisoDiaria")
 
+    /// O que fazer depois de ler a permissão de notificação do aparelho.
+    nonisolated enum DecisaoAgendamento: Equatable, Sendable {
+        /// A permissão já permite mostrar o aviso.
+        case agendar
+        /// Ainda não foi perguntada e este fluxo pode abrir o pedido do sistema.
+        case pedirAntes
+        /// Negada, ou ainda não perguntada num fluxo sem tela para perguntar.
+        case naoAgendar
+    }
+
+    /// Decisão pura da permissão. `podePedirPermissao == false` é o caminho
+    /// das automações (como o Apple Pay): sem tela, uma permissão nunca
+    /// perguntada não vira pedido do sistema — e o aviso não é agendado.
+    nonisolated static func decidir(status: UNAuthorizationStatus,
+                                    podePedirPermissao: Bool) -> DecisaoAgendamento {
+        switch status {
+        case .notDetermined:
+            return podePedirPermissao ? .pedirAntes : .naoAgendar
+        case .denied:
+            return .naoAgendar
+        case .authorized, .provisional, .ephemeral:
+            return .agendar
+        @unknown default:
+            // Como antes: qualquer permissão não-negada passa; uma futura
+            // limitada continua podendo mostrar o que o sistema permitir.
+            return .agendar
+        }
+    }
+
     // MARK: Regra
 
     /// Avisos que o gasto de hoje pede e que ainda não foram dados hoje nesta
@@ -120,9 +149,12 @@ enum AvisoDiaria: Equatable {
     /// e agenda os avisos que faltam. Não faz nada com a preferência desligada.
     /// `hoje` é o instante de agora; o `calendario` (fuso de quem chama, sem
     /// padrão) acha a data de hoje.
+    /// `podePedirPermissao == false` nunca abre o pedido do sistema (automação
+    /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai.
     @MainActor
     static func verificar(ciclo: CicloSoftex, hoje: Date, calendario: Calendar,
-                          defaults: UserDefaults = .standard) {
+                          defaults: UserDefaults = .standard,
+                          podePedirPermissao: Bool = true) {
         guard ativos(em: defaults) else { return }
         let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
         guard case .durante = resumo.estado else { return }
@@ -140,20 +172,27 @@ enum AvisoDiaria: Equatable {
         let diaria = resumo.diaria
         Task {
             for aviso in enviar {
-                await agendar(aviso, cidade: cidade, diaria: diaria)
+                await agendar(aviso, cidade: cidade, diaria: diaria,
+                              podePedirPermissao: podePedirPermissao)
             }
         }
     }
 
-    /// Mostra a notificação na hora. Pede a permissão na primeira vez.
-    static func agendar(_ aviso: AvisoDiaria, cidade: String, diaria: Decimal) async {
+    /// Mostra a notificação na hora. Pede a permissão na primeira vez, a menos
+    /// que `podePedirPermissao` seja `false` (o fluxo veio de uma automação sem
+    /// tela): neste caso, `.notDetermined` não pede nem agenda.
+    static func agendar(_ aviso: AvisoDiaria, cidade: String, diaria: Decimal,
+                        podePedirPermissao: Bool = true) async {
         let central = UNUserNotificationCenter.current()
         let status = await central.notificationSettings().authorizationStatus
-        if status == .notDetermined {
+        switch decidir(status: status, podePedirPermissao: podePedirPermissao) {
+        case .naoAgendar:
+            return
+        case .pedirAntes:
             let permitiu = (try? await central.requestAuthorization(options: [.alert, .sound])) ?? false
             guard permitiu else { return }
-        } else if status == .denied {
-            return
+        case .agendar:
+            break
         }
 
         // A chave do bloqueio mora no App Group (`BloqueioSalvo`).

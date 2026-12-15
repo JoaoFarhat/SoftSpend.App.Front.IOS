@@ -155,6 +155,8 @@ final class ImportarFaturaViewModel: ObservableObject {
     private var tipoArquivo: ArquivoFatura.Tipo = .pdf
     private var gastosCriados = 0
     private var gastosFalharam = 0
+    private var vinculosNaoDesfeitos = 0
+    private var confirmacoesNaoEnviadas = 0
     /// O fechamento do sync do "Importar" liga este marcador: `false`
     /// quando a espera com teto volta quer dizer que o teto venceu.
     private var syncDoImportTerminou = false
@@ -464,6 +466,8 @@ final class ImportarFaturaViewModel: ObservableObject {
         envio.compras = compras.filter { $0.dia != nil }.map(\.compra)
         gastosCriados = 0
         gastosFalharam = 0
+        vinculosNaoDesfeitos = 0
+        confirmacoesNaoEnviadas = 0
         do {
             var detalhe = try await api.gravarFatura(envio)
             for item in compras where item.marcada && ehFaltam(item) {
@@ -489,7 +493,11 @@ final class ImportarFaturaViewModel: ObservableObject {
             }
             aplicarMatches(detalhe)
             await resolverVinculos(detalhe)
-            try? contexto?.save()
+            do {
+                try contexto?.save()
+            } catch {
+                logger.error("Falha ao gravar os selos da fatura: \(error.localizedDescription, privacy: .public)")
+            }
             resumoImportacao = resumo()
             etapa = .pronto
         } catch {
@@ -519,14 +527,24 @@ final class ImportarFaturaViewModel: ObservableObject {
                   }),
                   let matchId = transacao.openFinanceMatch?.id else { continue }
             if item.desvinculada {
-                if (try? await api.removerMatchFatura(matchId: matchId)) != nil,
-                   let gasto = gastoLocal(backendId: matchPrevia.gastoId) {
-                    gasto.limparOpenFinanceMatch()
+                do {
+                    _ = try await api.removerMatchFatura(matchId: matchId)
+                    if let gasto = gastoLocal(backendId: matchPrevia.gastoId) {
+                        gasto.limparOpenFinanceMatch()
+                    }
+                } catch {
+                    vinculosNaoDesfeitos += 1
+                    logger.error("Vínculo da fatura não desfeito: \(error.localizedDescription, privacy: .public)")
                 }
             } else if item.confirmada {
-                if let match = try? await api.confirmarMatchFatura(matchId: matchId),
-                   let gasto = gastoLocal(backendId: match.gastoId) {
-                    gasto.aplicarOpenFinanceStatus(match.status, match: match)
+                do {
+                    let match = try await api.confirmarMatchFatura(matchId: matchId)
+                    if let gasto = gastoLocal(backendId: match.gastoId) {
+                        gasto.aplicarOpenFinanceStatus(match.status, match: match)
+                    }
+                } catch {
+                    confirmacoesNaoEnviadas += 1
+                    logger.error("Confirmação do vínculo da fatura não enviada: \(error.localizedDescription, privacy: .public)")
                 }
             }
         }
@@ -561,6 +579,12 @@ final class ImportarFaturaViewModel: ObservableObject {
         }
         if gastosFalharam > 0 {
             partes.append("\(gastosFalharam) \(gastosFalharam == 1 ? "gasto não foi criado" : "gastos não foram criados")")
+        }
+        if vinculosNaoDesfeitos > 0 {
+            partes.append("\(vinculosNaoDesfeitos) \(vinculosNaoDesfeitos == 1 ? "vínculo não foi desfeito no servidor" : "vínculos não foram desfeitos no servidor")")
+        }
+        if confirmacoesNaoEnviadas > 0 {
+            partes.append("\(confirmacoesNaoEnviadas) \(confirmacoesNaoEnviadas == 1 ? "confirmação não chegou ao servidor" : "confirmações não chegaram ao servidor")")
         }
         let vinculadas = jaLancadas.count
         if vinculadas > 0 {
