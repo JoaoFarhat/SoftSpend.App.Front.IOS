@@ -71,7 +71,7 @@ struct RegistroApplePayTests {
 
     func registrar(_ valor: String = "12,34", _ estabelecimento: String = "Padaria",
                    cartao: String? = nil, userId: String? = "u1",
-                   avisar: @MainActor (CicloSoftex, Date) -> Void = { _, _ in }) throws -> ResultadoRegistro {
+                   avisar: @escaping @MainActor (CicloSoftex, Date) -> Void = { _, _ in }) throws -> ResultadoRegistro {
         try RegistroApplePay.registrar(valor: valor, estabelecimento: estabelecimento,
                                        cartao: cartao, userId: userId, em: ctx,
                                        fila: fila, cartoes: cartoes,
