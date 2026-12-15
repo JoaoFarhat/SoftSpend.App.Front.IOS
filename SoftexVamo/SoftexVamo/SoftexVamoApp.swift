@@ -103,6 +103,13 @@ struct SoftexVamoApp: App {
             // volta à frente; segundo plano = saída (conta os 30 s).
             .onChange(of: scenePhase, initial: true) { _, fase in
                 bloqueio.mudouFase(fase)
+                // Conta excluída cuja limpeza local não terminou (banco
+                // ocupado, arquivo travado): tenta de novo a cada vez que o
+                // app fica ativo, até concluir (docs/exclusao-de-conta.md).
+                // Sem marcador o custo é uma leitura do UserDefaults.
+                if fase == .active {
+                    authService.retomarLimpezasPendentes()
+                }
             }
         }
         .modelContainer(modelContainer)

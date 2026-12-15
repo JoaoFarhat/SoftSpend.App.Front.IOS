@@ -3,21 +3,38 @@
 //  SoftexVamo
 //
 //  Limpeza local ao excluir a conta (docs/publicacao.md §2, "Exclusão de
-//  conta pelo app"): depois do DELETE /auth/conta dar certo, o aparelho não
-//  pode continuar guardando os dados dela.
+//  conta pelo app", e docs/exclusao-de-conta.md): depois que a conta deixa
+//  de existir no servidor, o aparelho não pode continuar guardando os dados
+//  dela.
 //
 
 import Foundation
 import SwiftData
 
+/// Por que a limpeza não terminou. Qualquer erro deixa o marcador de
+/// `LimpezasDeContaPendentes` no lugar e a próxima abertura tenta de novo.
+nonisolated enum ErroApagarDadosLocais: Error, Equatable {
+    /// O banco abriu só em memória (sem espaço no iPhone): apagar ali não
+    /// tira nada do arquivo de verdade.
+    case bancoSoEmMemoria
+    /// Depois do `save`, ainda há registro do usuário nesta entidade.
+    case sobrouDado(String)
+}
+
 /// Apaga **todos** os dados locais de um `userId`. Chamado pelo
-/// `AuthService.deleteAccount` só depois do `DELETE /auth/conta` dar certo —
-/// falhou no servidor, nada local sai.
+/// `AuthService` só com a conta confirmada como excluída
+/// (`LimpezasDeContaPendentes.Estado.confirmada`) — e de novo a cada
+/// abertura, até terminar.
+///
+/// **Idempotente**: rodar de novo depois de uma falha no meio só apaga o
+/// que sobrou; rodar sem nada para apagar não faz nada e não falha.
 ///
 /// Os dados dos outros usuários do aparelho ficam intocados: cada usuário só
 /// vê os próprios dados (filtro por `userId`), então a limpeza é por usuário,
-/// nunca um `delete(model:)` geral. A exceção são as cópias de quarentena
-/// (`.corrompido-*` e `softspend-backup-*`), que não dão para separar.
+/// nunca um `delete(model:)` geral. A exceção são os relatórios exportados na
+/// pasta temporária, que não levam o `userId` no nome (saem todos: o servidor
+/// gera de novo), e as cópias de quarentena (`.corrompido-*` e
+/// `softspend-backup-*`), que não dão para separar.
 ///
 /// Como a conta já não existe no servidor, não há o que sincronizar: os itens
 /// são apagados localmente mesmo marcados `.pending`/`deletadoEm` — o sync
@@ -30,12 +47,15 @@ enum ApagarDadosLocais {
     /// Uma parte da limpeza que não saiu. Sobrar qualquer uma delas é dado da
     /// conta excluída ficando no aparelho — por isso é erro, não só log.
     nonisolated enum Etapa: String, Sendable, CaseIterable {
-        /// Viagens, dias, gastos, notas, Open Finance e `UserModel` (SwiftData).
+        /// Viagens, dias, gastos, notas, Open Finance e `UserModel` (SwiftData),
+        /// mais a conferência de que nada do usuário sobrou.
         case bancoLocal
         /// Compras do Apple Pay que aguardavam viagem (`compras-apple-pay.json`).
         case filaDeCompras
         /// Cartões do Apple Pay (`cartoes-apple-pay.json`).
         case cartoesApplePay
+        /// Relatórios exportados (`relatorio_*`) na pasta temporária.
+        case relatoriosExportados
         /// Cópias `.corrompido-*` da fila de compras.
         case copiasCorrompidasDaFila
         /// Cópias `.corrompido-*` da lista de cartões.
@@ -58,11 +78,6 @@ enum ApagarDadosLocais {
         }
     }
 
-    /// Frase que a tela de entrada mostra quando a conta saiu do servidor
-    /// mas a limpeza local não terminou (`AuthService.deleteAccount`).
-    static let mensagemLimpezaIncompleta =
-        "Sua conta foi excluída, mas alguns dados não puderam ser apagados deste iPhone. Para apagar tudo, remova o app do iPhone."
-
     /// Tira do aparelho tudo que é do `userId`:
     ///
     /// - do `contexto`: os `CicloSoftex` (a cascata leva dias, gastos e os
@@ -71,6 +86,7 @@ enum ApagarDadosLocais {
     ///   dele já gravado também é da conta) e o `UserModel` dela;
     /// - o resumo do widget no App Group (`PainelHoje`);
     /// - os itens dela na fila de compras e na lista de cartões do Apple Pay;
+    /// - os relatórios exportados (`relatorio_*`) na pasta temporária;
     /// - **todas** as cópias `.corrompido-*` desses dois arquivos — depois
     ///   de tirar os itens, porque ler um arquivo corrompido o põe em
     ///   quarentena e cria mais uma cópia;
@@ -82,16 +98,21 @@ enum ApagarDadosLocais {
     /// excluída: saem inteiros. Só servem para recuperação manual, e o que
     /// já estava sincronizado das outras contas volta do servidor.
     ///
+    /// Depois do `save`, confere que nada do usuário ficou no banco (sobra é
+    /// falha da etapa do banco).
+    ///
     /// Cada etapa roda mesmo que uma anterior falhe (tirar o máximo
     /// possível); dentro das etapas de quarentena, uma cópia ou backup que
     /// não sai também não impede os próximos — `QuarentenaArquivo` lança o
     /// primeiro erro depois de tentar todos. No fim, se alguma etapa falhou,
-    /// lança `FalhaNaLimpeza` com todas. `removerItem` é a costura de teste
-    /// da remoção de arquivo (cópias e backups).
+    /// lança `FalhaNaLimpeza` com todas; o chamador mantém o marcador e tenta
+    /// de novo na próxima abertura. `removerItem` é a costura de teste da
+    /// remoção de arquivo (relatórios, cópias e backups).
     static func apagar(userId: String, contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
                        cartoes: CartoesApplePay = .shared,
                        defaults: UserDefaults = PainelHojeApp.userDefaults,
+                       pastaTemporaria: URL = FileManager.default.temporaryDirectory,
                        pastaDoBanco: URL = BancoLocal.pastaDoBanco,
                        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
         var falhas: [(etapa: Etapa, erro: Error)] = []
@@ -107,6 +128,11 @@ enum ApagarDadosLocais {
         PainelHojeApp.apagar(defaults: defaults)
         etapa(.filaDeCompras) { try fila.removerTodos(userId: userId) }
         etapa(.cartoesApplePay) { try cartoes.removerTodos(userId: userId) }
+        etapa(.relatoriosExportados) {
+            try QuarentenaArquivo.apagarItens(em: pastaTemporaria,
+                                              comPrefixo: CiclosViewModel.prefixoArquivoExportacao,
+                                              removerItem: removerItem)
+        }
         etapa(.copiasCorrompidasDaFila) {
             try QuarentenaArquivo.apagarTodas(de: fila.arquivo, removerItem: removerItem)
         }
@@ -156,5 +182,31 @@ enum ApagarDadosLocais {
         }
 
         try contexto.save()
+        try conferirQueNadaSobrou(userId: userId, contexto: contexto)
+    }
+
+    /// Conta, depois do `save`, o que ainda é do `userId` em cada entidade
+    /// filtrável por ele. Dias e gastos saem pela cascata do ciclo.
+    static func conferirQueNadaSobrou(userId: String, contexto: ModelContext) throws {
+        if try contexto.fetchCount(FetchDescriptor<CicloSoftex>(
+            predicate: #Predicate { $0.userId == userId })) > 0 {
+            throw ErroApagarDadosLocais.sobrouDado("CicloSoftex")
+        }
+        if try contexto.fetchCount(FetchDescriptor<TransacaoCartao>(
+            predicate: #Predicate { $0.userId == userId })) > 0 {
+            throw ErroApagarDadosLocais.sobrouDado("TransacaoCartao")
+        }
+        if try contexto.fetchCount(FetchDescriptor<FaturaCartao>(
+            predicate: #Predicate { $0.userId == userId })) > 0 {
+            throw ErroApagarDadosLocais.sobrouDado("FaturaCartao")
+        }
+        if try contexto.fetchCount(FetchDescriptor<CartaoOpenFinance>(
+            predicate: #Predicate { $0.userId == userId })) > 0 {
+            throw ErroApagarDadosLocais.sobrouDado("CartaoOpenFinance")
+        }
+        if try contexto.fetchCount(FetchDescriptor<UserModel>(
+            predicate: #Predicate { $0.id == userId })) > 0 {
+            throw ErroApagarDadosLocais.sobrouDado("UserModel")
+        }
     }
 }

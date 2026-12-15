@@ -414,7 +414,7 @@ struct BloqueioDoAppTests {
     }
 
     @Test func sairDaContaDesligaOBloqueio() {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var desligou = 0
         auth.desligarBloqueio = { desligou += 1 }
         auth.apagarTokensDoKeychain = {}

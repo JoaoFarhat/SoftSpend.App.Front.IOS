@@ -33,16 +33,18 @@ nonisolated enum BancoLocal {
 
     static let avisoSemEspaco = "Sem espaço no iPhone; libere espaço e abra de novo"
 
-    private static let logger = Logger(subsystem: "br.com.softspend", category: "BancoLocal")
-
-    /// Começo do nome das pastas de quarentena
-    /// (`softspend-backup-<yyyyMMdd-HHmmss>[-<uuid8>]`).
+    /// Começo do nome das pastas de quarentena do banco, em `Application
+    /// Support` (`softspend-backup-<yyyyMMdd-HHmmss>[-<uuid8>]`). A quarentena
+    /// nunca apaga; a única exceção é a exclusão de conta confirmada
+    /// (`ApagarDadosLocais`, docs/exclusao-de-conta.md).
     static let prefixoBackup = "softspend-backup-"
 
-    /// Onde o banco e as pastas de quarentena moram (`Application Support`).
+    /// Onde ficam o banco e as pastas de quarentena.
     static var pastaDoBanco: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     }
+
+    private static let logger = Logger(subsystem: "br.com.softspend", category: "BancoLocal")
 
     /// Apaga todas as pastas `softspend-backup-*` de `pasta` — chamado só na
     /// exclusão de conta (`ApagarDadosLocais`): a cópia do banco em quarentena

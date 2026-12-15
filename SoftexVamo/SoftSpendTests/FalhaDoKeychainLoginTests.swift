@@ -330,7 +330,7 @@ struct FalhaDoKeychainLoginTests {
         _ = try await rede.fetchFeatures()
         try #require(rede.parDeTokensPendente != nil)
 
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var revogadas: [String] = []
         // As costuras de produção: a leitura pendente-primeiro e o descarte
         // do par do manager — se o logout descartasse antes de ler, o
@@ -348,7 +348,7 @@ struct FalhaDoKeychainLoginTests {
 
     @MainActor
     @Test func logoutEDeleteAccountDescartamTokensEmMemoria() async {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var descartadas = 0
         auth.descartarTokensEmMemoria = { descartadas += 1 }
         auth.apagarTokensDoKeychain = {}
@@ -371,7 +371,7 @@ struct FalhaDoKeychainLoginTests {
 
     @MainActor
     @Test func logoutApagaResumoDoWidgetEmTodaSaida() async {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var apagadas = 0
         auth.apagarResumoDoWidget = { apagadas += 1 }
         auth.descartarTokensEmMemoria = {}
@@ -428,7 +428,7 @@ struct FalhaDoKeychainLoginTests {
     /// arquiteto — antes a tela aparecia sem explicação).
     @MainActor
     @Test func logoutPorLoginIlegivelDeixaAMensagemNaTelaDeEntrada() {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         auth.apagarTokensDoKeychain = {}
         auth.lerRefreshTokenParaRevogar = { nil }
         auth.descartarTokensEmMemoria = {}
@@ -461,7 +461,7 @@ struct FalhaDoKeychainLoginTests {
 
     @MainActor
     @Test func loginComGravacaoRecusadaFechaOAcesso() async {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var apagadas = 0
         var revogadas: [String] = []
         auth.entrarNoServidor = { _ in respostaAuth }
@@ -485,7 +485,7 @@ struct FalhaDoKeychainLoginTests {
     /// Idem para o cadastro, com a mensagem própria (§1.2 e §4.7).
     @MainActor
     @Test func cadastroComGravacaoRecusadaFechaOAcessoComMensagemPropria() async {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var apagadas = 0
         var revogadas: [String] = []
         auth.registrarNoServidor = { _ in respostaAuth }
