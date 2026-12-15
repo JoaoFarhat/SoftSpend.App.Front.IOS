@@ -29,14 +29,14 @@ nonisolated enum LembreteFimDoDia {
         let resumo = ResumoViagem(ciclo: ciclo, hoje: agora, calendario: calendario)
         guard case .durante = resumo.estado else { return [] }
 
-        var diasComGasto = Set<Date>()
+        var diasComGasto = Set<DiaCivil>()
         for dia in ciclo.dias ?? [] where dia.deletadoEm == nil {
             if dia.gastos.contains(where: { $0.deletadoEm == nil }) {
-                diasComGasto.insert(calendario.startOfDay(for: dia.data))
+                diasComGasto.insert(dia.diaCivil)
             }
         }
 
-        let hoje = calendario.startOfDay(for: agora)
+        let hoje = DiaCivil(instante: agora, fuso: calendario.timeZone)
         let cidade = nomeCidade(ciclo.titulo)
         let titulo = "Você não lançou nada hoje em \(cidade)"
         let corpo = "Lance agora para a diária e o relatório ficarem certos."
@@ -50,11 +50,11 @@ nonisolated enum LembreteFimDoDia {
                 continue
             }
 
-            var quando = calendario.dateComponents([.year, .month, .day], from: dia.data)
+            var quando = DateComponents(year: dia.data.ano, month: dia.data.mes, day: dia.data.dia)
             quando.hour = hora
             quando.minute = 0
             lembretes.append(LembretePlanejado(
-                id: "lembrete-\(ciclo.id.uuidString)-\(dataGregoriana(de: dia.data, calendario: calendario))",
+                id: "lembrete-\(ciclo.id.uuidString)-\(dia.data.texto)",
                 quando: quando,
                 titulo: titulo,
                 corpo: corpo
