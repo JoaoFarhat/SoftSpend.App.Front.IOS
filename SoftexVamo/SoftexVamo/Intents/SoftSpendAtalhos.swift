@@ -7,9 +7,8 @@
 
 import AppIntents
 
-/// Faz a ação "Registrar gasto" aparecer no app Atalhos e na Siri sem o
-/// usuário montar nada. A Apple exige o nome do app (`\(.applicationName)`)
-/// em toda frase.
+/// Faz as ações aparecerem no app Atalhos e na Siri sem o usuário montar
+/// nada. A Apple exige o nome do app (`\(.applicationName)`) em toda frase.
 nonisolated struct SoftSpendAtalhos: AppShortcutsProvider {
     @AppShortcutsBuilder
     static var appShortcuts: [AppShortcut] {
@@ -22,6 +21,16 @@ nonisolated struct SoftSpendAtalhos: AppShortcutsProvider {
             ],
             shortTitle: "Registrar gasto",
             systemImageName: "creditcard"
+        )
+        AppShortcut(
+            intent: QuantoPossoGastarIntent(),
+            phrases: [
+                "Quanto posso gastar hoje no \(.applicationName)",
+                "Quanto sobra da diária no \(.applicationName)",
+                "Saldo de hoje no \(.applicationName)",
+            ],
+            shortTitle: "Quanto posso gastar",
+            systemImageName: "banknote"
         )
     }
 }

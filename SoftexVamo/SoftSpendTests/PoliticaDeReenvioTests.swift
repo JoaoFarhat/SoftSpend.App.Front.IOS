@@ -125,6 +125,74 @@ struct PoliticaDeReenvioTests {
         #expect(PoliticaDeReenvio.deveTentar(futuro, agora: agora, forcar: true))
     }
 
+    // MARK: Freio "servidor fora" (P3)
+
+    @Test func classificaTransporteE5xxComoFalhaDeServidorFora() {
+        #expect(PoliticaDeReenvio.ehFalhaDeServidorOuTransporte(URLError(.timedOut)))
+        #expect(PoliticaDeReenvio.ehFalhaDeServidorOuTransporte(URLError(.notConnectedToInternet)))
+        #expect(PoliticaDeReenvio.ehFalhaDeServidorOuTransporte(
+            APIError.serverError(message: "Indisponível", requestId: "r1", statusCode: 503)))
+        #expect(!PoliticaDeReenvio.ehFalhaDeServidorOuTransporte(
+            APIError.serverError(message: "Conteúdo recusado", requestId: "r1", statusCode: 422)))
+        #expect(!PoliticaDeReenvio.ehFalhaDeServidorOuTransporte(
+            APIError.serverError(message: "Não encontrado", requestId: "r1", statusCode: 404)))
+        #expect(!PoliticaDeReenvio.ehFalhaDeServidorOuTransporte(APIError.unknown))
+    }
+
+    /// Transporte/5xx contam só uma vez por item; sucesso zera; 4xx não conta
+    /// nem zera. Na terceira falha seguida de itens diferentes, o contador acusa.
+    @Test func contadorDeServidorForaContaItensDiferentes() {
+        let transporte = URLError(.timedOut)
+        let indisponivel = APIError.serverError(message: "Indisponível", requestId: "r1", statusCode: 503)
+        let conteudo = APIError.serverError(message: "Conteúdo recusado", requestId: "r1", statusCode: 422)
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        var contador = PoliticaDeReenvio.ContadorDeServidorFora()
+
+        // O retorno de `registrarFalha` (mutating) vai para um `let` antes do
+        // `#expect`: o macro não aceita chamada mutating direto na expressão.
+        let primeira = contador.registrarFalha(transporte, no: .item(a))
+        #expect(!primeira)
+        #expect(contador.seguidas == 1)
+        let recusa = contador.registrarFalha(conteudo, no: .item(b))
+        #expect(!recusa)
+        #expect(contador.seguidas == 1)
+        // Repetir o mesmo item não aumenta a sequência.
+        let repetida = contador.registrarFalha(transporte, no: .item(a))
+        #expect(!repetida)
+        #expect(contador.seguidas == 1)
+        let segunda = contador.registrarFalha(transporte, no: .item(b))
+        #expect(!segunda)
+        #expect(contador.seguidas == 2)
+        let terceira = contador.registrarFalha(indisponivel, no: .item(c))
+        #expect(terceira)
+        #expect(contador.seguidas == 3)
+        #expect(contador.servidorFora)
+
+        contador.registrarSucesso()
+        #expect(contador.seguidas == 0)
+        #expect(!contador.servidorFora)
+        // Depois do sucesso, o mesmo item volta a contar em uma sequência nova.
+        let nova = contador.registrarFalha(transporte, no: .item(a))
+        #expect(!nova)
+        #expect(contador.seguidas == 1)
+    }
+
+    /// O lote de dias é um alvo só: falhar inteiro conta 1, e repetir o mesmo
+    /// lote não soma de novo.
+    @Test func contadorDeServidorForaTrataLoteDeDiasComoUmaFalha() {
+        var contador = PoliticaDeReenvio.ContadorDeServidorFora()
+        let lote = PoliticaDeReenvio.AlvoDoEnvio.loteDias(cicloId: 10, ids: [UUID(), UUID(), UUID()])
+
+        let primeira = contador.registrarFalha(URLError(.timedOut), no: lote)
+        #expect(!primeira)
+        #expect(contador.seguidas == 1)
+        let repetida = contador.registrarFalha(URLError(.timedOut), no: lote)
+        #expect(!repetida)
+        #expect(contador.seguidas == 1)
+    }
+
     // MARK: Pode estar no servidor (T7)
 
     @Test func podeTerSidoCriadoNoServidor() {

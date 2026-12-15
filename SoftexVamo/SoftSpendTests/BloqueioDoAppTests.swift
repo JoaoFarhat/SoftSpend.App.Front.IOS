@@ -473,21 +473,25 @@ struct BloqueioDoAppTests {
         ctx.insert(dia)
         dia.ciclo = ciclo
 
-        #expect(PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults))
+        // O `DiaSoftex(data:)` dos testes usa o fuso atual do aparelho de teste.
+        let cal = Calendar.current
+        #expect(PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults,
+                                        calendario: cal))
         #expect(PainelHoje.ler(de: defaults) != nil)
 
         PainelHoje.gravarBloqueioAtivo(true, em: defaults)
-        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults)
+        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults, calendario: cal)
         #expect(PainelHoje.ler(de: defaults) == nil)
         #expect(PainelHoje.conteudoDoWidget(de: defaults) == .bloqueado)
 
         PainelHoje.gravarBloqueioAtivo(false, em: defaults)
-        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults)
+        PainelHojeApp.atualizar(ciclos: [ciclo], userId: "u1", hoje: hoje, defaults: defaults, calendario: cal)
         #expect(PainelHoje.ler(de: defaults)?.cidade == "Recife, PE")
     }
 
     @Test func atalhoComBloqueioLigadoNaoMostraValorNemViagem() {
-        let gravado = ResultadoRegistro.gravado(titulo: "Padaria", valor: 12.34, viagem: "Cuiabá, MT", dia: Date())
+        let gravado = ResultadoRegistro.gravado(titulo: "Padaria", valor: 12.34, viagem: "Cuiabá, MT",
+                                                dia: DiaCivil.de("2026-07-21"))
         let semViagem = ResultadoRegistro.guardadoSemViagem(titulo: "Padaria", valor: 12.34)
         let ignorado = ResultadoRegistro.ignoradoCartaoDesligado(cartao: "Nubank")
         for resultado in [gravado, semViagem, ignorado] {
@@ -507,8 +511,8 @@ struct BloqueioDoAppTests {
     }
 
     @Test func avisoDeDiariaComBloqueioLigadoSemValorNemCidade() {
-        let oitenta = AvisoDiaria.oitentaPorCento(livre: 36, cicloId: UUID(), data: Date())
-        let passou = AvisoDiaria.passou(valor: 20, cicloId: UUID(), data: Date())
+        let oitenta = AvisoDiaria.oitentaPorCento(livre: 36, cicloId: UUID(), data: DiaCivil.de("2026-07-21"))
+        let passou = AvisoDiaria.passou(valor: 20, cicloId: UUID(), data: DiaCivil.de("2026-07-21"))
         let a = oitenta.conteudo(cidade: "Cuiabá", diaria: 180, bloqueado: true)
         #expect(a.titulo == "Você usou 80% da diária de hoje")
         #expect(a.corpo == "Abra o SoftSpend para ver quanto ainda dá para gastar.")

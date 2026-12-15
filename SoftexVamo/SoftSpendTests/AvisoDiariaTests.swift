@@ -5,8 +5,8 @@ import UserNotifications
 
 @MainActor
 struct AvisoDiariaTests {
-    private let cal = Calendar(identifier: .gregorian)
-    private var hoje: Date { cal.date(from: DateComponents(year: 2025, month: 7, day: 21, hour: 19, minute: 20))! }
+    /// A data de hoje (o aviso guarda data de calendário, `docs/fuso-horario.md`).
+    private var hoje: DiaCivil { DiaCivil.de("2025-07-21") }
     private func dec(_ s: String) -> Decimal { Decimal(string: s)! }
     private let cicloA = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
     private let cicloB = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
@@ -138,13 +138,9 @@ struct AvisoDiariaTests {
         let defaults = UserDefaults(suiteName: nome)!
         defer { defaults.removePersistentDomain(forName: nome) }
 
-        let fmt = DateFormatter()
-        fmt.calendar = Calendar(identifier: .gregorian)
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.dateFormat = "yyyy-MM-dd"
-        let base = cal.date(from: DateComponents(year: 2025, month: 1, day: 1))!
+        let base = DiaCivil.de("2025-01-01")
         let chaves = Set((0..<130).map {
-            chave("80", cicloA, fmt.string(from: cal.date(byAdding: .day, value: $0, to: base)!))
+            chave("80", cicloA, base.somando(dias: $0).texto)
         })
         AvisoDiaria.registrar(chaves, em: defaults)
 
@@ -156,10 +152,8 @@ struct AvisoDiariaTests {
     }
 
     @Test func diaDaSemanaEmPortugues() {
-        let domingo = cal.date(from: DateComponents(year: 2026, month: 7, day: 26, hour: 12))!
-        let quinta = cal.date(from: DateComponents(year: 2026, month: 7, day: 23, hour: 12))!
-        #expect(diaDaSemana(domingo) == "Domingo")
-        #expect(diaDaSemana(quinta) == "Quinta")
+        #expect(diaDaSemana(DiaCivil.de("2026-07-26")) == "Domingo")
+        #expect(diaDaSemana(DiaCivil.de("2026-07-23")) == "Quinta")
     }
 }
 
@@ -167,7 +161,7 @@ struct AvisoDiariaTests {
 @MainActor
 struct TodosGastosTests {
     private let dados = DadosExemplo.compartilhado
-    private func dia(_ secao: SecaoGastosDia) -> Int { Calendar.current.component(.day, from: secao.data) }
+    private func dia(_ secao: SecaoGastosDia) -> Int { secao.data.dia }
 
     @Test func secoesDoMaisRecenteComTotalDoDiaInteiro() {
         let secoes = secoesTodosGastos(dados.ciclo, filtro: .todos, busca: "")

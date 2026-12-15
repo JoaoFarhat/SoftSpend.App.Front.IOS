@@ -4,10 +4,10 @@ import SwiftData
 @testable import SoftSpend
 
 /// Primeira versão nova do banco local (docs/migracao-banco-local-ios.md §5):
-/// um banco gravado só com o `SoftSpendSchemaV1` congelado abre com o
-/// `SoftSpendSchemaV2` e o `SoftSpendMigrationPlan` sem perder o que ainda
-/// não subiu, e as cópias congeladas do V1 são fiéis às classes vivas (fora
-/// os campos novos do V2).
+/// um banco gravado só com o `SoftSpendSchemaV1` congelado abre com o schema
+/// atual e o `SoftSpendMigrationPlan` sem perder o que ainda não subiu, e as
+/// cópias congeladas do V1 são fiéis às do V2 (fora os campos da moeda). O
+/// V2 → V3 está em `MigracaoV3Tests`.
 @MainActor
 struct MigracaoV2Tests {
     /// Banco num diretório temporário próprio, com o mesmo nome de arquivo do app.
@@ -43,7 +43,9 @@ struct MigracaoV2Tests {
         }
     }
 
-    @Test func bancoV1AbreNoV2SemPerderPendentes() throws {
+    /// O caminho real de um aparelho ainda no V1: abre com o schema atual
+    /// (V1 → V2 → V3) e a migração do dia, como o `BancoLocal` faz.
+    @Test func bancoV1AbreNoAtualSemPerderPendentes() throws {
         let pasta = try pastaTemporaria()
         defer { try? FileManager.default.removeItem(at: pasta) }
         let url = pasta.appendingPathComponent("softspend_v1.sqlite")
@@ -56,11 +58,12 @@ struct MigracaoV2Tests {
         try gravarComV1(em: url, cicloClientId: cicloClientId, diaClientId: diaClientId,
                         gastoClientId: gastoClientId, valor: valor)
 
-        let schema = Schema(versionedSchema: SoftSpendSchemaV2.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV3.self)
         let config = ModelConfiguration("migracao-v2", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
                                            configurations: [config])
+        BancoLocal.migrarDias(container, fusoDoAparelho: TimeZone.current)
         let ctx = ModelContext(container)
 
         let ciclos = try ctx.fetch(FetchDescriptor<CicloSoftex>())
@@ -80,6 +83,7 @@ struct MigracaoV2Tests {
         #expect(dia.clientId == diaClientId)
         #expect(dia.syncStatusRaw == SyncStatus.pending.rawValue)
         #expect(dia.ciclo?.clientId == cicloClientId)
+        #expect(!dia.dataLocal.isEmpty)
 
         #expect(gasto.clientId == gastoClientId)
         #expect(gasto.valor == valor)
@@ -89,7 +93,7 @@ struct MigracaoV2Tests {
         #expect(gasto.moedaOriginal == nil)
         #expect(gasto.valorOriginal == nil)
 
-        // O banco migrado continua gravável no V2.
+        // O banco migrado continua gravável.
         gasto.moedaOriginal = "EUR"
         gasto.valorOriginal = 7
         gasto.cotacao = Decimal(string: "6.0529")!
@@ -99,12 +103,12 @@ struct MigracaoV2Tests {
         #expect(relido.first?.cotacao == Decimal(string: "6.0529")!)
     }
 
-    @Test func instalacaoNovaAbreDiretoNoV2() throws {
+    @Test func instalacaoNovaAbreDiretoNoAtual() throws {
         let pasta = try pastaTemporaria()
         defer { try? FileManager.default.removeItem(at: pasta) }
         let url = pasta.appendingPathComponent("softspend_v1.sqlite")
 
-        let schema = Schema(versionedSchema: SoftSpendSchemaV2.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV3.self)
         let config = ModelConfiguration("migracao-nova", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
@@ -117,10 +121,10 @@ struct MigracaoV2Tests {
         #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).first?.moeda == "BRL")
     }
 
-    @Test func planoTemV1EV2EmOrdem() {
+    @Test func planoTemV1V2EV3EmOrdem() {
         let versoes = SoftSpendMigrationPlan.schemas.map { $0.versionIdentifier }
-        #expect(versoes == [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0)])
-        #expect(SoftSpendMigrationPlan.stages.count == 1)
+        #expect(versoes == [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0), Schema.Version(3, 0, 0)])
+        #expect(SoftSpendMigrationPlan.stages.count == 2)
     }
 
     /// As cópias aninhadas guardam as entidades com o nome curto (o do banco),

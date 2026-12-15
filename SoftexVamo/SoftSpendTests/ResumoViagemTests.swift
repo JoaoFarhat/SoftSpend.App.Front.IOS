@@ -33,14 +33,14 @@ struct ResumoViagemTests {
         let c = CicloSoftex(valor_total: total, gasto_total: 0, periodo: "", diaria: diaria, titulo: titulo, dias: [])
         ctx.insert(c)
         for n in ini...fim {
-            let dia = DiaSoftex(data: d("\(n)/\(mes)"), saldo: diaria)
+            let dia = DiaSoftex(data: d("\(n)/\(mes)"), fuso: cal.timeZone, saldo: diaria)
             ctx.insert(dia)
             dia.ciclo = c
         }
         return c
     }
     func dia(_ c: CicloSoftex, _ n: Int) -> DiaSoftex {
-        c.dias!.first { cal.component(.day, from: $0.data) == n }!
+        c.dias!.first { $0.diaCivil.dia == n }!
     }
     @discardableResult
     func gasto(_ valor: String, em dia: DiaSoftex, comprovante: Bool = false, deletado: Bool = false) -> GastosDia {
@@ -138,7 +138,7 @@ struct ResumoViagemTests {
     @Test func gastoAs2350ContaNoDia() {
         let c = ciclo(de: 20, ate: 25)
         let tarde = dia(c, 22)
-        tarde.data = d("22/07", 23, 50)
+        tarde.diaCivil = DiaCivil(instante: d("22/07", 23, 50), fuso: cal.timeZone)
         gasto("50", em: tarde)
         let r = resumo(c, "23/07")
         #expect(r.dias[2].gasto == 50); #expect(r.dias[3].gasto == 0); #expect(r.gastoHoje == 0)

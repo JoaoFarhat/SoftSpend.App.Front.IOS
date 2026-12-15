@@ -64,7 +64,10 @@ struct FormularioViagem: Equatable {
         return (ida: idaOriginal, volta: voltaOriginal)
     }
 
-    init(ida: Date, volta: Date, total: Decimal? = nil, destino: String = "", moeda: String = MoedaNaTela.real, calendario: Calendar = .current, hoje: Date = Date(), datasOriginais: (ida: Date, volta: Date)? = nil) {
+    /// `ida` e `volta` são o que o `DatePicker` devolve (instantes); o
+    /// `calendario` é o fuso de quem chama, sem padrão, e é com ele que viram
+    /// as datas de calendário da viagem (`idaDia`, `voltaDia`).
+    init(ida: Date, volta: Date, total: Decimal? = nil, destino: String = "", moeda: String = MoedaNaTela.real, calendario: Calendar, hoje: Date = Date(), datasOriginais: (ida: Date, volta: Date)? = nil) {
         self.ida = ida
         self.volta = volta
         self.destino = destino
@@ -79,11 +82,14 @@ struct FormularioViagem: Equatable {
         }
     }
 
+    /// A data de calendário da ida escolhida (o que a viagem grava).
+    var idaDia: DiaCivil { DiaCivil(instante: ida, fuso: calendario.timeZone) }
+    /// A data de calendário da volta escolhida.
+    var voltaDia: DiaCivil { DiaCivil(instante: volta, fuso: calendario.timeZone) }
+
     /// Dias da viagem contando a ida e a volta; 0 se a volta é antes da ida.
     var dias: Int {
-        let n = calendario.dateComponents([.day], from: calendario.startOfDay(for: ida),
-                                          to: calendario.startOfDay(for: volta)).day ?? 0
-        return max(0, n + 1)
+        max(0, idaDia.dias(ate: voltaDia) + 1)
     }
 
     var total: Decimal? { lerValorDigitado(totalTexto) }

@@ -36,21 +36,28 @@ struct ComponentesTests {
         #expect(textoComprasApplePay(3) == "3 compras do Apple Pay esperando uma viagem")
     }
 
+    /// Data de calendário de julho/2026 (ou do mês dado).
+    func dia(_ n: Int, _ mes: Int = 7) -> DiaCivil { DiaCivil(ano: 2026, mes: mes, dia: n)! }
+
     @Test func acessibilidadeDaBarra() {
-        let estourado = DiaResumo(id: d(21), data: d(21), gasto: 488, diaria: 450, ehHoje: false, futuro: false)
-        #expect(textoAcessivelBarra(estourado, fuso: fuso) == "21 de julho, passou R$ 38")
-        let futuro = DiaResumo(id: d(24), data: d(24), gasto: 0, diaria: 450, ehHoje: false, futuro: true)
-        #expect(textoAcessivelBarra(futuro, fuso: fuso) == "24 de julho, ainda não chegou")
-        let hoje = DiaResumo(id: d(23), data: d(23), gasto: Decimal(string: "147.7")!, diaria: 450, ehHoje: true, futuro: false)
-        #expect(textoAcessivelBarra(hoje, fuso: fuso) == "Hoje, 23 de julho, gastou R$ 147,70")
+        let estourado = DiaResumo(id: dia(21), data: dia(21), gasto: 488, diaria: 450, ehHoje: false, futuro: false)
+        #expect(textoAcessivelBarra(estourado) == "21 de julho, passou R$ 38")
+        let futuro = DiaResumo(id: dia(24), data: dia(24), gasto: 0, diaria: 450, ehHoje: false, futuro: true)
+        #expect(textoAcessivelBarra(futuro) == "24 de julho, ainda não chegou")
+        let hoje = DiaResumo(id: dia(23), data: dia(23), gasto: Decimal(string: "147.7")!, diaria: 450, ehHoje: true, futuro: false)
+        #expect(textoAcessivelBarra(hoje) == "Hoje, 23 de julho, gastou R$ 147,70")
     }
 
     @Test func periodo() {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = fuso
-        #expect(periodoPorExtenso(de: d(20), ate: d(25), calendario: cal) == "20 a 25 de julho")
-        #expect(periodoPorExtenso(de: d(28), ate: d(2, 8), calendario: cal) == "28 de julho a 2 de agosto")
-        #expect(periodoPorExtenso(de: d(20), ate: d(20), calendario: cal) == "20 de julho")
+        #expect(periodoPorExtenso(de: dia(20), ate: dia(25)) == "20 a 25 de julho")
+        #expect(periodoPorExtenso(de: dia(28), ate: dia(2, 8)) == "28 de julho a 2 de agosto")
+        #expect(periodoPorExtenso(de: dia(20), ate: dia(20)) == "20 de julho")
+    }
+
+    /// O texto do dia não depende do fuso do aparelho: é a data de calendário.
+    @Test func diaPorExtensoDeDataDeCalendario() {
+        #expect(diaPorExtenso(dia(21)) == "21 de julho")
+        #expect(dataCurta(dia(2, 8)) == "02/08")
     }
 
     @Test func cidade() {

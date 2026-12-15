@@ -92,7 +92,7 @@ struct ApagarEmCascataTests {
 
         let ctx = ModelContext(container)
         let ciclo = try cicloLocal(ctx)
-        let diaApagado = try #require(ciclo.dias?.max { $0.data < $1.data })
+        let diaApagado = try #require(ciclo.dias?.max { $0.diaCivil < $1.diaCivil })
         apagarDia(diaApagado, doCiclo: ciclo)
         try ctx.save()
 
@@ -117,7 +117,7 @@ struct ApagarEmCascataTests {
 
         let ctx = ModelContext(container)
         let ciclo = try cicloLocal(ctx)
-        let diaApagado = try #require(ciclo.dias?.max { $0.data < $1.data })
+        let diaApagado = try #require(ciclo.dias?.max { $0.diaCivil < $1.diaCivil })
         apagarDia(diaApagado, doCiclo: ciclo)
         try ctx.save()
 
@@ -176,7 +176,7 @@ struct ApagarEmCascataTests {
         let ciclo = try cicloLocal(ctx)
         // Um dia já estava marcado (como o `editCiclo` deixa) quando a viagem
         // toda foi apagada — o `deleteCiclo` marca só a viagem.
-        let diaApagado = try #require(ciclo.dias?.max { $0.data < $1.data })
+        let diaApagado = try #require(ciclo.dias?.max { $0.diaCivil < $1.diaCivil })
         apagarDia(diaApagado, doCiclo: ciclo)
         ciclo.deletadoEm = .now
         ciclo.syncStatus = .pending
@@ -207,7 +207,7 @@ struct ApagarEmCascataTests {
 
         let ctx = ModelContext(container)
         let ciclo = try cicloLocal(ctx)
-        let diaApagado = try #require(ciclo.dias?.max { $0.data < $1.data })
+        let diaApagado = try #require(ciclo.dias?.max { $0.diaCivil < $1.diaCivil })
         apagarDia(diaApagado, doCiclo: ciclo)
         try ctx.save()
 
@@ -240,7 +240,7 @@ struct ApagarEmCascataTests {
 
         let ctx = ModelContext(container)
         let ciclo = try cicloLocal(ctx)
-        let diaApagado = try #require(ciclo.dias?.max { $0.data < $1.data })
+        let diaApagado = try #require(ciclo.dias?.max { $0.diaCivil < $1.diaCivil })
         apagarDia(diaApagado, doCiclo: ciclo)
         try ctx.save()
 

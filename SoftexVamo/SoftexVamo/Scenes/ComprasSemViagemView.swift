@@ -48,7 +48,8 @@ struct ComprasSemViagemView: View {
         RegistroApplePay.destinosDaFila(
             compras: compras,
             userId: donoFila,
-            buscarCiclos: { try CiclosLocais.vivosOuErro(userId: donoFila, em: contexto) })
+            buscarCiclos: { try CiclosLocais.vivosOuErro(userId: donoFila, em: contexto) },
+            calendario: DiaDoCalendario.calendarioDoAparelho())
     }
 
     /// Destinos prontos para o `body` e se a leitura falhou. Em falha o mapa
@@ -161,7 +162,7 @@ struct ComprasSemViagemView: View {
                         Button {
                             lancar(compra, em: destino.dia)
                         } label: {
-                            Text("Lançar em \(destino.ciclo.titulo) · \(dataCurta(destino.dia.data))")
+                            Text("Lançar em \(destino.ciclo.titulo) · \(dataCurta(destino.dia.diaCivil))")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Tema.marcaTexto)
                                 .lineLimit(1)
@@ -188,7 +189,8 @@ struct ComprasSemViagemView: View {
 
     /// "Nubank · 13/11, 14:32" ou só "13/11, 14:32" quando a automação não manda o cartão.
     private func subtitulo(_ compra: CompraAguardandoViagem) -> String {
-        let quando = "\(dataCurta(compra.recebidaEm)), \(horaCurta(compra.recebidaEm))"
+        let fuso = DiaDoCalendario.fusoDoAparelho()
+        let quando = "\(dataCurta(compra.recebidaEm, fuso: fuso)), \(horaCurta(compra.recebidaEm, fuso: fuso))"
         if let cartao = compra.cartao, !cartao.isEmpty {
             return "\(cartao) · \(quando)"
         }
