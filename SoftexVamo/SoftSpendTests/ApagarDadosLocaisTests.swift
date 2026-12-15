@@ -129,9 +129,7 @@ struct ApagarDadosLocaisTests {
         try semearViagem(userId: userId)
 
         var chamadas: [String] = []
-        let service = AuthService()
-        service.limpezasPendentes = LimpezasDeContaPendentes(
-            defaults: UserDefaults(suiteName: "limpezas-\(UUID().uuidString)")!)
+        let service = AuthService.deTeste()
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         service.deletarContaNoServidor = {
@@ -155,9 +153,7 @@ struct ApagarDadosLocaisTests {
     /// logout apagar `currentUser`, e a sessão fecha no fim.
     @Test func deleteCertoLimpaAntesDoLogout() async throws {
         var chamadas: [String] = []
-        let service = AuthService()
-        service.limpezasPendentes = LimpezasDeContaPendentes(
-            defaults: UserDefaults(suiteName: "limpezas-\(UUID().uuidString)")!)
+        let service = AuthService.deTeste()
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         service.deletarContaNoServidor = {}

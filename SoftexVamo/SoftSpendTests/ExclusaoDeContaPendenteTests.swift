@@ -19,10 +19,26 @@ struct ExclusaoDeContaPendenteTests {
     /// Faz o papel de `Application Support`: banco ativo e `softspend-backup-*`.
     let pastaDoBanco: URL
     let limpezas: LimpezasDeContaPendentes
+    /// Onde os marcadores ficam (em memória): os testes da linha ilegível
+    /// escrevem e leem o valor bruto aqui.
+    let armazem = ArmazemDeMarcadoresEmMemoria()
+    let armazemIlegivel = ArmazemDeMarcadoresEmMemoria()
+    /// O relógio monotônico do `AuthService` (ms), que o teste avança.
+    let relogio = RelogioDeTeste()
     let userId = "u1"
     let outroUserId = "u2"
 
     private enum ErroDeTeste: Error { case bancoOcupado }
+
+    final class RelogioDeTeste {
+        var agora: Int64 = 1_000
+    }
+
+    /// `AuthService` com os marcadores e o relógio deste teste.
+    private func novoServico() -> AuthService {
+        let relogio = relogio
+        return AuthService(limpezasPendentes: limpezas, relogio: { relogio.agora })
+    }
 
     init() throws {
         container = try ModelContainer(
@@ -41,8 +57,7 @@ struct ExclusaoDeContaPendenteTests {
         pastaDoBanco = dir.appendingPathComponent("banco", isDirectory: true)
         try FileManager.default.createDirectory(at: pastaDoBanco, withIntermediateDirectories: true)
         painel = UserDefaults(suiteName: "painel-\(UUID().uuidString)")!
-        limpezas = LimpezasDeContaPendentes(
-            defaults: UserDefaults(suiteName: "limpezas-\(UUID().uuidString)")!)
+        limpezas = .emMemoria(armazem, ilegivel: armazemIlegivel)
     }
 
     // MARK: - Ajudantes
@@ -62,8 +77,7 @@ struct ExclusaoDeContaPendenteTests {
     /// `AuthService` logado como `userId`, com as costuras de sessão no
     /// lugar (nada vai ao Keychain nem à rede de verdade).
     private func servicoLogado(cofre: CofreDeTeste) -> AuthService {
-        let service = AuthService()
-        service.limpezasPendentes = limpezas
+        let service = novoServico()
         service.apagarDadosLocais = limpezaReal()
         service.apagarTokensDoKeychain = { cofre.tokens.removeAll() }
         service.descartarTokensEmMemoria = { cofre.pendenteEmMemoria = nil }
@@ -164,8 +178,7 @@ struct ExclusaoDeContaPendenteTests {
 
         // Próxima abertura: outro `AuthService` (app reaberto) com o mesmo
         // marcador retoma a limpeza e conclui.
-        let reaberto = AuthService()
-        reaberto.limpezasPendentes = limpezas
+        let reaberto = novoServico()
         reaberto.apagarDadosLocais = limpezaReal()
         reaberto.retomarLimpezasPendentes()
 
@@ -183,8 +196,7 @@ struct ExclusaoDeContaPendenteTests {
     /// não perde a pendência.
     @Test func limpezaQueContinuaFalhandoNuncaTiraOMarcador() {
         limpezas.marcarConfirmada(userId)
-        let service = AuthService()
-        service.limpezasPendentes = limpezas
+        let service = novoServico()
         var tentativas = 0
         service.apagarDadosLocais = { _ in
             tentativas += 1
@@ -294,42 +306,124 @@ struct ExclusaoDeContaPendenteTests {
         #expect(try dadosDo(userId) == 7)
     }
 
-    /// Refresh aceito depois da tentativa de excluir: a conta existe, o
-    /// marcador sai e nada é apagado — nem num "Sair" depois.
-    @Test func sessaoRenovadaDepoisDoDeleteTiraOMarcador() async throws {
+    // MARK: - Refresh aceito prova que a conta existe
+
+    /// O caso que motivou a tarefa: DELETE com a resposta perdida (a conta
+    /// continua existindo), depois um refresh aceito. O marcador sai — e o
+    /// fim de sessão semanas depois (refresh vencido, recusado pelo
+    /// servidor) não apaga os gastos que ainda não subiram.
+    @Test func respostaPerdidaDoDeleteERefreshAceitoDepoisTiraOMarcadorENaoApagaPendentes() async throws {
         try semearTudo(userId: userId, base: 1_000)
         let service = servicoLogado(cofre: CofreDeTeste())
+        relogio.agora = 1_000
         service.deletarContaNoServidor = { throw URLError(.timedOut) }
         await service.deleteAccount()
         #expect(limpezas.estado(de: userId) == .aguardandoServidor)
 
-        service.sessaoRenovada(userId: userId, iniciadoEm: .now.addingTimeInterval(1))
+        // O refresh começa depois do fim do DELETE (relógio monotônico).
+        relogio.agora = 5_000
+        service.sessaoRenovada(userId: userId, iniciadoEmMs: 2_000)
 
         #expect(limpezas.todas().isEmpty)
+
+        // Semanas depois o refresh vence e o servidor o recusa.
         service.logoutPorSessaoRecusada()
+
+        #expect(service.isAuthenticated == false)
+        #expect(try dadosDo(userId) == 7)
+        let gastos = try ctx.fetch(FetchDescriptor<GastosDia>())
+        #expect(gastos.count == 1)
+        #expect(gastos.first?.syncStatusRaw == SyncStatus.pending.rawValue)
+        #expect(gastos.first?.comprovanteDataCriptografado != nil)
+    }
+
+    /// O mesmo com o "Sair da conta" depois do refresh aceito.
+    @Test func refreshAceitoDepoisDoDeleteESairNaoApagaNada() async throws {
+        try semearTudo(userId: userId, base: 1_000)
+        let service = servicoLogado(cofre: CofreDeTeste())
+        service.deletarContaNoServidor = { throw URLError(.networkConnectionLost) }
+        await service.deleteAccount()
+
+        service.sessaoRenovada(userId: userId, iniciadoEmMs: relogio.agora + 1)
+        service.logout()
+
+        #expect(limpezas.todas().isEmpty)
         #expect(try dadosDo(userId) == 7)
     }
 
     /// Refresh que começou antes do fim do DELETE não prova nada: o servidor
-    /// pode ter renovado e só depois apagado a conta. O marcador fica.
-    @Test func sessaoRenovadaQueComecouAntesDoFimDoDeleteNaoTiraOMarcador() async throws {
+    /// pode ter renovado e só depois apagado a conta. O marcador fica — no
+    /// empate também. E com o DELETE em voo, nenhuma renovação conta.
+    @Test func refreshQueComecouAntesDoFimDoDeleteNaoTiraOMarcador() async throws {
         let service = servicoLogado(cofre: CofreDeTeste())
-        let antes = Date.now.addingTimeInterval(-60)
-        service.deletarContaNoServidor = { throw URLError(.timedOut) }
-        await service.deleteAccount()
-
-        service.sessaoRenovada(userId: userId, iniciadoEm: antes)
-        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
-
-        // Durante o DELETE em voo, nenhuma renovação conta.
+        let relogio = relogio
+        relogio.agora = 1_000
         service.deletarContaNoServidor = {
             await MainActor.run {
-                service.sessaoRenovada(userId: "u1", iniciadoEm: .now.addingTimeInterval(3_600))
+                // Refresh aceito chegando com o DELETE em voo, mesmo com um
+                // instante "do futuro": não conta.
+                service.sessaoRenovada(userId: "u1", iniciadoEmMs: 9_999_999)
+                relogio.agora = 2_000
             }
             throw URLError(.timedOut)
         }
         await service.deleteAccount()
         #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+
+        // Começou durante o DELETE (1 500) e o aviso só chegou depois.
+        relogio.agora = 3_000
+        service.sessaoRenovada(userId: userId, iniciadoEmMs: 1_500)
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+
+        // Empate com o fim do DELETE.
+        service.sessaoRenovada(userId: userId, iniciadoEmMs: 2_000)
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+
+        // E o logout por refresh recusado, a seguir, confirma e apaga.
+        service.logoutPorSessaoRecusada()
+        #expect(limpezas.todas().isEmpty)
+    }
+
+    /// Resposta perdida e o refresh seguinte recusado (401): a conta não
+    /// existe mais e tudo sai — o refresh aceito de antes do DELETE não
+    /// atrapalha.
+    @Test func respostaPerdidaERefresh401DepoisApagaTudo() async throws {
+        try semearTudo(userId: userId, base: 1_000)
+        let service = servicoLogado(cofre: CofreDeTeste())
+        // Um refresh aceito antes da exclusão não deixa rastro.
+        service.sessaoRenovada(userId: userId, iniciadoEmMs: relogio.agora)
+        relogio.agora = 2_000
+        service.deletarContaNoServidor = { throw URLError(.timedOut) }
+        await service.deleteAccount()
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+
+        service.logoutPorSessaoRecusada()
+
+        #expect(try dadosDo(userId) == 0)
+        #expect(try ctx.fetchCount(FetchDescriptor<GastosDia>()) == 0)
+        #expect(limpezas.todas().isEmpty)
+    }
+
+    /// Marcador confirmado nunca sai por refresh aceito: só a limpeza
+    /// terminada o tira.
+    @Test func marcadorConfirmadoNaoSaiComRefreshAceito() {
+        limpezas.marcarConfirmada(userId)
+        let service = servicoLogado(cofre: CofreDeTeste())
+        relogio.agora = 10_000
+
+        service.sessaoRenovada(userId: userId, iniciadoEmMs: 20_000)
+
+        #expect(limpezas.estado(de: userId) == .confirmada)
+    }
+
+    /// Refresh de outra conta que não a logada não tira o marcador dela.
+    @Test func refreshDeOutraContaNaoTiraOMarcador() throws {
+        try limpezas.marcarAguardandoServidor(outroUserId)
+        let service = servicoLogado(cofre: CofreDeTeste())
+
+        service.sessaoRenovada(userId: outroUserId, iniciadoEmMs: relogio.agora + 1)
+
+        #expect(limpezas.estado(de: outroUserId) == .aguardandoServidor)
     }
 
     /// Sessão recusada pelo servidor sem exclusão pendente é um logout
@@ -470,8 +564,7 @@ struct ExclusaoDeContaPendenteTests {
     /// sem resposta não foi aplicado e o marcador sai.
     @Test func loginDaMesmaContaTiraOMarcadorQueEsperavaOServidor() async throws {
         try limpezas.marcarAguardandoServidor(userId)
-        let service = AuthService()
-        service.limpezasPendentes = limpezas
+        let service = novoServico()
         service.gravarParDeTokens = { _, _ in .gravou }
         let uid = userId
         service.entrarNoServidor = { _ in
@@ -498,8 +591,7 @@ struct ExclusaoDeContaPendenteTests {
     /// A retomada nunca apaga os dados de quem está logado agora.
     @Test func retomadaNaoApagaAContaLogada() throws {
         limpezas.marcarConfirmada(userId)
-        let service = AuthService()
-        service.limpezasPendentes = limpezas
+        let service = novoServico()
         service.currentUser = UserModel(id: userId, nome: "Um", username: "um", email: "u@x.com")
         service.isAuthenticated = true
         var chamadas = 0
@@ -525,6 +617,64 @@ struct ExclusaoDeContaPendenteTests {
         limpezas.remover(userId)
         limpezas.remover(outroUserId)
         #expect(limpezas.todas().isEmpty)
+    }
+
+    /// Entrada ilegível (estado desconhecido, valor que nem é texto): a
+    /// leitura devolve só as válidas, e remover ou gravar outra conta deixa
+    /// a ilegível exatamente como estava.
+    @Test func linhaIlegivelSobreviveARemoverDeOutroId() throws {
+        armazem.valor = [
+            "u9": "estadoDeUmaVersaoFutura",
+            "u8": 42,
+            userId: LimpezasDeContaPendentes.Estado.confirmada.rawValue,
+        ] as [String: Any]
+
+        #expect(limpezas.todas() == [userId: .confirmada])
+        #expect(limpezas.confirmadas() == [userId])
+
+        limpezas.remover(userId)
+
+        #expect(limpezas.todas().isEmpty)
+        var bruto = try #require(armazem.valor as? [String: Any])
+        #expect(bruto.count == 2)
+        #expect(bruto["u9"] as? String == "estadoDeUmaVersaoFutura")
+        #expect(bruto["u8"] as? Int == 42)
+
+        // Gravar outra conta também as mantém.
+        try limpezas.marcarAguardandoServidor(outroUserId)
+        limpezas.marcarConfirmada("u3")
+        bruto = try #require(armazem.valor as? [String: Any])
+        #expect(bruto.count == 4)
+        #expect(bruto["u9"] as? String == "estadoDeUmaVersaoFutura")
+        #expect(bruto["u8"] as? Int == 42)
+        #expect(limpezas.todas() == [outroUserId: .aguardandoServidor, "u3": .confirmada])
+
+        // Remover a última válida não apaga a chave: as ilegíveis ficam.
+        limpezas.remover(outroUserId)
+        limpezas.remover("u3")
+        bruto = try #require(armazem.valor as? [String: Any])
+        #expect(Set(bruto.keys) == ["u9", "u8"])
+    }
+
+    /// Valor inteiro que nem é um dicionário: vai para o lado, intacto, e a
+    /// exclusão seguinte consegue gravar o marcador.
+    @Test func valorInteiroIlegivelVaiParaOLadoSemSerSobrescrito() throws {
+        armazem.valor = "lixo"
+
+        #expect(limpezas.todas().isEmpty)
+        try limpezas.marcarAguardandoServidor(userId)
+
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+        #expect(armazemIlegivel.valor as? String == "lixo")
+
+        // Um segundo valor ilegível não sobrescreve o primeiro guardado: a
+        // gravação não acontece e o DELETE não sai.
+        armazem.valor = Data([0x01])
+        #expect(throws: LimpezasDeContaPendentes.ErroAoGravar.self) {
+            try limpezas.marcarAguardandoServidor(outroUserId)
+        }
+        #expect(armazemIlegivel.valor as? String == "lixo")
+        #expect(armazem.valor as? Data == Data([0x01]))
     }
 
     @Test func soQuatrocentosClarosContamComoRecusa() {

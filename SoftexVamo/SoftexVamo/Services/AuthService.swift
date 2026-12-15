@@ -13,7 +13,7 @@ import os
 @MainActor
 final class AuthService: ObservableObject {
 
-    static let shared = AuthService()
+    static let shared = AuthService(limpezasPendentes: .shared)
 
     @Published var currentUser: UserModel?
     @Published var isAuthenticated: Bool = false
@@ -56,10 +56,18 @@ final class AuthService: ObservableObject {
         try ApagarDadosLocais.apagar(userId: userId, contexto: BancoLocal.container.mainContext)
     }
 
-    /// Costura de teste: os marcadores "apagar os dados de <userId>
-    /// pendente" (docs/exclusao-de-conta.md). Nos testes, um `UserDefaults`
-    /// próprio.
-    var limpezasPendentes = LimpezasDeContaPendentes.shared
+    /// Os marcadores "apagar os dados de <userId> pendente"
+    /// (docs/exclusao-de-conta.md). Obrigatório no `init`, sem padrão: um
+    /// `AuthService` de teste que caísse no `.shared` leria (e, no logout,
+    /// executaria) os marcadores de verdade do aparelho. O app passa o
+    /// `.shared`; os testes, um armazém em memória.
+    let limpezasPendentes: LimpezasDeContaPendentes
+
+    /// Relógio monotônico em ms (`RelogioMonotonico.agoraMs` no app), o
+    /// mesmo do `NetworkManager`: o fim do DELETE e o início do refresh são
+    /// comparados nele. Com o `Date`, mudar a hora do iPhone podia fazer um
+    /// refresh que começou durante o DELETE parecer posterior.
+    private let relogio: () -> Int64
 
     static let mensagemExclusaoSemConfirmacao = "Não deu para confirmar a exclusão da conta. Confira a internet e toque em Excluir conta de novo."
 
@@ -136,7 +144,12 @@ final class AuthService: ObservableObject {
 
     private let userKey = "user_data"
 
-    init() {
+    init(
+        limpezasPendentes: LimpezasDeContaPendentes,
+        relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs
+    ) {
+        self.limpezasPendentes = limpezasPendentes
+        self.relogio = relogio
         checkAuthentication()
     }
 
@@ -249,32 +262,42 @@ final class AuthService: ObservableObject {
         logout(revogandoNoServidor: false)
     }
 
-    /// DELETEs em voo, por `userId`, e a hora em que a última tentativa de
-    /// cada conta terminou. Só memória: um refresh aceito só prova que a
-    /// conta existe se começou **depois** do DELETE terminar — antes, o
-    /// servidor pode ter respondido ao refresh e só então apagado a conta.
-    /// Depois de reabrir o app, toda renovação é posterior.
+    /// DELETEs em voo, por `userId`, e o instante (relógio monotônico, ms)
+    /// em que a última tentativa de cada conta terminou. Só memória: um
+    /// refresh aceito só prova que a conta existe se começou **depois** do
+    /// DELETE terminar — antes, o servidor pode ter respondido ao refresh e
+    /// só então apagado a conta. Depois de reabrir o app, toda renovação é
+    /// posterior (nenhum DELETE desta execução).
     private var exclusoesEmAndamento: Set<String> = []
-    private var fimDaUltimaExclusao: [String: Date] = [:]
+    private var fimDaUltimaExclusao: [String: Int64] = [:]
 
     private func encerrarTentativaDeExclusao(_ userId: String?) {
         guard let userId else { return }
         exclusoesEmAndamento.remove(userId)
-        fimDaUltimaExclusao[userId] = .now
+        fimDaUltimaExclusao[userId] = relogio()
     }
 
-    /// O servidor aceitou o refresh token da conta (`NetworkManager`): ela
-    /// existe. Um DELETE dela que ficou sem resposta não foi aplicado, e o
-    /// marcador `aguardandoServidor` sai — sem apagar nada. Só vale para
-    /// renovação que começou depois do fim da última tentativa de excluir.
+    /// O servidor aceitou o refresh token da conta (`NetworkManager`, com o
+    /// instante monotônico em que a renovação começou): ela existe. Um
+    /// DELETE dela que ficou sem resposta não foi aplicado, e o marcador
+    /// `aguardandoServidor` sai — sem apagar nada. Só quando:
+    ///
+    /// - a conta renovada é a logada agora (o `user_data` vale como no
+    ///   logout, para o app acordado pelo atalho);
+    /// - nenhum DELETE dela está em voo;
+    /// - a renovação começou depois do fim do último DELETE (no empate, não).
+    ///
+    /// Marcador `confirmada` nunca sai por aqui: a conta já foi dada como
+    /// excluída, e só a limpeza terminada o tira.
     ///
     /// Um 2xx comum não serve de prova: o access token é um JWT que o
     /// servidor pode aceitar sem olhar se a conta ainda existe. O refresh
     /// token, não — ele sai do banco junto com a conta.
-    func sessaoRenovada(userId: String, iniciadoEm: Date) {
-        guard limpezasPendentes.estado(de: userId) == .aguardandoServidor,
+    func sessaoRenovada(userId: String, iniciadoEmMs: Int64) {
+        guard (currentUser?.id ?? UsuarioSalvo.id()) == userId,
+              limpezasPendentes.estado(de: userId) == .aguardandoServidor,
               !exclusoesEmAndamento.contains(userId) else { return }
-        if let fim = fimDaUltimaExclusao[userId], iniciadoEm <= fim { return }
+        if let fim = fimDaUltimaExclusao[userId], iniciadoEmMs <= fim { return }
         limpezasPendentes.remover(userId)
     }
 

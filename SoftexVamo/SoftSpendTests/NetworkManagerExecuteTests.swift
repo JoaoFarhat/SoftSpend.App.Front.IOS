@@ -394,6 +394,78 @@ struct NetworkManagerExecuteTests {
         #expect(recusar.chamadas == 0)
     }
 
+    /// Relógio monotônico de mentira (ms), mexido pela rota do `URLProtocol`.
+    nonisolated private final class RelogioCompartilhado: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _agora: Int64
+        init(_ agora: Int64) { _agora = agora }
+        var agora: Int64 { lock.withLock { _agora } }
+        func definir(_ valor: Int64) { lock.withLock { _agora = valor } }
+    }
+
+    nonisolated private final class RegistroInstantes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _itens: [(String, Int64)] = []
+        var itens: [(String, Int64)] { lock.withLock { _itens } }
+        func registrar(_ id: String, _ ms: Int64) { lock.withLock { _itens.append((id, ms)) } }
+    }
+
+    /// O aviso leva o instante em que a renovação **começou**, no relógio
+    /// injetado: o relógio anda enquanto o `/auth/refresh` está fora, e o
+    /// `AuthService` compara o começo com o fim do último DELETE.
+    @Test func refreshAceitoAvisaComOInstanteDoComeco() async throws {
+        let relogio = RelogioCompartilhado(100)
+        URLProtocolDeTeste.rotear { pedido in
+            if pedido.url?.path.hasSuffix("/auth/refresh") == true {
+                relogio.definir(900)
+                return .init(200, jsonAuthRefresh)
+            }
+            if pedido.value(forHTTPHeaderField: "Authorization") == "Bearer token-velho" {
+                return .init(401, #"{"error":"expirado","request_id":"r9"}"#)
+            }
+            return .init(200, #"{"open_finance":true}"#)
+        }
+        let instantes = RegistroInstantes()
+        let sessao = sessaoDeTeste()
+        let manager = NetworkManager(
+            session: sessao,
+            uploadSession: sessao,
+            tokens: CofreEmMemoria(accessToken: "token-velho", refreshToken: "refresh-velho"),
+            aoDeslogar: {},
+            aoRecusarSessao: {},
+            aoRenovarSessao: { id, ms in instantes.registrar(id, ms) },
+            relogio: { relogio.agora }
+        )
+
+        _ = try await manager.fetchFeatures()
+
+        #expect(instantes.itens.count == 1)
+        #expect(instantes.itens.first?.0 == "u1")
+        #expect(instantes.itens.first?.1 == 100)
+    }
+
+    /// Refresh recusado não avisa renovação nenhuma.
+    @Test func refreshRecusadoNaoAvisaRenovacao() async {
+        URLProtocolDeTeste.rotear { _ in
+            .init(401, #"{"error":"token inválido","request_id":"r10"}"#)
+        }
+        let instantes = RegistroInstantes()
+        let sessao = sessaoDeTeste()
+        let manager = NetworkManager(
+            session: sessao,
+            uploadSession: sessao,
+            tokens: CofreEmMemoria(accessToken: "token-velho", refreshToken: "refresh-velho"),
+            aoDeslogar: {},
+            aoRecusarSessao: {},
+            aoRenovarSessao: { id, ms in instantes.registrar(id, ms) },
+            relogio: { 1 }
+        )
+
+        await #expect(throws: APIError.self) { _ = try await manager.fetchFeatures() }
+
+        #expect(instantes.itens.isEmpty)
+    }
+
     @Test func soQuatrocentosEUmEQuatrocentosETresSaoRecusaDoRefresh() {
         func erro(_ status: Int) -> Error {
             APIError.serverError(message: "x", requestId: "r", statusCode: status)

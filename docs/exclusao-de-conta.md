@@ -34,11 +34,29 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
   `aguardandoServidor` **sem apagar** — revisão de 14/12: confirmar ali
   apagava o que ainda não tinha subido de uma conta viva.
 - Refresh aceito (`aoRenovarSessao` → `AuthService.sessaoRenovada`) prova
-  que a conta existe: os refresh tokens saem do banco com ela. Só conta se a
-  renovação começou depois do fim da última tentativa de DELETE (nunca com o
-  DELETE em voo — o servidor pode ter renovado e só depois apagado). Um 2xx
+  que a conta existe: os refresh tokens saem do banco com ela. Um 2xx
   comum não serve de prova: o access token é um JWT que o servidor pode
-  aceitar sem olhar se a conta ainda existe.
+  aceitar sem olhar se a conta ainda existe. Revisão de 14/12 (sem ela, um
+  DELETE com a resposta perdida numa conta que continuou existindo deixava
+  o marcador, e o refresh vencido semanas depois apagava os gastos ainda
+  não enviados). O marcador `aguardandoServidor` sai só se:
+  - a conta renovada é a logada (`currentUser`, ou o `user_data`);
+  - nenhum DELETE dela está em voo;
+  - a renovação começou depois do fim do último DELETE (no empate, não).
+- O "começou" e o "fim" são do mesmo relógio monotônico
+  (`RelogioMonotonico.agoraMs`, injetado no `init` do `NetworkManager` e do
+  `AuthService`). O `TokenRefresher` lê o instante antes do primeiro envio
+  do `/auth/refresh`; mudar a hora do iPhone não muda a comparação.
+- Marcador `confirmada` nunca sai por refresh aceito.
+- O `AuthService` recebe os marcadores no `init`, sem padrão (o app passa o
+  `.shared`; os testes, `LimpezasDeContaPendentes.emMemoria()`): um
+  `AuthService` de teste não lê nem executa os marcadores do aparelho.
+- Entrada ilegível (valor que não é um estado conhecido): a leitura devolve
+  só as válidas e loga a quantidade, nunca o `userId`. Gravar ou remover
+  outra conta mantém a entrada ilegível como estava. Valor inteiro que nem
+  é dicionário vai para `limpezas_de_conta_pendentes.ilegivel` (uma vez só,
+  sem sobrescrever); se já houver um guardado lá, a gravação não acontece e
+  o DELETE não sai.
 - `AuthService.retomarLimpezasPendentes()` apaga as contas `confirmada`, uma a
   uma, e só tira o marcador da que terminou. Roda em todo `logout` e sempre que
   a cena fica `.active` (`SoftexVamoApp`). Nunca apaga a conta logada agora.
