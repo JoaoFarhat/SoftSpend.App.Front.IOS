@@ -159,17 +159,18 @@ final class CartoesApplePay {
 
     /// Tira da lista todos os cartões do usuário — excluir a conta apaga os
     /// dados locais dela (docs/publicacao.md §2, "Exclusão de conta"). Os de
-    /// outros usuários ficam. Mesmas regras de falha do `definirLigado`: só
-    /// loga e deixa o arquivo como está.
-    func removerTodos(userId: String) {
+    /// outros usuários ficam. **Lança** se a leitura ou a gravação falha —
+    /// nunca grava por cima de um arquivo ilegível, e o `AuthService` mantém
+    /// o marcador da limpeza para tentar de novo na próxima abertura.
+    func removerTodos(userId: String) throws {
         trava.lock()
         defer { trava.unlock() }
-        var lista: [CartaoApplePay]
+        let lista: [CartaoApplePay]
         do {
             lista = try todosTrancado()
         } catch {
             Self.logger.error("Não leu os cartões para remover todos: \(error.localizedDescription, privacy: .public)")
-            return
+            throw error
         }
         let restantes = lista.filter { $0.userId != userId }
         guard restantes.count != lista.count else { return }
@@ -177,6 +178,7 @@ final class CartoesApplePay {
             try gravar(restantes)
         } catch {
             Self.logger.error("Não gravou os cartões depois de remover todos: \(error.localizedDescription, privacy: .public)")
+            throw error
         }
     }
 

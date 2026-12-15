@@ -34,10 +34,10 @@ extension DiaLoteRequest {
 extension CiclosViewModel {
     /// Cria a viagem com as datas em que `startDate` e `endDate` caem no fuso
     /// atual do aparelho de teste (o que a tela faz com o fuso do aparelho).
-    func createNewCiclo(startDate: Date, endDate: Date, totalValue: Decimal, titulo: String) async throws {
+    func createNewCiclo(startDate: Date, endDate: Date, totalValue: Decimal, titulo: String, moeda: String = "BRL") async throws {
         try await createNewCiclo(inicio: DiaCivil(instante: startDate, fuso: TimeZone.current),
                                  fim: DiaCivil(instante: endDate, fuso: TimeZone.current),
-                                 totalValue: totalValue, titulo: titulo)
+                                 totalValue: totalValue, titulo: titulo, moeda: moeda)
     }
 }
 

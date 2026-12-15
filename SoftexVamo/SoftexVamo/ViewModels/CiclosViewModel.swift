@@ -1011,6 +1011,9 @@ final class CiclosViewModel: ObservableObject {
             existente.titulo = gasto.titulo
             existente.valor = gasto.valor
             existente.categoria = gasto.categoria
+            existente.moedaOriginal = gasto.moedaOriginal
+            existente.valorOriginal = gasto.valorOriginal
+            existente.cotacao = gasto.cotacao
             existente.comprovanteUrl = gasto.comprovanteUrl
             existente.openFinanceStatusRaw = gasto.openFinanceStatusRaw
             existente.openFinanceMatchBackendId = gasto.openFinanceMatchBackendId
@@ -1054,6 +1057,7 @@ final class CiclosViewModel: ObservableObject {
             existente.receberGastoTotalDoServidor(ciclo.gasto_total)
             existente.periodo = ciclo.periodo
             existente.diaria = ciclo.diaria
+            existente.moeda = ciclo.moeda
             existente.backendId = ciclo.backendId ?? existente.backendId
             existente.userId = userId
             existente.syncStatus = .synced
@@ -1086,7 +1090,8 @@ final class CiclosViewModel: ObservableObject {
     /// Cria a viagem de `inicio` a `fim` (datas de calendário, inclusive; no
     /// mínimo um dia). A tela converte as datas escolhidas com o fuso do
     /// aparelho antes de chamar (`docs/fuso-horario.md`).
-    func createNewCiclo(inicio: DiaCivil, fim: DiaCivil, totalValue: Decimal, titulo: String) async throws {
+    /// `moeda`: código ISO 4217 da viagem (padrão `"BRL"`).
+    func createNewCiclo(inicio: DiaCivil, fim: DiaCivil, totalValue: Decimal, titulo: String, moeda: String = "BRL") async throws {
         try garantirGravavel()
         let dias: [DiaLoteRequest] = createAllDiasLoteRequest(de: inicio, ate: fim)
 
@@ -1097,11 +1102,14 @@ final class CiclosViewModel: ObservableObject {
         let periodo = createPeriodoString(from: inicio, to: fim)
 
         let newCiclo = CicloSoftex(userId: currentUser?.id ?? "", valor_total: totalValue, gasto_total: Decimal(0), periodo: periodo, diaria: saldo, titulo: LimiteTexto.titulo(titulo), dias: nil)
-
+        newCiclo.moeda = moeda
         try await postToNetwork(newCiclo: newCiclo, dias: dias)
     }
     
-    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil) async throws {
+    /// `moeda`: nova moeda da viagem (ISO 4217); `nil` (padrão) mantém a que
+    /// ela já tem — a tela de edição de hoje não conhece moeda e não pode
+    /// voltar para reais uma viagem em outra moeda criada em outro aparelho.
+    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil) async throws {
         try garantirGravavel()
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
@@ -1113,6 +1121,7 @@ final class CiclosViewModel: ObservableObject {
         cicloLocal.valor_total = ciclo.valor_total
         cicloLocal.diaria = ciclo.diaria
         cicloLocal.periodo = ciclo.periodo
+        if let moeda { cicloLocal.moeda = moeda }
         cicloLocal.syncStatus = .pending
         cicloLocal.syncError = nil
 
@@ -1259,7 +1268,13 @@ final class CiclosViewModel: ObservableObject {
         }
     }
     
-    func createNewGasto(title: String, value: Decimal, dia: DiaSoftex, categoria: Categoria, comprovante: Data? = nil, comprovanteMime: String = "image/jpeg") async throws {
+    /// `moedaOriginal`/`valorOriginal`/`cotacao`: gasto feito em outra moeda
+    /// (`value` é o valor já em reais). `nil` (padrão): gasto em reais.
+    func createNewGasto(
+        title: String, value: Decimal, dia: DiaSoftex, categoria: Categoria,
+        comprovante: Data? = nil, comprovanteMime: String = "image/jpeg",
+        moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil
+    ) async throws {
         try garantirGravavel()
         guard let modelContext else {
             throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
@@ -1278,6 +1293,9 @@ final class CiclosViewModel: ObservableObject {
             comprovanteUrl: nil,
             comprovanteMime: comprovanteMime
         )
+        novoGasto.moedaOriginal = moedaOriginal
+        novoGasto.valorOriginal = valorOriginal
+        novoGasto.cotacao = cotacao
 
         if let comprovante {
             // A chave indisponível falha o lançamento inteiro: a tela avisa e o
@@ -1381,7 +1399,14 @@ final class CiclosViewModel: ObservableObject {
         }
     }
     
-    func editGasto(gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria) async throws {
+    /// `moeda`: `.manter` (padrão) deixa a moeda, o valor original e a cotação
+    /// que o gasto já tem — a tela de edição de hoje não conhece moeda e não
+    /// pode apagar a cotação de um gasto em euros lançado em outro aparelho.
+    /// Só `.reais` manda as três chaves com `null` no `PUT`.
+    func editGasto(
+        gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria,
+        moeda: MoedaDoGasto = .manter
+    ) async throws {
         try garantirGravavel()
         guard let modelContext else {
             throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
@@ -1411,6 +1436,7 @@ final class CiclosViewModel: ObservableObject {
         gastoLocal.titulo = LimiteTexto.titulo(titulo)
         gastoLocal.valor = value
         gastoLocal.categoria = categoria
+        moeda.aplicar(em: gastoLocal)
         gastoLocal.syncStatus = .pending
         gastoLocal.syncError = nil
 
@@ -1477,8 +1503,12 @@ final class CiclosViewModel: ObservableObject {
         }
         let cortado = String(
             nome.trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(60))
-        return "relatorio_\(cortado.isEmpty ? "viagem" : cortado).\(formato.extensao)"
+        return "\(prefixoArquivoExportacao)\(cortado.isEmpty ? "viagem" : cortado).\(formato.extensao)"
     }
+
+    /// Começo do nome de todo relatório exportado na pasta temporária. A
+    /// exclusão de conta apaga por ele (`ApagarDadosLocais.apagarRelatoriosExportados`).
+    nonisolated static let prefixoArquivoExportacao = "relatorio_"
 
     /// `.bloqueado` quando a assinatura barra a exportação (§3.5): a tela
     /// de planos abre no lugar e nenhum alerta de erro aparece.

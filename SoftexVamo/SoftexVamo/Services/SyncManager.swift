@@ -507,7 +507,8 @@ actor SyncActor: ModelActor {
             titulo: LimiteTexto.titulo(ciclo.titulo),
             valor_total: ciclo.valor_total,
             diaria: ciclo.diaria,
-            periodo: ciclo.periodo
+            periodo: ciclo.periodo,
+            moeda: ciclo.moeda
         )
 
         guard await mesmoUsuario() else { return }
@@ -663,7 +664,8 @@ actor SyncActor: ModelActor {
                 titulo: LimiteTexto.titulo(ciclo.titulo),
                 valor_total: ciclo.valor_total,
                 diaria: ciclo.diaria,
-                periodo: ciclo.periodo
+                periodo: ciclo.periodo,
+                moeda: ciclo.moeda
             )
             guard await mesmoUsuario() else { break }
             do {
@@ -903,7 +905,10 @@ actor SyncActor: ModelActor {
                         titulo: LimiteTexto.titulo(gasto.titulo),
                         valor: gasto.valor,
                         categoria: gasto.categoria,
-                        dia_id: diaIdReal
+                        dia_id: diaIdReal,
+                        moeda_original: gasto.moedaOriginal,
+                        valor_original: gasto.valorOriginal,
+                        cotacao: gasto.cotacao
                     )
                     response = try await api.putGasto(gastoId: backendId, request: updateRequest)
                 } else {
@@ -912,7 +917,10 @@ actor SyncActor: ModelActor {
                         titulo: LimiteTexto.titulo(gasto.titulo),
                         valor: gasto.valor,
                         categoria: gasto.categoria,
-                        dia_id: diaIdReal
+                        dia_id: diaIdReal,
+                        moeda_original: gasto.moedaOriginal,
+                        valor_original: gasto.valorOriginal,
+                        cotacao: gasto.cotacao
                     )
                     response = try await api.postGasto(request: createRequest)
                     guard response.backendId != nil else {
@@ -1184,7 +1192,10 @@ actor SyncActor: ModelActor {
             titulo: LimiteTexto.titulo(gasto.titulo),
             valor: gasto.valor,
             categoria: gasto.categoria,
-            dia_id: diaId
+            dia_id: diaId,
+            moeda_original: gasto.moedaOriginal,
+            valor_original: gasto.valorOriginal,
+            cotacao: gasto.cotacao
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
@@ -1221,7 +1232,8 @@ actor SyncActor: ModelActor {
             titulo: LimiteTexto.titulo(ciclo.titulo),
             valor_total: ciclo.valor_total,
             diaria: ciclo.diaria,
-            periodo: ciclo.periodo
+            periodo: ciclo.periodo,
+            moeda: ciclo.moeda
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
@@ -1452,6 +1464,7 @@ nonisolated struct FotoCiclo: Equatable {
     let valorTotal: Decimal
     let diaria: Decimal
     let periodo: String
+    let moeda: String
     let deletadoEm: Date?
 
     init(_ ciclo: CicloSoftex) {
@@ -1459,6 +1472,7 @@ nonisolated struct FotoCiclo: Equatable {
         valorTotal = ciclo.valor_total
         diaria = ciclo.diaria
         periodo = ciclo.periodo
+        moeda = ciclo.moeda
         deletadoEm = ciclo.deletadoEm
     }
 }
@@ -1482,6 +1496,9 @@ nonisolated struct FotoGasto: Equatable {
     let titulo: String
     let valor: Decimal
     let categoria: Categoria
+    let moedaOriginal: String?
+    let valorOriginal: Decimal?
+    let cotacao: Decimal?
     let diaId: UUID?
     let deletadoEm: Date?
     let comprovanteDataCriptografado: Data?
@@ -1491,6 +1508,9 @@ nonisolated struct FotoGasto: Equatable {
         titulo = gasto.titulo
         valor = gasto.valor
         categoria = gasto.categoria
+        moedaOriginal = gasto.moedaOriginal
+        valorOriginal = gasto.valorOriginal
+        cotacao = gasto.cotacao
         diaId = gasto.dia?.id
         deletadoEm = gasto.deletadoEm
         comprovanteDataCriptografado = gasto.comprovanteDataCriptografado

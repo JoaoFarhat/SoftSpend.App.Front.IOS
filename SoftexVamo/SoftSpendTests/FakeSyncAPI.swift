@@ -29,6 +29,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var valorTotal: Decimal
         var diaria: Decimal
         var periodo: String
+        var moeda: String = "BRL"
     }
 
     nonisolated struct DiaRemoto: Sendable {
@@ -52,6 +53,15 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var comprovanteUrl: String?
         /// Bytes do último comprovante recebido (nil depois do delete).
         var comprovante: Data? = nil
+        var moedaOriginal: String? = nil
+        var valorOriginal: Decimal? = nil
+        var cotacao: Decimal? = nil
+    }
+
+    /// Pedido de gasto recebido (POST ou PUT), na ordem das chamadas.
+    nonisolated enum PedidoGasto: Sendable {
+        case criar(GastoCreateRequest)
+        case editar(gastoId: Int, GastoUpdateRequest)
     }
 
     static let erroSimulado = APIError.serverError(message: "Falha simulada", requestId: "-", statusCode: 500)
@@ -65,6 +75,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private let lock = NSLock()
     private var _chamadas: [Endpoint] = []
     private var _lotesDias: [[DiaLoteRequest]] = []
+    private var _pedidosGasto: [PedidoGasto] = []
     private var _ciclos: [CicloRemoto] = []
     private var _dias: [DiaRemoto] = []
     private var _gastos: [GastoRemoto] = []
@@ -86,6 +97,9 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     /// O que cada chamada a `postDiasLote` recebeu, na ordem das chamadas
     /// (inclusive as que falham ou ficam seguradas no `Portao`).
     var lotesDias: [[DiaLoteRequest]] { lock.withLock { _lotesDias } }
+    /// O que cada `postGasto`/`putGasto` recebeu, na ordem das chamadas
+    /// (inclusive as que falham ou ficam seguradas no `Portao`).
+    var pedidosGasto: [PedidoGasto] { lock.withLock { _pedidosGasto } }
     var ciclos: [CicloRemoto] { lock.withLock { _ciclos } }
     var dias: [DiaRemoto] { lock.withLock { _dias } }
     var gastos: [GastoRemoto] { lock.withLock { _gastos } }
@@ -121,6 +135,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         lock.withLock {
             _chamadas.removeAll()
             _lotesDias.removeAll()
+            _pedidosGasto.removeAll()
         }
     }
 
@@ -166,7 +181,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         let gastoTotal = _gastos.filter { idsDias.contains($0.diaId) }.reduce(Decimal(0)) { $0 + $1.valor }
         return CicloSoftex(from: CicloResponse(
             id: c.id, clientId: c.clientId, valor_total: c.valorTotal, gasto_total: gastoTotal,
-            periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil
+            periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil, moeda: c.moeda
         ))
     }
 
@@ -182,7 +197,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private func respostaGasto(_ g: GastoRemoto) -> GastosDia {
         GastosDia(from: GastosDiaResponse(
             id: g.id, clientId: g.clientId, dia_id: g.diaId, valor: g.valor, titulo: g.titulo,
-            categoria: g.categoria, comprovante_url: g.comprovanteUrl, openFinanceStatus: nil, openFinanceMatch: nil
+            categoria: g.categoria, comprovante_url: g.comprovanteUrl, openFinanceStatus: nil, openFinanceMatch: nil,
+            moeda_original: g.moedaOriginal, valor_original: g.valorOriginal, cotacao: g.cotacao
         ))
     }
 
@@ -212,7 +228,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             }
             let ciclo = CicloRemoto(
                 id: novoId(), clientId: request.client_id, titulo: request.titulo,
-                valorTotal: request.valor_total, diaria: request.diaria, periodo: request.periodo
+                valorTotal: request.valor_total, diaria: request.diaria, periodo: request.periodo,
+                moeda: request.moeda
             )
             _ciclos.append(ciclo)
             return respostaCiclo(ciclo)
@@ -228,6 +245,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             _ciclos[i].valorTotal = request.valor_total
             _ciclos[i].diaria = request.diaria
             _ciclos[i].periodo = request.periodo
+            _ciclos[i].moeda = request.moeda
             return respostaCiclo(_ciclos[i])
         }
     }
@@ -265,6 +283,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     // MARK: SyncAPI — gastos
 
     func postGasto(request: GastoCreateRequest) async throws -> GastosDia {
+        lock.withLock { _pedidosGasto.append(.criar(request)) }
         try await entrar(.postGasto)
         let resposta: GastosDia = try lock.withLock {
             guard _dias.contains(where: { $0.id == request.dia_id }) else { throw Self.naoEncontrado }
@@ -274,7 +293,9 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             }
             let gasto = GastoRemoto(
                 id: novoId(), clientId: request.client_id, diaId: request.dia_id,
-                titulo: request.titulo, valor: request.valor, categoria: request.categoria, comprovanteUrl: nil
+                titulo: request.titulo, valor: request.valor, categoria: request.categoria, comprovanteUrl: nil,
+                moedaOriginal: request.moeda_original, valorOriginal: request.valor_original,
+                cotacao: request.cotacao
             )
             _gastos.append(gasto)
             return respostaGasto(gasto)
@@ -283,12 +304,17 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     }
 
     func putGasto(gastoId: Int, request: GastoUpdateRequest) async throws -> GastosDia {
+        lock.withLock { _pedidosGasto.append(.editar(gastoId: gastoId, request)) }
         try await entrar(.putGasto)
         return try lock.withLock {
             guard let i = _gastos.firstIndex(where: { $0.id == gastoId }) else { throw Self.naoEncontrado }
             _gastos[i].titulo = request.titulo
             _gastos[i].valor = request.valor
             _gastos[i].categoria = request.categoria
+            // Como o servidor com o PUT de três chaves: `null` apaga.
+            _gastos[i].moedaOriginal = request.moeda_original
+            _gastos[i].valorOriginal = request.valor_original
+            _gastos[i].cotacao = request.cotacao
             if let diaId = request.dia_id { _gastos[i].diaId = diaId }
             return respostaGasto(_gastos[i])
         }
