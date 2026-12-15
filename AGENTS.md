@@ -713,6 +713,22 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   `UserDefaults(suiteName:)` cai no `.standard` (fallback já embutido).
   Testes em `SoftSpendTests/PainelHojeTests.swift`.
 
+### Atalho da Siri "Quanto posso gastar hoje"
+
+- `Services/RespostaQuantoPosso.swift` (só Foundation, `nonisolated`) monta a
+  frase a partir do `PainelHoje` já gravado: só responde se `painel.userId`
+  for o usuário salvo; `.semViagem`, resumo ausente/ilegível ou conta
+  diferente caem na neutra "Não achei uma viagem em andamento. Abra o
+  SoftSpend." Usa `painel.situacao(em:)`, `nomeCidade` e `formatarBRL`.
+- `Intents/QuantoPossoGastarIntent.swift` só lê
+  `PainelHoje.ler(de: PainelHojeApp.userDefaults)` e `UsuarioSalvo.id()` e
+  devolve `.result(dialog:)`; não abre o app, o banco, o cofre nem chama rede
+  ou sync. `SoftSpendAtalhos` expõe esse segundo atalho ("Quanto posso gastar
+  hoje", "Quanto sobra da diária", "Saldo de hoje", ícone `banknote`) e o de
+  "Registrar gasto" fica igual.
+- Testes em `SoftSpendTests/RespostaQuantoPossoTests.swift` (calendário com
+  fuso fixo).
+
 ### Bloqueio do app (Face ID, Touch ID ou código)
 
 Spec: `docs/bloqueio-do-app.md` (a tabela de estados é a do Android, a mesma
