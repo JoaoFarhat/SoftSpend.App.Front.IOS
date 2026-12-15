@@ -19,7 +19,7 @@ nonisolated enum MotivoRecusa: String, Equatable, Sendable {
 
 nonisolated enum ResultadoRegistro: Equatable {
     /// Gravou no dia de hoje da viagem aberta.
-    case gravado(titulo: String, valor: Decimal, viagem: String, dia: Date)
+    case gravado(titulo: String, valor: Decimal, viagem: String, dia: DiaCivil)
     /// Sem viagem aberta (ou sem dia local de hoje): foi para a fila (§1.5).
     case guardadoSemViagem(titulo: String, valor: Decimal)
     /// Cartão desligado no Perfil: nem grava nem vai para a fila (§1.10).
@@ -160,10 +160,8 @@ enum RegistroApplePay {
         fila: ComprasAguardandoViagem = .shared,
         cartoes: CartoesApplePay = .shared,
         agora: Date = .now,
-        calendario: Calendar = .current,
-        avisar: @MainActor (CicloSoftex, Date) -> Void = { ciclo, hoje in
-            AvisoDiaria.verificar(ciclo: ciclo, hoje: hoje, podePedirPermissao: false)
-        }
+        calendario: Calendar,
+        avisar: (@MainActor (CicloSoftex, Date) -> Void)? = nil
     ) throws -> ResultadoRegistro {
         guard let userId, !userId.isEmpty else {
             logger.info("Registro recusado: sem usuário salvo")
@@ -206,12 +204,17 @@ enum RegistroApplePay {
             // É na hora de pagar que o aviso de diária mais ajuda. Como o
             // gasto já foi salvo acima, permissão negada ou falha ao agendar
             // não desfaz o registro.
-            avisar(ciclo, agora)
+            if let avisar {
+                avisar(ciclo, agora)
+            } else {
+                AvisoDiaria.verificar(ciclo: ciclo, hoje: agora, calendario: calendario,
+                                      podePedirPermissao: false)
+            }
             // O gasto novo já vai para o resumo do widget ("quanto posso
             // gastar hoje"), que lê o App Group — mesmo com o app fechado.
             PainelHojeApp.atualizar(ciclos: ciclosVivos(userId: userId, em: contexto),
                                     userId: userId, hoje: agora, calendario: calendario)
-            return .gravado(titulo: titulo, valor: valor, viagem: ciclo.titulo, dia: dia.data)
+            return .gravado(titulo: titulo, valor: valor, viagem: ciclo.titulo, dia: dia.diaCivil)
         }
 
         // Sem viagem aberta ou sem dia local de hoje: guarda na fila (§1.5),
@@ -261,7 +264,7 @@ enum RegistroApplePay {
         compras: [CompraAguardandoViagem],
         userId: String,
         buscarCiclos: () throws -> [CicloSoftex],
-        calendario: Calendar = .current
+        calendario: Calendar
     ) -> Result<DestinosComprasSemViagem, Error> {
         do {
             let ciclos = try buscarCiclos()
@@ -277,14 +280,15 @@ enum RegistroApplePay {
         }
     }
 
-    /// Viagem do usuário cujo intervalo contém `data` (em sobreposição, a que
-    /// começou primeiro — mesma regra de `cicloDoInicio`) e o `DiaSoftex`
-    /// vivo desse dia. `nil` quando não há onde lançar: a folha "sem viagem"
-    /// do Início (§1.5) mostra só "Descartar" nesse caso.
+    /// Viagem do usuário cujo intervalo contém a data em que o instante `data`
+    /// caiu no fuso do `calendario` (o de quem chama, sem padrão) — em
+    /// sobreposição, a que começou primeiro, mesma regra de `cicloDoInicio` —
+    /// e o `DiaSoftex` vivo dessa data. `nil` quando não há onde lançar: a
+    /// folha "sem viagem" do Início (§1.5) mostra só "Descartar" nesse caso.
     static func viagemEDia(para data: Date, userId: String, ciclos: [CicloSoftex],
-                           calendario: Calendar = .current) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
-        let d = calendario.startOfDay(for: data)
-        let contendo = ciclos.compactMap { ciclo -> (CicloSoftex, Date)? in
+                           calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
+        let d = DiaCivil(instante: data, fuso: calendario.timeZone)
+        let contendo = ciclos.compactMap { ciclo -> (CicloSoftex, DiaCivil)? in
             guard ciclo.userId == userId, ciclo.deletadoEm == nil,
                   let intervalo = intervaloViagem(ciclo, calendario: calendario),
                   intervalo.ini <= d, d <= intervalo.fim
@@ -293,7 +297,7 @@ enum RegistroApplePay {
         }
         guard let ciclo = contendo.min(by: { comecouAntes($0.0, $0.1, que: $1.0, $1.1) })?.0 else { return nil }
         guard let dia = (ciclo.dias ?? []).first(where: {
-            $0.deletadoEm == nil && calendario.isDate($0.data, inSameDayAs: d)
+            $0.deletadoEm == nil && $0.diaCivil == d
         }) else { return nil }
         return (ciclo, dia)
     }
@@ -304,7 +308,7 @@ enum RegistroApplePay {
     /// engano.
     static func viagemEDia(para data: Date, userId: String,
                            em contexto: ModelContext,
-                           calendario: Calendar = .current) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
+                           calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
         viagemEDia(para: data, userId: userId,
                    ciclos: ciclosVivos(userId: userId, em: contexto),
                    calendario: calendario)

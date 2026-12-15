@@ -79,7 +79,7 @@ struct CiclosViewModelTests {
 
         #expect(dias.count == 2)
         #expect(dias.first?.backendId == 7)
-        #expect(dias.last?.data == amanha)
+        #expect(dias.last?.diaCivil == DiaCivil(instante: amanha, fuso: TimeZone.current))
     }
 
     // MARK: Carregamento dos dias da viagem

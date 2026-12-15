@@ -30,12 +30,12 @@ nonisolated struct FotoCiclo: Equatable {
 
 /// O que o servidor recebeu de um dia.
 nonisolated struct FotoDia: Equatable {
-    let data: Date
+    let dia: DiaCivil
     let cicloId: UUID?
     let deletadoEm: Date?
 
     init(_ dia: DiaSoftex) {
-        data = dia.data
+        self.dia = dia.diaCivil
         cicloId = dia.ciclo?.id
         deletadoEm = dia.deletadoEm
     }

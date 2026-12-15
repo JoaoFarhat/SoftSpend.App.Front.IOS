@@ -683,7 +683,7 @@ actor SyncActor: ModelActor {
         let envios = dias.map {
             Envio(uuid: $0.id, clientId: $0.clientId, foto: FotoDia($0), saldoEnviado: $0.saldo, tinhaBackendId: $0.backendId != nil)
         }
-        let pedidos = dias.map { DiaLoteRequest(clientId: $0.clientId, data: $0.data) }
+        let pedidos = dias.map { DiaLoteRequest(clientId: $0.clientId, dia: $0.diaCivil) }
         guard await mesmoUsuario() else { return }
         do {
             let alvo = PoliticaDeReenvio.AlvoDoEnvio.loteDias(cicloId: cicloId, ids: dias.map(\.id))
@@ -703,11 +703,10 @@ actor SyncActor: ModelActor {
                 gravarDia(envio.uuid, etapa: "syncDias") { atual in
                     atual.backendId = remoto.backendId
                     // A foto compara o que o usuário tem agora com o que foi
-                    // enviado — ANTES de aplicar a resposta. `remoto.data` é o
-                    // início daquele dia no fuso do aparelho (docs/data-do-dia.md)
-                    // e quase sempre difere da hora guardada: trocar `atual.data`
-                    // antes da foto marcava "mudou durante o envio" num dia que
-                    // ninguém tocou, e o lote subia uma segunda vez.
+                    // enviado — ANTES de aplicar a resposta. O dia é comparado
+                    // como data de calendário (`docs/fuso-horario.md` §3,
+                    // item 6): servidor antigo que devolve outra meia-noite do
+                    // mesmo dia não marca "mudou durante o envio".
                     let mesmaFoto = FotoDia(atual) == envio.foto
                     let usuarioMexeuNoSaldo = atual.saldo != envio.saldoEnviado
                     // Reconcilia saldo com servidor só na criação (o backend
@@ -722,8 +721,8 @@ actor SyncActor: ModelActor {
                     // `data_local` da resposta manda: só substitui se o usuário
                     // não mexeu na data no meio do envio. Mexendo, a passada
                     // seguinte converge (o `data_local` reenviado é o mesmo).
-                    if atual.data == envio.foto.data {
-                        atual.data = remoto.data
+                    if atual.diaCivil == envio.foto.dia {
+                        atual.diaCivil = remoto.diaCivil
                     }
                     // diaId dos gastos é derivado de dia?.backendId — não precisa atualizar manualmente
                     let desfecho: Desfecho = mesmaFoto && !usuarioMexeuNoSaldo ? .sucesso : .mudouDuranteEnvio
@@ -1013,7 +1012,7 @@ actor SyncActor: ModelActor {
 
     private func recuperarBackendId(_ dia: DiaSoftex) async -> Recuperacao {
         guard dia.podeTerSidoCriadoNoServidor, let cicloId = dia.ciclo?.backendId else { return .naoExiste }
-        let request = DiaLoteRequest(clientId: dia.clientId, data: dia.data)
+        let request = DiaLoteRequest(clientId: dia.clientId, dia: dia.diaCivil)
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
             // POST /dias/lote deduplica por client_id (o PUT, por data, não é usado aqui).

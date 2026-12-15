@@ -9,14 +9,17 @@ import SwiftUI
 
 /// Viagens fora do "Agora": as próximas (da mais perto para a mais longe) e as
 /// anteriores (da mais recente para a mais antiga; sem datas, no fim).
+/// `hoje` é o instante de agora e o `calendario` o fuso de quem chama (sem
+/// padrão), só para achar a data de hoje e o ano do `periodo`.
 func gruposViagens(_ ciclos: [CicloSoftex], agora: CicloSoftex?, hoje: Date,
-                   calendario: Calendar = .current) -> (proximas: [CicloSoftex], anteriores: [CicloSoftex]) {
-    let h = calendario.startOfDay(for: hoje)
+                   calendario: Calendar) -> (proximas: [CicloSoftex], anteriores: [CicloSoftex]) {
+    let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
     let outras = ciclos.filter { $0.deletadoEm == nil && $0.id != agora?.id }
         .map { ($0, intervaloViagem($0, calendario: calendario)) }
-    let proximas = outras.filter { ($0.1?.ini ?? .distantPast) > h }
+    // Sem datas conta como anterior (como o `.distantPast` de antes).
+    let proximas = outras.filter { $0.1.map { $0.ini > h } ?? false }
         .sorted { $0.1!.ini < $1.1!.ini }.map(\.0)
-    let anteriores = outras.filter { ($0.1?.ini ?? .distantPast) <= h }
+    let anteriores = outras.filter { $0.1.map { $0.ini <= h } ?? true }
         .enumerated()
         .sorted { a, b in
             switch (a.element.1, b.element.1) {
@@ -33,13 +36,13 @@ func gruposViagens(_ ciclos: [CicloSoftex], agora: CicloSoftex?, hoje: Date,
 /// Versão leve de `gruposViagens`: usa o início/fim já resolvidos no resumo,
 /// sem tocar nos modelos nem nos relacionamentos de gastos.
 func gruposViagens(_ viagens: [ViagemObservada], agora: ViagemObservada?, hoje: Date,
-                   calendario: Calendar = .current) -> (proximas: [ViagemObservada], anteriores: [ViagemObservada]) {
-    let h = calendario.startOfDay(for: hoje)
+                   calendario: Calendar) -> (proximas: [ViagemObservada], anteriores: [ViagemObservada]) {
+    let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
     let outras = viagens.filter { $0.id != agora?.id }
         .map { ($0, intervaloObservado($0)) }
-    let proximas = outras.filter { ($0.1?.ini ?? .distantPast) > h }
+    let proximas = outras.filter { $0.1.map { $0.ini > h } ?? false }
         .sorted { $0.1!.ini < $1.1!.ini }.map(\.0)
-    let anteriores = outras.filter { ($0.1?.ini ?? .distantPast) <= h }
+    let anteriores = outras.filter { $0.1.map { $0.ini <= h } ?? true }
         .enumerated()
         .sorted { a, b in
             switch (a.element.1, b.element.1) {
@@ -53,22 +56,20 @@ func gruposViagens(_ viagens: [ViagemObservada], agora: ViagemObservada?, hoje: 
     return (proximas, anteriores)
 }
 
-private nonisolated func intervaloObservado(_ viagem: ViagemObservada) -> (ini: Date, fim: Date)? {
+private nonisolated func intervaloObservado(_ viagem: ViagemObservada) -> (ini: DiaCivil, fim: DiaCivil)? {
     guard let ini = viagem.inicio, let fim = viagem.fim else { return nil }
     return (ini, fim)
 }
 
 /// Mesmo estado do `ResumoViagem`, calculado do intervalo já resolvido.
 private nonisolated func estadoViagemObservada(_ viagem: ViagemObservada, hoje: Date,
-                                               calendario: Calendar = .current) -> EstadoViagem {
+                                               calendario: Calendar) -> EstadoViagem {
     guard let (ini, fim) = intervaloObservado(viagem) else { return .semViagem }
-    let h = calendario.startOfDay(for: hoje)
+    let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
     if ini <= h && h <= fim {
-        let dia = (calendario.dateComponents([.day], from: ini, to: h).day ?? 0) + 1
-        let de = (calendario.dateComponents([.day], from: ini, to: fim).day ?? 0) + 1
-        return .durante(dia: dia, de: de)
+        return .durante(dia: ini.dias(ate: h) + 1, de: ini.dias(ate: fim) + 1)
     }
-    if h < ini { return .antes(diasFaltando: calendario.dateComponents([.day], from: h, to: ini).day ?? 0) }
+    if h < ini { return .antes(diasFaltando: h.dias(ate: ini)) }
     return .encerrada
 }
 
@@ -80,7 +81,9 @@ private func rotaCodigos(origem: String?, destino: String) -> String {
 
 /// "Cuiabá, 20 a 25 de julho".
 private func cidadeEPeriodo(_ ciclo: CicloSoftex) -> String {
-    guard let (ini, fim) = intervaloViagem(ciclo) else { return nomeCidade(ciclo.titulo) }
+    guard let (ini, fim) = intervaloViagem(ciclo, calendario: DiaDoCalendario.calendarioDoAparelho()) else {
+        return nomeCidade(ciclo.titulo)
+    }
     return "\(nomeCidade(ciclo.titulo)), \(periodoPorExtenso(de: ini, ate: fim))"
 }
 
@@ -103,11 +106,13 @@ struct ViagensView: View {
         // Sem observador (pré-visualizações e testes de tela antigos) a lista cai
         // no caminho anterior. No app ele é configurado pelo `MainView` e os
         // resumos chegam prontos do background.
+        // O fuso do aparelho lido agora (a cada render), nunca guardado.
+        let calendario = DiaDoCalendario.calendarioDoAparelho()
         let viagens = viewModel.observadorViagensConfigurado
             ? viewModel.viagensObservadas
-            : viewModel.allCiclos.map { ViagemObservada(ciclo: $0) }
-        let agora = viagemDoInicio(viagens, hoje: hoje)
-        let grupos = gruposViagens(viagens, agora: agora, hoje: hoje)
+            : viewModel.allCiclos.map { ViagemObservada(ciclo: $0, calendario: calendario) }
+        let agora = viagemDoInicio(viagens, hoje: hoje, calendario: calendario)
+        let grupos = gruposViagens(viagens, agora: agora, hoje: hoje, calendario: calendario)
         let carregandoObservador = viewModel.observadorViagensConfigurado && !viewModel.viagensObservadasProntas
 
         ScrollView {
@@ -175,7 +180,8 @@ struct ViagensView: View {
     }
 
     private func cartaoAgora(_ viagem: ViagemObservada) -> some View {
-        let estadoViagem = estadoViagemObservada(viagem, hoje: hoje)
+        let estadoViagem = estadoViagemObservada(viagem, hoje: hoje,
+                                                 calendario: DiaDoCalendario.calendarioDoAparelho())
         let proporcao: Double = viagem.valorTotal > 0
             ? min(max(NSDecimalNumber(decimal: viagem.gastoTotal / viagem.valorTotal).doubleValue, 0), 1) : 0
         let estado: String = {
