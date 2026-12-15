@@ -240,6 +240,15 @@ actor SyncActor: ModelActor {
     /// `SyncManager.configure` passa `SyncActor.usuarioLogado`.
     private let usuarioAtual: (@Sendable () async -> String?)?
 
+    /// Relógio do backoff da falha. Injetável para o teste comparar a espera
+    /// exata; em produção é a hora em que a falha é marcada (não o início do
+    /// sync, que pode ter demorado em uploads antes dela).
+    private let relogio: @Sendable () -> Date
+
+    /// Sorteio do acréscimo do backoff, entre 0 e 0,2. Cada falha sorteia de
+    /// novo: os itens que falharam juntos não voltam todos no mesmo instante.
+    private let sorteio: @Sendable () -> Double
+
     /// O usuário logado no `AuthService`, lido no MainActor.
     nonisolated static let usuarioLogado: @Sendable () async -> String? = {
         await MainActor.run { AuthService.shared.currentUser?.id }
@@ -249,7 +258,9 @@ actor SyncActor: ModelActor {
         modelContainer: ModelContainer,
         api: any SyncAPI = NetworkManager.shared,
         crypto: ComprovanteCrypto = .shared,
-        usuarioAtual: (@Sendable () async -> String?)? = nil
+        usuarioAtual: (@Sendable () async -> String?)? = nil,
+        relogio: @escaping @Sendable () -> Date = { Date() },
+        sorteio: @escaping @Sendable () -> Double = { Double.random(in: 0...0.2) }
     ) {
         let modelContext = ModelContext(modelContainer)
         self.modelExecutor = DefaultSerialModelExecutor(modelContext: modelContext)
@@ -257,6 +268,8 @@ actor SyncActor: ModelActor {
         self.api = api
         self.crypto = crypto
         self.usuarioAtual = usuarioAtual
+        self.relogio = relogio
+        self.sorteio = sorteio
     }
 
     /// Alguma trava deste `sync` (429 por minuto, token trancado ou troca de
@@ -494,7 +507,8 @@ actor SyncActor: ModelActor {
             titulo: LimiteTexto.titulo(ciclo.titulo),
             valor_total: ciclo.valor_total,
             diaria: ciclo.diaria,
-            periodo: ciclo.periodo
+            periodo: ciclo.periodo,
+            moeda: ciclo.moeda
         )
 
         guard await mesmoUsuario() else { return }
@@ -548,13 +562,13 @@ actor SyncActor: ModelActor {
     private func calcularBackoff(tentativas: Int) -> TimeInterval {
         let base: TimeInterval = 60
         let maximo: TimeInterval = 3600
-        let multiplicador = min(pow(2.0, Double(tentativas)), maximo / base)
-        return base * multiplicador
+        let esperaBase = base * pow(2.0, Double(tentativas))
+        return min(esperaBase * (1 + sorteio()), maximo)
     }
 
     private func marcarFalha(_ item: any Syncavel) {
         item.tentativas += 1
-        item.proximaTentativaEm = Date().addingTimeInterval(calcularBackoff(tentativas: item.tentativas))
+        item.proximaTentativaEm = relogio().addingTimeInterval(calcularBackoff(tentativas: item.tentativas))
         item.syncStatus = .failed
     }
 
@@ -650,7 +664,8 @@ actor SyncActor: ModelActor {
                 titulo: LimiteTexto.titulo(ciclo.titulo),
                 valor_total: ciclo.valor_total,
                 diaria: ciclo.diaria,
-                periodo: ciclo.periodo
+                periodo: ciclo.periodo,
+                moeda: ciclo.moeda
             )
             guard await mesmoUsuario() else { break }
             do {
@@ -891,7 +906,10 @@ actor SyncActor: ModelActor {
                         titulo: LimiteTexto.titulo(gasto.titulo),
                         valor: gasto.valor,
                         categoria: gasto.categoria,
-                        dia_id: diaIdReal
+                        dia_id: diaIdReal,
+                        moeda_original: gasto.moedaOriginal,
+                        valor_original: gasto.valorOriginal,
+                        cotacao: gasto.cotacao
                     )
                     response = try await api.putGasto(gastoId: backendId, request: updateRequest)
                 } else {
@@ -900,7 +918,10 @@ actor SyncActor: ModelActor {
                         titulo: LimiteTexto.titulo(gasto.titulo),
                         valor: gasto.valor,
                         categoria: gasto.categoria,
-                        dia_id: diaIdReal
+                        dia_id: diaIdReal,
+                        moeda_original: gasto.moedaOriginal,
+                        valor_original: gasto.valorOriginal,
+                        cotacao: gasto.cotacao
                     )
                     response = try await api.postGasto(request: createRequest)
                     guard response.backendId != nil else {
@@ -1172,7 +1193,10 @@ actor SyncActor: ModelActor {
             titulo: LimiteTexto.titulo(gasto.titulo),
             valor: gasto.valor,
             categoria: gasto.categoria,
-            dia_id: diaId
+            dia_id: diaId,
+            moeda_original: gasto.moedaOriginal,
+            valor_original: gasto.valorOriginal,
+            cotacao: gasto.cotacao
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
@@ -1209,7 +1233,8 @@ actor SyncActor: ModelActor {
             titulo: LimiteTexto.titulo(ciclo.titulo),
             valor_total: ciclo.valor_total,
             diaria: ciclo.diaria,
-            periodo: ciclo.periodo
+            periodo: ciclo.periodo,
+            moeda: ciclo.moeda
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
@@ -1440,6 +1465,7 @@ nonisolated struct FotoCiclo: Equatable {
     let valorTotal: Decimal
     let diaria: Decimal
     let periodo: String
+    let moeda: String
     let deletadoEm: Date?
 
     init(_ ciclo: CicloSoftex) {
@@ -1447,6 +1473,7 @@ nonisolated struct FotoCiclo: Equatable {
         valorTotal = ciclo.valor_total
         diaria = ciclo.diaria
         periodo = ciclo.periodo
+        moeda = ciclo.moeda
         deletadoEm = ciclo.deletadoEm
     }
 }
@@ -1470,6 +1497,9 @@ nonisolated struct FotoGasto: Equatable {
     let titulo: String
     let valor: Decimal
     let categoria: Categoria
+    let moedaOriginal: String?
+    let valorOriginal: Decimal?
+    let cotacao: Decimal?
     let diaId: UUID?
     let deletadoEm: Date?
     let comprovanteDataCriptografado: Data?
@@ -1479,6 +1509,9 @@ nonisolated struct FotoGasto: Equatable {
         titulo = gasto.titulo
         valor = gasto.valor
         categoria = gasto.categoria
+        moedaOriginal = gasto.moedaOriginal
+        valorOriginal = gasto.valorOriginal
+        cotacao = gasto.cotacao
         diaId = gasto.dia?.id
         deletadoEm = gasto.deletadoEm
         comprovanteDataCriptografado = gasto.comprovanteDataCriptografado

@@ -78,6 +78,7 @@ nonisolated final class CicloSoftex {
             dias: dto.dias?.map { DiaSoftex(from: $0) }
         )
         self.backendId = dto.id
+        self.moeda = dto.moeda ?? "BRL"
         self.syncStatus = .synced
     }
     
@@ -90,7 +91,8 @@ nonisolated final class CicloSoftex {
             periodo: periodo,
             diaria: diaria,
             titulo: titulo,
-            dias: dias?.map { $0.toDTO() }
+            dias: dias?.map { $0.toDTO() },
+            moeda: moeda
         )
     }
     

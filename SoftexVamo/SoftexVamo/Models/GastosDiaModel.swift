@@ -161,6 +161,9 @@ nonisolated final class GastosDia {
             backendId: dto.id,
             comprovanteUrl: dto.comprovante_url
         )
+        self.moedaOriginal = dto.moeda_original
+        self.valorOriginal = dto.valor_original
+        self.cotacao = dto.cotacao
         self.syncStatus = .synced
         aplicarOpenFinanceStatus(dto.openFinanceStatus, match: dto.openFinanceMatch)
     }
@@ -223,7 +226,10 @@ nonisolated final class GastosDia {
                     confirmedByUser: openFinanceMatchConfirmed,
                     matchedAt: Date.now
                 )
-            }
+            },
+            moeda_original: moedaOriginal,
+            valor_original: valorOriginal,
+            cotacao: cotacao
         )
     }
     
@@ -234,6 +240,32 @@ nonisolated final class GastosDia {
     ]
     
     static let example = GastosDia(valor: 12, titulo: "Uber", categoria: .TRANSPORTE)
+}
+
+/// O que a edição de um gasto faz com a moeda dele (`CiclosViewModel.editGasto`).
+nonisolated enum MoedaDoGasto: Equatable, Sendable {
+    /// Não informado: fica a moeda, o valor original e a cotação que o gasto
+    /// já tem (e o `PUT` os reenvia).
+    case manter
+    /// Gasto em reais: limpa os três (o `PUT` manda `null` nas três chaves).
+    case reais
+    /// Gasto em outra moeda (ISO 4217), com o valor nela e a cotação usada.
+    case definir(moeda: String, valor: Decimal, cotacao: Decimal)
+
+    func aplicar(em gasto: GastosDia) {
+        switch self {
+        case .manter:
+            return
+        case .reais:
+            gasto.moedaOriginal = nil
+            gasto.valorOriginal = nil
+            gasto.cotacao = nil
+        case let .definir(moeda, valor, cotacao):
+            gasto.moedaOriginal = moeda
+            gasto.valorOriginal = valor
+            gasto.cotacao = cotacao
+        }
+    }
 }
 
 nonisolated struct GastoExtraidoResponse: Codable, Sendable {

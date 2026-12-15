@@ -95,7 +95,9 @@ nonisolated enum RelogioMonotonico {
 ///   até 30 s, não (relógio monotônico, `agora`);
 /// - a ida ao segundo plano no meio do próprio pedido só some se ele desbloquear;
 /// - trancou: pede sozinho uma vez; cancelou, espera o toque em "Desbloquear";
-/// - sair da conta, apagar a conta e iPhone sem código desligam;
+/// - sair da conta e apagar a conta desligam; iPhone sem código não apaga
+///   a escolha: `.semTrava` destranca só desta vez e, enquanto `temTrava`
+///   der `false`, a máquina não tranca;
 /// - erro do pedido vai ao log (só o tipo) e não se confunde com o cancelamento.
 @MainActor
 final class BloqueioDoApp: ObservableObject {
@@ -108,7 +110,7 @@ final class BloqueioDoApp: ObservableObject {
             // tem que trancar do mesmo jeito.
             temSessao: { AuthService.shared.isAuthenticated || UsuarioSalvo.id() != nil },
             pedidor: { try await Biometria.pedir() },
-            aparelhoTemTrava: { Biometria.temTravaNoAparelho() }
+            temTrava: BloqueioDoApp.temTravaNoAparelho
         )
         bloqueio.aoMudarCortina = { cortina, soltarTeclado in
             CortinaNaCena.shared.aplicar(cortina, soltarTeclado: soltarTeclado)
@@ -124,9 +126,10 @@ final class BloqueioDoApp: ObservableObject {
 
     nonisolated static let logger = Logger(subsystem: "br.com.softspend", category: "BloqueioDoApp")
 
-    /// Aviso mostrado quando o bloqueio desligou sozinho (iPhone sem código).
-    static let mensagemSemTrava =
-        "O bloqueio do app foi desligado porque o iPhone está sem código. Ligue o código do iPhone para usar de novo."
+    /// O iPhone tem código (a consulta real, padrão do `init`).
+    nonisolated static func temTravaNoAparelho() -> Bool {
+        Biometria.temTravaNoAparelho()
+    }
 
     /// "Bloquear o app" ligado no Perfil.
     @Published private(set) var ativo: Bool
@@ -134,9 +137,6 @@ final class BloqueioDoApp: ObservableObject {
     @Published private(set) var estado: EstadoDoBloqueio = .inicial
     /// O que cobre a cena agora.
     @Published private(set) var cortina: EstadoDaCortina = .aberta
-    /// O bloqueio desligou sozinho porque o iPhone está sem código; a raiz
-    /// mostra `mensagemSemTrava` e zera.
-    @Published var avisoSemTrava = false
 
     /// A cortina chama quando muda (produção: `CortinaNaCena`). Síncrono: a
     /// janela tem que cobrir o app antes da foto do seletor de apps.
@@ -151,7 +151,7 @@ final class BloqueioDoApp: ObservableObject {
     private let agora: () -> Int64
     private let temSessao: () -> Bool
     private let pedidor: PedidorDeDesbloqueio
-    private let aparelhoTemTravaConsulta: () -> Bool
+    private let temTravaConsulta: () -> Bool
     private let registrar: (String) -> Void
     /// `nil` = a cena ainda não apareceu (primeira abertura).
     private var fase: ScenePhase?
@@ -162,14 +162,14 @@ final class BloqueioDoApp: ObservableObject {
         agora: @escaping () -> Int64,
         temSessao: @escaping () -> Bool,
         pedidor: @escaping PedidorDeDesbloqueio,
-        aparelhoTemTrava: @escaping () -> Bool = { true },
+        temTrava: @escaping () -> Bool = BloqueioDoApp.temTravaNoAparelho,
         registrar: @escaping (String) -> Void = { BloqueioDoApp.logger.warning("\($0, privacy: .public)") }
     ) {
         self.guarda = guarda
         self.agora = agora
         self.temSessao = temSessao
         self.pedidor = pedidor
-        self.aparelhoTemTravaConsulta = aparelhoTemTrava
+        self.temTravaConsulta = temTrava
         self.registrar = registrar
         self.ativo = guarda.ler()
         self.cortina = calcularCortina()
@@ -186,8 +186,9 @@ final class BloqueioDoApp: ObservableObject {
         estado == .trancado(pedirSozinho: true)
     }
 
-    /// O iPhone tem código (sem ele a chave do Perfil fica apagada).
-    func aparelhoTemTrava() -> Bool { aparelhoTemTravaConsulta() }
+    /// O iPhone tem código. Sem ele, desligado não liga; ligado abre sem
+    /// pedir até o código voltar.
+    func aparelhoTemTrava() -> Bool { temTravaConsulta() }
 
     // MARK: Fases da cena
 
@@ -236,7 +237,8 @@ final class BloqueioDoApp: ObservableObject {
     }
 
     /// Desligar no Perfil: também confere. Só desliga com `.desbloqueou`;
-    /// "sem código" desliga direto (o `pedir` já chama `desligar`); cancelou, fica ligado.
+    /// cancelou, fica ligado. "Sem código" não grava nada — com o iPhone já
+    /// sem código, o Perfil desliga direto por `desligar`, sem abrir pedido.
     @discardableResult
     func desligarComConfirmacao() async -> ResultadoBiometria? {
         let resultado = await pedir(peloToque: false)
@@ -244,7 +246,7 @@ final class BloqueioDoApp: ObservableObject {
         return resultado
     }
 
-    /// Desliga e destranca (sair da conta, apagar a conta, iPhone sem código).
+    /// Desliga e destranca (sair da conta, apagar a conta, desligar no Perfil).
     func desligar() {
         guarda.gravar(false)
         definirAtivo(false)
@@ -254,7 +256,7 @@ final class BloqueioDoApp: ObservableObject {
     // MARK: Interno
 
     private func aplicar(_ evento: EventoDoBloqueio) {
-        estado = MaquinaDoBloqueio.transicao(estado, evento) { ativo && temSessao() }
+        estado = MaquinaDoBloqueio.transicao(estado, evento) { ativo && temSessao() && temTravaConsulta() }
         atualizarCortina()
     }
 
@@ -333,11 +335,6 @@ final class BloqueioDoApp: ObservableObject {
         // pedido automático, então ele sai daqui.
         if fase == .active { pedirSozinhoSePreciso() }
         guard aindaVigente else { return nil }
-        if fim == .semTrava {
-            let estavaAtivo = ativo
-            desligar()
-            if estavaAtivo { avisoSemTrava = true }
-        }
         return resultado
     }
 
