@@ -587,7 +587,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   No `.gravado`, depois do `save`, chama `avisar` — o padrão é
   `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
   quando a permissão já foi concedida e nunca abre o pedido do sistema sem
-  tela; fila, duplicata, cartão desligado e recusas não avisam.
+  tela; se ela ainda não foi perguntada, as chaves gravadas nesta verificação
+  são esquecidas para o próximo lançamento com tela poder perguntar e avisar.
+  Fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
   token é `WhenUnlockedThisDeviceOnly`. Sem `user_data`, recusa
@@ -620,13 +622,18 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   lido por `recarregarFila` no `task(id: hoje)`) e folha
   `Scenes/ComprasSemViagemView.swift`: cada item mostra estabelecimento,
   valor, cartão e data, com "Lançar em …" (destino por
-  `RegistroApplePay.viagemEDia` — a folha puxa os ciclos num fetch só por
-  render, via `ciclosVivos`, e filtra em memória — `allCiclos` pode ainda
-  não ter carregado) e "Descartar" (pede `.confirmationDialog` com
-  `presenting:` — a compra some para sempre). Sem viagem para a data,
-  só "Descartar" e o texto "Crie a viagem desta data para lançar". `lancar`
-  só grava se o `id` ainda estiver na fila (toque duplo vira no-op), tira o
-  item da fila depois do `save` e grava `criadoEm = recebidaEm`.
+  `RegistroApplePay.destinosDaFila` — função pura que recebe a busca; a folha
+  passa `CiclosLocais.vivosOuErro` num fetch só por render e filtra em
+  memória, porque `allCiclos` pode ainda não ter carregado) e "Descartar"
+  (pede `.confirmationDialog` com `presenting:` — a compra some para sempre).
+  Erro ao ler as viagens não vira lista vazia: a folha mostra no topo "Não
+  foi possível ler suas viagens agora. Tente de novo." e nenhum cartão mostra
+  "Lançar em …" nem "Crie a viagem desta data para lançar". Sem viagem para
+  a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
+  para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
+  duplo vira no-op), tira o item da fila depois do `save` e grava
+  `criadoEm = recebidaEm`. O `CiclosLocais.vivos` segue trocando falha por
+  lista vazia para o registro do Apple Pay guardar a compra na fila.
 - `Scenes/ComoLigarApplePayView.swift` — tela de ajuda na seção Preferências
   de `PerfilView` (linha "Apple Pay (atalho)"); a automação é criada pelo
   usuário no app Atalhos (a Apple não permite criar pelo app). O passo a

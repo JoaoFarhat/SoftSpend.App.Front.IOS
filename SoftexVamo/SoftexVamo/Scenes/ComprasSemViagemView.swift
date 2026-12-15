@@ -7,7 +7,9 @@
 //  mostra estabelecimento, valor, cartão e data, e vira um gasto no dia em que
 //  aconteceu ("Lançar em …") ou sai da fila ("Descartar"). Sem viagem possível
 //  para aquela data, só "Descartar" e o texto "Crie a viagem desta data para
-//  lançar".
+//  lançar". Se a leitura das viagens falha, a folha avisa no topo e não mostra
+//  nem "Lançar em …" nem "Crie a viagem desta data" — lista vazia por erro não
+//  pode virar convite para criar viagem repetida.
 //
 
 import SwiftUI
@@ -39,25 +41,40 @@ struct ComprasSemViagemView: View {
     /// resto em memória, em vez de um fetch por cartão a cada render
     /// (`viagemEDia(em:)`). Lê o banco local como o registro faz —
     /// `allCiclos` do ViewModel pode ainda não ter carregado e a folha
-    /// diria "Crie a viagem desta data" por engano.
-    private var destinos: [UUID: (ciclo: CicloSoftex, dia: DiaSoftex)] {
-        let ciclos = RegistroApplePay.ciclosVivos(userId: donoFila, em: contexto)
-        var mapa: [UUID: (ciclo: CicloSoftex, dia: DiaSoftex)] = [:]
-        for compra in compras {
-            mapa[compra.id] = RegistroApplePay.viagemEDia(
-                para: compra.recebidaEm, userId: donoFila, ciclos: ciclos,
-                calendario: DiaDoCalendario.calendarioDoAparelho())
+    /// diria "Crie a viagem desta data" por engano. Ao contrário do registro,
+    /// a folha usa a leitura que lança: erro do banco não pode virar a mesma
+    /// lista vazia de "não existe viagem para a data".
+    private var montagemDestinos: Result<DestinosComprasSemViagem, Error> {
+        RegistroApplePay.destinosDaFila(
+            compras: compras,
+            userId: donoFila,
+            buscarCiclos: { try CiclosLocais.vivosOuErro(userId: donoFila, em: contexto) },
+            calendario: DiaDoCalendario.calendarioDoAparelho())
+    }
+
+    /// Destinos prontos para o `body` e se a leitura falhou. Em falha o mapa
+    /// fica vazio e `ocultarDestino` impede o "Crie a viagem desta data".
+    private var leituraDestinos: (destinos: DestinosComprasSemViagem, falhou: Bool) {
+        switch montagemDestinos {
+        case .success(let mapa):
+            return (destinos: mapa, falhou: false)
+        case .failure:
+            return (destinos: [:], falhou: true)
         }
-        return mapa
     }
 
     var body: some View {
-        let destinos = self.destinos
+        let leitura = leituraDestinos
+
         NavigationStack {
             ScrollView {
                 VStack(spacing: Espaco.m) {
+                    if leitura.falhou {
+                        avisoLeituraViagens
+                    }
                     ForEach(compras) { compra in
-                        cartao(compra, destino: destinos[compra.id])
+                        cartao(compra, destino: leitura.destinos[compra.id],
+                               ocultarDestino: leitura.falhou)
                     }
                 }
                 .padding(.horizontal, Espaco.g + 2)
@@ -95,11 +112,28 @@ struct ComprasSemViagemView: View {
         .presentationDetents([.medium, .large])
     }
 
+    // MARK: Aviso de leitura
+
+    /// Erro do banco ao ler as viagens: fica no topo e vale para todos os
+    /// cartões — sem ele, cada compra pareceria não ter viagem.
+    private var avisoLeituraViagens: some View {
+        Text("Não foi possível ler suas viagens agora. Tente de novo.")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Tema.alertaTexto)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Espaco.g)
+            .padding(.vertical, 14)
+            .background(Tema.alertaFundo, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+    }
+
     // MARK: Cartão de cada compra
 
     @ViewBuilder
     private func cartao(_ compra: CompraAguardandoViagem,
-                        destino: (ciclo: CicloSoftex, dia: DiaSoftex)?) -> some View {
+                        destino: DestinoCompraSemViagem?,
+                        ocultarDestino: Bool) -> some View {
         VStack(alignment: .leading, spacing: Espaco.m) {
             HStack(spacing: Espaco.m) {
                 IconeCategoria(compra.categoria, tamanho: 36)
@@ -123,23 +157,25 @@ struct ComprasSemViagemView: View {
             .accessibilityElement(children: .combine)
 
             HStack(spacing: Espaco.g) {
-                if let destino {
-                    Button {
-                        lancar(compra, em: destino.dia)
-                    } label: {
-                        Text("Lançar em \(destino.ciclo.titulo) · \(dataCurta(destino.dia.diaCivil))")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Tema.marcaTexto)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                if !ocultarDestino {
+                    if let destino {
+                        Button {
+                            lancar(compra, em: destino.dia)
+                        } label: {
+                            Text("Lançar em \(destino.ciclo.titulo) · \(dataCurta(destino.dia.diaCivil))")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Tema.marcaTexto)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text("Crie a viagem desta data para lançar")
+                            .font(.subheadline)
+                            .foregroundStyle(Tema.textoFraco)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Text("Crie a viagem desta data para lançar")
-                        .font(.subheadline)
-                        .foregroundStyle(Tema.textoFraco)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Espaco.p)
                 Button("Descartar", role: .destructive) { paraDescartar = compra }
