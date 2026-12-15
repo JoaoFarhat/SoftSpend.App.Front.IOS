@@ -1514,7 +1514,7 @@ final class CiclosViewModel: ObservableObject {
     }
 
     /// Começo do nome de todo relatório exportado na pasta temporária. A
-    /// exclusão de conta apaga por ele (`ApagarDadosLocais.apagarRelatoriosExportados`).
+    /// exclusão de conta apaga por ele (`ApagarDadosLocais.apagar`, etapa `relatoriosExportados`).
     nonisolated static let prefixoArquivoExportacao = "relatorio_"
 
     /// `.bloqueado` quando a assinatura barra a exportação (§3.5): a tela
