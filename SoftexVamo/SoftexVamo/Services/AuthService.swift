@@ -13,7 +13,7 @@ import os
 @MainActor
 final class AuthService: ObservableObject {
 
-    static let shared = AuthService()
+    static let shared = AuthService(limpezasPendentes: .shared)
 
     @Published var currentUser: UserModel?
     @Published var isAuthenticated: Bool = false
@@ -45,12 +45,31 @@ final class AuthService: ObservableObject {
         try await NetworkManager.shared.deleteAccount()
     }
 
-    /// Costura de teste: a limpeza local depois do DELETE (exigência da Apple,
-    /// docs/publicacao.md §2, "Exclusão de conta"). Em produção roda no
-    /// `mainContext` do `BancoLocal.container`, o mesmo das telas.
+    /// Costura de teste: a limpeza local da conta excluída (exigência das
+    /// lojas, docs/publicacao.md §2 e docs/exclusao-de-conta.md). Em produção
+    /// roda no `mainContext` do `BancoLocal.container`, o mesmo das telas.
+    /// Com o banco só em memória (sem espaço no iPhone), "apagar" não tiraria
+    /// nada do arquivo de verdade: lança e o marcador fica para a próxima
+    /// abertura.
     var apagarDadosLocais: (String) throws -> Void = { userId in
+        guard !BancoLocal.semEspacoNoDisco else { throw ErroApagarDadosLocais.bancoSoEmMemoria }
         try ApagarDadosLocais.apagar(userId: userId, contexto: BancoLocal.container.mainContext)
     }
+
+    /// Os marcadores "apagar os dados de <userId> pendente"
+    /// (docs/exclusao-de-conta.md). Obrigatório no `init`, sem padrão: um
+    /// `AuthService` de teste que caísse no `.shared` leria (e, no logout,
+    /// executaria) os marcadores de verdade do aparelho. O app passa o
+    /// `.shared`; os testes, um armazém em memória.
+    let limpezasPendentes: LimpezasDeContaPendentes
+
+    /// Relógio monotônico em ms (`RelogioMonotonico.agoraMs` no app), o
+    /// mesmo do `NetworkManager`: o fim do DELETE e o início do refresh são
+    /// comparados nele. Com o `Date`, mudar a hora do iPhone podia fazer um
+    /// refresh que começou durante o DELETE parecer posterior.
+    private let relogio: () -> Int64
+
+    static let mensagemExclusaoSemConfirmacao = "Não deu para confirmar a exclusão da conta. Confira a internet e toque em Excluir conta de novo."
 
     /// Costura de teste: a limpeza do resumo "quanto posso gastar hoje" no
     /// App Group. Roda em toda saída de sessão, não só na exclusão de conta.
@@ -132,7 +151,12 @@ final class AuthService: ObservableObject {
 
     private let userKey = "user_data"
 
-    init() {
+    init(
+        limpezasPendentes: LimpezasDeContaPendentes,
+        relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs
+    ) {
+        self.limpezasPendentes = limpezasPendentes
+        self.relogio = relogio
         checkAuthentication()
     }
 
@@ -190,39 +214,157 @@ final class AuthService: ObservableObject {
         isLoading = false
     }
 
+    /// Exclui a conta (docs/exclusao-de-conta.md):
+    ///
+    /// 1. grava "apagar os dados de <userId> pendente" (`aguardandoServidor`)
+    ///    **antes** do DELETE — sem o marcador gravado, o DELETE não sai;
+    /// 2. DELETE deu certo: o marcador vira `confirmada` e o logout apaga os
+    ///    dados locais (`retomarLimpezasPendentes`). Se a limpeza falhar
+    ///    (banco ocupado pelo envio, arquivo travado), o marcador fica e a
+    ///    próxima abertura tenta de novo, até terminar;
+    /// 3. DELETE sem resposta clara (rede, 5xx, resposta perdida): o marcador
+    ///    fica `aguardandoServidor`. Se o servidor tinha aplicado, o próximo
+    ///    pedido dá 401, o servidor recusa o refresh e o
+    ///    `logoutPorSessaoRecusada` confirma e apaga. Se não tinha, um
+    ///    refresh aceito (`sessaoRenovada`), o login da mesma conta ou um
+    ///    logout comum tiram o marcador sem apagar nada;
+    /// 4. DELETE recusado pelo servidor com 4xx: não foi aplicado, o
+    ///    marcador sai.
+    ///
+    /// O `user_data` é o fallback para o app que ainda não repovoou
+    /// `currentUser` (foi acordado pela ação do Apple Pay com o iPhone
+    /// trancado). Sem nenhum `userId` não há o que marcar nem apagar: o
+    /// DELETE sai como antes.
     func deleteAccount() async {
         isLoading = true
         errorMessage = nil
+        defer { isLoading = false }
+
+        let userId = currentUser?.id ?? UsuarioSalvo.id()
+        if let userId {
+            do {
+                try limpezasPendentes.marcarAguardandoServidor(userId)
+            } catch {
+                Self.logger.error("Não gravou o marcador da limpeza; DELETE não enviado")
+                mostrarErroDeExclusao("Não foi possível excluir a conta. Tente novamente.")
+                return
+            }
+            exclusoesEmAndamento.insert(userId)
+        }
 
         do {
             try await deletarContaNoServidor()
-
-            // Só depois do DELETE dar certo: apaga os dados locais da conta —
-            // exigência da Apple (docs/publicacao.md §2). Falha na limpeza só
-            // sai no log: a conta já não existe no servidor, não há o que
-            // desfazer, e o logout acontece do mesmo jeito. O `user_data` é o
-            // fallback para o app que ainda não repovoou `currentUser` (foi
-            // acordado pela ação do Apple Pay com o iPhone trancado). O sync
-            // da conta para antes, para não regravar o que está sendo apagado.
-            encerrarSync()
-            if let userId = currentUser?.id ?? UsuarioSalvo.id() {
-                do {
-                    try apagarDadosLocais(userId)
-                } catch {
-                    Self.logger.error("Falha ao apagar dados locais da conta: \(error.localizedDescription, privacy: .public)")
-                }
-            }
-
-            // A conta (e seus refresh tokens, via cascade) ja foi removida no
-            // backend, entao nao ha o que revogar.
-            logout(revogandoNoServidor: false)
         } catch {
-            let message = (error as? APIError)?.localizedDescription ?? "Não foi possível excluir a conta. Tente novamente."
-            errorMessage = message
-            errorManager?.show(title: "Erro ao excluir conta", message: message)
+            encerrarTentativaDeExclusao(userId)
+            tratarFalhaDoDelete(error, userId: userId)
+            return
         }
+        encerrarTentativaDeExclusao(userId)
 
-        isLoading = false
+        if let userId {
+            limpezasPendentes.marcarConfirmada(userId)
+        }
+        // A conta (e seus refresh tokens, via cascade) já foi removida no
+        // servidor, então não há o que revogar. O logout apaga os dados.
+        logout(revogandoNoServidor: false)
+    }
+
+    /// DELETEs em voo, por `userId`, e o instante (relógio monotônico, ms)
+    /// em que a última tentativa de cada conta terminou. Só memória: um
+    /// refresh aceito só prova que a conta existe se começou **depois** do
+    /// DELETE terminar — antes, o servidor pode ter respondido ao refresh e
+    /// só então apagado a conta. Depois de reabrir o app, toda renovação é
+    /// posterior (nenhum DELETE desta execução).
+    private var exclusoesEmAndamento: Set<String> = []
+    private var fimDaUltimaExclusao: [String: Int64] = [:]
+
+    private func encerrarTentativaDeExclusao(_ userId: String?) {
+        guard let userId else { return }
+        exclusoesEmAndamento.remove(userId)
+        fimDaUltimaExclusao[userId] = relogio()
+    }
+
+    /// O servidor aceitou o refresh token da conta (`NetworkManager`, com o
+    /// instante monotônico em que a renovação começou): ela existe. Um
+    /// DELETE dela que ficou sem resposta não foi aplicado, e o marcador
+    /// `aguardandoServidor` sai — sem apagar nada. Só quando:
+    ///
+    /// - a conta renovada é a logada agora (o `user_data` vale como no
+    ///   logout, para o app acordado pelo atalho);
+    /// - nenhum DELETE dela está em voo;
+    /// - a renovação começou depois do fim do último DELETE (no empate, não).
+    ///
+    /// Marcador `confirmada` nunca sai por aqui: a conta já foi dada como
+    /// excluída, e só a limpeza terminada o tira.
+    ///
+    /// Um 2xx comum não serve de prova: o access token é um JWT que o
+    /// servidor pode aceitar sem olhar se a conta ainda existe. O refresh
+    /// token, não — ele sai do banco junto com a conta.
+    func sessaoRenovada(userId: String, iniciadoEmMs: Int64) {
+        guard (currentUser?.id ?? UsuarioSalvo.id()) == userId,
+              limpezasPendentes.estado(de: userId) == .aguardandoServidor,
+              !exclusoesEmAndamento.contains(userId) else { return }
+        if let fim = fimDaUltimaExclusao[userId], iniciadoEmMs <= fim { return }
+        limpezasPendentes.remover(userId)
+    }
+
+    /// O DELETE falhou. `.authentication` é a sessão que acabou no meio: o
+    /// `NetworkManager` já pediu o logout — o `logoutPorSessaoRecusada` se o
+    /// servidor recusou o refresh (repetindo um DELETE já aplicado, é a
+    /// conta que não existe mais: confirma e apaga), o logout comum se foi
+    /// rede (o marcador sai sem apagar). A tela de entrada aparece; não há
+    /// erro para mostrar. 4xx é recusa clara: o marcador sai. O resto (rede,
+    /// 5xx, 404, cofre trancado) não diz se o servidor aplicou: o marcador
+    /// fica esperando.
+    private func tratarFalhaDoDelete(_ error: Error, userId: String?) {
+        if case APIError.authentication = error {
+            return
+        }
+        if let userId, Self.exclusaoRecusadaPeloServidor(error) {
+            limpezasPendentes.remover(userId)
+        }
+        let message: String
+        if let apiError = error as? APIError {
+            message = apiError.localizedDescription
+        } else if error is URLError {
+            message = Self.mensagemExclusaoSemConfirmacao
+        } else {
+            message = "Não foi possível excluir a conta. Tente novamente."
+        }
+        mostrarErroDeExclusao(message)
+    }
+
+    /// O servidor respondeu e recusou: 4xx com certeza não apagou a conta.
+    /// 404 fica de fora (pode ser a conta que já não existe) e 408 também
+    /// (o pedido pode ter chegado).
+    nonisolated static func exclusaoRecusadaPeloServidor(_ error: Error) -> Bool {
+        guard case APIError.serverError(_, _, let statusCode) = error else { return false }
+        return (400..<500).contains(statusCode) && statusCode != 404 && statusCode != 408
+    }
+
+    private func mostrarErroDeExclusao(_ message: String) {
+        errorMessage = message
+        errorManager?.show(title: "Erro ao excluir conta", message: message)
+    }
+
+    /// Apaga os dados das contas confirmadas como excluídas e tira o
+    /// marcador de cada uma que terminou. Falhou: só loga e o marcador fica —
+    /// roda de novo em todo logout e a cada vez que o app fica ativo
+    /// (`SoftexVamoApp`), até concluir.
+    ///
+    /// Nunca apaga os dados da conta logada agora: uma conta confirmada que
+    /// entrou de novo seria contraditório, e apagar o que ela está usando
+    /// é pior que esperar.
+    func retomarLimpezasPendentes() {
+        for userId in limpezasPendentes.confirmadas() {
+            if isAuthenticated, currentUser?.id == userId { continue }
+            do {
+                try apagarDadosLocais(userId)
+                limpezasPendentes.remover(userId)
+            } catch {
+                Self.logger.error("Limpeza da conta excluída não terminou; tenta de novo depois: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Encerra a sessão local imediatamente e, opcionalmente, revoga o refresh
@@ -238,8 +380,34 @@ final class AuthService: ObservableObject {
     /// não tem o que mandar (§1.3). A leitura vem ANTES do descarte: o
     /// pendente vale como o cofre e o refresh que ele guarda é o atual — o do
     /// Keychain já foi trocado, e revogá-lo contaria como reuso.
+    ///
+    /// Exclusão de conta pendente (docs/exclusao-de-conta.md): se a conta que
+    /// sai tem o marcador `aguardandoServidor` — o DELETE saiu e a resposta
+    /// não chegou —, o logout comum ("Sair da conta", rede esgotando o
+    /// refresh, login ilegível) **tira** o marcador sem apagar nada: nada
+    /// disso prova que a conta sumiu, e apagar levaria o que ainda não subiu
+    /// de uma conta viva. Só o `logoutPorSessaoRecusada` confirma. Em
+    /// seguida roda a limpeza das contas já confirmadas.
     func logout(revogandoNoServidor: Bool = true) {
+        encerrarSessao(revogandoNoServidor: revogandoNoServidor, sessaoRecusada: false)
+    }
+
+    /// Logout porque o servidor **recusou** o refresh token
+    /// (`NetworkManager`, `refreshRecusadoPeloServidor`). Com uma exclusão
+    /// da conta esperando resposta, é a prova de que o DELETE foi aplicado:
+    /// o marcador vira `confirmada` e a limpeza apaga os dados. Sem
+    /// exclusão pendente, é o logout comum (sem revogar: o servidor já
+    /// recusou a sessão).
+    func logoutPorSessaoRecusada() {
+        encerrarSessao(revogandoNoServidor: false, sessaoRecusada: true)
+    }
+
+    private func encerrarSessao(revogandoNoServidor: Bool, sessaoRecusada: Bool) {
+        // O sync da conta para antes de qualquer limpeza, para não regravar
+        // o que está sendo apagado.
         encerrarSync()
+        // Lido antes de apagar `currentUser` e o `user_data`.
+        let userIdQueSai = currentUser?.id ?? UsuarioSalvo.id()
         let refreshToken = lerRefreshTokenParaRevogar()
         descartarTokensEmMemoria()
 
@@ -250,6 +418,16 @@ final class AuthService: ObservableObject {
         currentUser = nil
         isAuthenticated = false
         desligarBloqueio()
+
+        if let userIdQueSai,
+           limpezasPendentes.estado(de: userIdQueSai) == .aguardandoServidor {
+            if sessaoRecusada {
+                limpezasPendentes.marcarConfirmada(userIdQueSai)
+            } else {
+                limpezasPendentes.remover(userIdQueSai)
+            }
+        }
+        retomarLimpezasPendentes()
 
         guard revogandoNoServidor, let refreshToken else { return }
 
@@ -292,6 +470,13 @@ final class AuthService: ObservableObject {
 
         self.currentUser = user
         self.isAuthenticated = true
+
+        // A conta entrou: ela existe no servidor. Um DELETE dela que ficou
+        // sem resposta não foi aplicado, e o marcador sai — senão um logout
+        // futuro apagaria os dados de uma conta viva.
+        if limpezasPendentes.estado(de: response.id) == .aguardandoServidor {
+            limpezasPendentes.remover(response.id)
+        }
 
         let dto = UserDTO(id: response.id, nome: response.nome, username: response.username, email: response.email)
         if let userData = try? JSONEncoder().encode(dto) {

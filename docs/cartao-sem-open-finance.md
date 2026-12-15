@@ -79,6 +79,7 @@ enum ResultadoRegistro: Equatable {
 **Gravação:** igual ao `CiclosViewModel.createNewGasto`, sem passar por ele (ele depende de `atualCiclo`, que é estado de tela):
 - `GastosDia(valor:titulo:categoria:dia:)` + `modelContext.insert`, **sem** `dia.gastos.append` (pegadinha 3 do `AGENTS.md`), `ciclo.gasto_total += valor`, `try modelContext.save()`. `syncStatus` fica `.pending`.
 - Se o `viewModel` estiver na tela, ele enxerga a mudança porque o contexto é o mesmo; a tarefa confere que `atualCiclo.gasto_total` e a lista de gastos do dia atualizam sem reabrir o app.
+- Depois do `save`, só no caminho `.gravado`, chama `avisar(ciclo, agora)`. O padrão é `AvisoDiaria.verificar(..., podePedirPermissao: false)`: com a permissão de notificação já concedida, o aviso de 80%/passou sai na hora do pagamento; se ela ainda não foi perguntada, a ação roda sem tela e **não pede nem agenda**. Fila, duplicata, cartão desligado e recusas não avisam. Permissão negada ou falha ao agendar não desfaz o gasto.
 
 **Duplicata** (mesma compra chegando duas vezes: o Atalhos às vezes dispara duas vezes, e a automação do Apple Watch pode repetir):
 - É duplicata se já existe gasto vivo (`deletadoEm == nil`) **ou item na fila** do mesmo usuário com **o mesmo valor, o mesmo estabelecimento (comparado sem acento, sem maiúsculas e sem espaços repetidos) e criado há menos de 60 segundos**. Resultado `.duplicado`, sem gravar.
@@ -148,7 +149,6 @@ A tela fica atrás da linha de Perfil e também aparece uma vez como dica no pri
 ### 1.8 Fora do escopo (decisões abertas)
 
 - **Gravar o nome do cartão no gasto** exige campo novo no `@Model` e no servidor (V2 e migration). **Resposta do §2: a conciliação não precisa dele** (casa por valor, data e texto, §2.5), então continua fora.
-- Aviso de 80% da diária ao registrar por atalho (`AvisoDiaria`): hoje só dispara dentro do fluxo do app; a v1 não dispara.
 - Melhorar a lista de palavras por categoria.
 
 ### 1.9 Tarefa para o Devin (os detalhes estão aqui; a nota do projeto só aponta para esta seção)

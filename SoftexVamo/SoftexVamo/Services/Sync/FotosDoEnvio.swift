@@ -15,6 +15,7 @@ nonisolated struct FotoCiclo: Equatable {
     let valorTotal: Decimal
     let diaria: Decimal
     let periodo: String
+    let moeda: String
     let deletadoEm: Date?
 
     init(_ ciclo: CicloSoftex) {
@@ -22,6 +23,7 @@ nonisolated struct FotoCiclo: Equatable {
         valorTotal = ciclo.valor_total
         diaria = ciclo.diaria
         periodo = ciclo.periodo
+        moeda = ciclo.moeda
         deletadoEm = ciclo.deletadoEm
     }
 }
@@ -45,6 +47,9 @@ nonisolated struct FotoGasto: Equatable {
     let titulo: String
     let valor: Decimal
     let categoria: Categoria
+    let moedaOriginal: String?
+    let valorOriginal: Decimal?
+    let cotacao: Decimal?
     let diaId: UUID?
     let deletadoEm: Date?
     let comprovanteDataCriptografado: Data?
@@ -54,6 +59,9 @@ nonisolated struct FotoGasto: Equatable {
         titulo = gasto.titulo
         valor = gasto.valor
         categoria = gasto.categoria
+        moedaOriginal = gasto.moedaOriginal
+        valorOriginal = gasto.valorOriginal
+        cotacao = gasto.cotacao
         diaId = gasto.dia?.id
         deletadoEm = gasto.deletadoEm
         comprovanteDataCriptografado = gasto.comprovanteDataCriptografado
