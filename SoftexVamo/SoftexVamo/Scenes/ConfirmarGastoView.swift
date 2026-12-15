@@ -35,7 +35,8 @@ struct LancarGastoView: View {
             inicial = Consentimento.leituraAutomatica == nil ? .consentimento : .camera
         }
         _etapa = State(initialValue: inicial)
-        _rascunho = State(initialValue: rascunho ?? RascunhoGasto(dia: diaDeHoje(ciclo, hoje: hoje)))
+        _rascunho = State(initialValue: rascunho ?? RascunhoGasto(dia: diaDeHoje(ciclo, hoje: hoje),
+                                                                  moeda: ciclo.moeda))
     }
 
     var body: some View {
@@ -154,7 +155,7 @@ struct ConfirmarGastoView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var tamanhoValor: CGFloat = 38
     @ScaledMetric(relativeTo: .body) private var larguraMiniatura: CGFloat = 52
 
-    private enum Campo { case valor, descricao }
+    private enum Campo { case valor, cotacao, descricao }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -162,6 +163,7 @@ struct ConfirmarGastoView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Espaco.m) {
                     cabecalho
+                    linhaCotacao
 #if DEBUG
                     botaoCopiarLeitura
 #endif
@@ -191,6 +193,9 @@ struct ConfirmarGastoView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Tema.fundo.ignoresSafeArea())
+        // Gasto novo em outra moeda: pede a sugestão da cotação. Na edição a
+        // cotação guardada já está fixada e nada é buscado (regra 4).
+        .task { rascunho.prepararCotacao() }
         .safeAreaInset(edge: .bottom) {
             BotaoPrincipal(rascunho.editando ? "Salvar alterações" : "Salvar gasto", acao: salvar)
                 .disabled(!rascunho.podeSalvar)
@@ -306,23 +311,111 @@ struct ConfirmarGastoView: View {
         .accessibilityLabel(rascunho.temComprovante ? "Comprovante anexado. Trocar ou remover" : "Adicionar comprovante")
     }
 
+    private var moedaAtual: GastoEmMoeda.Moeda? { GastoEmMoeda.moeda(codigo: rascunho.moeda) }
+
     private var campoValor: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("R$")
+            seletorMoeda
             TextField("0,00", text: Binding(
                 get: { rascunho.valorTexto },
                 set: { rascunho.valorTexto = $0; rascunho.marcarEditado(.valor) }
             ))
             .keyboardType(.decimalPad)
             .focused($foco, equals: .valor)
+            .accessibilityLabel("Valor em \(moedaAtual?.nome.lowercased() ?? "reais")")
         }
         .font(.larga(tamanhoValor, .bold))
         .monospacedDigit()
         .minimumScaleFactor(0.6)
         .lineLimit(1)
         .foregroundStyle(Tema.texto)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Valor em reais")
+    }
+
+    /// Símbolo da moeda com o menu das moedas (vem marcada a da viagem; o
+    /// Real fica sempre no topo: "lançar em reais" nunca some).
+    private var seletorMoeda: some View {
+        Menu {
+            ForEach(GastoEmMoeda.moedas) { moeda in
+                Button {
+                    rascunho.trocarMoeda(moeda.codigo)
+                } label: {
+                    if moeda.codigo == rascunho.moeda {
+                        Label(MoedaNaTela.rotulo(moeda), systemImage: "checkmark")
+                    } else {
+                        Text(MoedaNaTela.rotulo(moeda))
+                    }
+                }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(moedaAtual?.simbolo ?? "R$")
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Tema.textoFraco)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Moeda, \(moedaAtual?.nome ?? "Real")")
+        .accessibilityHint("Toque para lançar em outra moeda")
+    }
+
+    // MARK: Cotação
+
+    /// "Cotação 6,21 · = R$ 77,63": a cotação é editável com um toque; abaixo,
+    /// o aviso de que ela não tem IOF (regra 6). A busca nunca mostra erro:
+    /// sem sugestão, o campo fica vazio e o Salvar espera a cotação.
+    @ViewBuilder
+    private var linhaCotacao: some View {
+        if !rascunho.emReais {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Cotação")
+                        .foregroundStyle(Tema.textoFraco)
+                    TextField("0,00", text: Binding(
+                        get: { rascunho.cotacaoTexto },
+                        set: { rascunho.editarCotacao($0) }
+                    ))
+                    .keyboardType(.decimalPad)
+                    .focused($foco, equals: .cotacao)
+                    .fixedSize()
+                    .foregroundStyle(Tema.marcaTexto)
+                    .accessibilityLabel("Cotação, reais por 1 \(moedaAtual?.nome.lowercased() ?? "unidade")")
+                    if rascunho.buscandoCotacao {
+                        ProgressView().controlSize(.mini)
+                    }
+                    if rascunho.cotacao != nil {
+                        Text("· = \(formatarBRL(rascunho.valor))")
+                            .foregroundStyle(Tema.texto)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.body)
+                .monospacedDigit()
+                Text(textoApoioCotacao)
+                    .font(.footnote)
+                    .foregroundStyle(Tema.textoFraco)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Espaco.g)
+            .padding(.vertical, Espaco.m)
+            .background(Tema.superficie, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { foco = .cotacao }
+        }
+    }
+
+    private var textoApoioCotacao: String {
+        if rascunho.buscandoCotacao && rascunho.cotacaoTexto.isEmpty {
+            return "Buscando a cotação do dia. \(MoedaNaTela.avisoCotacao)"
+        }
+        if rascunho.faltaCotacao {
+            return "Digite a cotação (reais por 1 \(moedaAtual?.simbolo ?? "")) para salvar."
+        }
+        if rascunho.origemCotacao == .ultimaUsada {
+            return "Última cotação que você usou nesta moeda; ajuste se quiser."
+        }
+        return MoedaNaTela.avisoCotacao
     }
 
     // MARK: Campos
@@ -459,9 +552,10 @@ struct ConfirmarGastoView: View {
         let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje)
         if case .durante = resumo.estado,
            let dia = rascunho.dia, Calendar.current.isDate(dia.data, inSameDayAs: hoje) {
-            // Na edição, o valor antigo já está no total de hoje.
+            // Na edição, o valor antigo já está no total de hoje. Tudo em
+            // reais: `valor` já é o convertido quando o gasto é em outra moeda.
             let jaContado = rascunho.diaOriginal.map { Calendar.current.isDate($0.data, inSameDayAs: hoje) } == true
-                ? rascunho.valorOriginal : 0
+                ? rascunho.valorAntesDaEdicao : 0
             let sobra = sobraDepois(de: rascunho.valor - jaContado, resumo: resumo)
             let passou = sobra < 0
             Group {
@@ -531,7 +625,8 @@ struct ConfirmarGastoView: View {
                 return
             }
 
-            let valorGabarito = rascunho.valor > 0 ? rascunho.valor : leitura.extraido.valor
+            // O valor impresso na nota, na moeda dela (não o convertido).
+            let valorGabarito = rascunho.valorDigitado > 0 ? rascunho.valorDigitado : leitura.extraido.valor
             let lojaGabarito = leitura.extraido.titulo ?? rascunho.titulo
 
             do {
@@ -574,6 +669,8 @@ struct ConfirmarGastoView: View {
                 aoSalvar()
             } catch is FalhaComprovante {
                 rascunho.aviso = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."
+            } catch let erro as CotacaoFaltando {
+                rascunho.aviso = erro.localizedDescription
             } catch let erro as ErroSemEspaco {
                 // Sem espaço + sem internet: o gasto não foi gravado e a
                 // frase do erro explica o porquê; o formulário fica aberto.
