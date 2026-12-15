@@ -351,7 +351,7 @@ final class RascunhoGasto {
 
     /// Abre com a moeda, o valor original e a cotação guardados no gasto,
     /// sem buscar a cotação de novo (regra 4). Sem os três juntos, em reais.
-    init(editando gasto: GastosDia,
+    init(editando gasto: GastosDia, imagemComprovante: UIImage? = nil,
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
@@ -383,9 +383,15 @@ final class RascunhoGasto {
         // Remoção pendente de sync (feita offline): o comprovante já não conta.
         comprovanteSalvo = temComprovanteValido(gasto)
         urlSalva = comprovanteSalvo ? gasto.comprovanteUrl : nil
-        if comprovanteSalvo, let dados = gasto.comprovanteData {
-            // Comprovante local ainda não enviado: mostra a miniatura.
-            imagem = UIImage(data: dados)
+        if comprovanteSalvo {
+            if let imagemComprovante {
+                // O detalhe já decifrou/decodificou a nota: reutiliza em vez de
+                // repetir AES-GCM e JPEG na thread principal ao abrir a edição.
+                imagem = imagemComprovante
+            } else if let dados = gasto.comprovanteData {
+                // Comprovante local ainda não enviado: mostra a miniatura.
+                imagem = UIImage(data: dados)
+            }
         }
     }
 
