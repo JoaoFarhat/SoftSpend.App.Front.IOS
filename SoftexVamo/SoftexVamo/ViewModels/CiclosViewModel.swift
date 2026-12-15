@@ -165,6 +165,10 @@ final class CiclosViewModel: ObservableObject {
 
     private func showError(_ error: Error) {
         viewModelLogger.error("CiclosViewModel error: \(error.localizedDescription, privacy: .public)")
+        // Leituras em segundo plano (abrir o app, trocar de viagem): sem
+        // conexão o app segue com o que está no iPhone, e a faixa da
+        // `MainView` já diz que está sem internet. Nada de alerta.
+        guard !ErroDeConexao.eh(error) else { return }
         errorManager?.show(error: error)
     }
 
