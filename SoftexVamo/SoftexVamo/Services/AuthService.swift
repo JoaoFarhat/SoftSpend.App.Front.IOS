@@ -362,7 +362,12 @@ final class AuthService: ObservableObject {
                 try apagarDadosLocais(userId)
                 limpezasPendentes.remover(userId)
             } catch {
-                Self.logger.error("Limpeza da conta excluída não terminou; tenta de novo depois: \(error.localizedDescription, privacy: .public)")
+                // Dado de conta excluída ficou no aparelho: erro crítico no
+                // log e, com a sessão fechada, a tela de entrada avisa.
+                Self.logger.fault("Limpeza da conta excluída não terminou; tenta de novo depois: \(error.localizedDescription, privacy: .public)")
+                if error is ApagarDadosLocais.FalhaNaLimpeza, !isAuthenticated {
+                    errorMessage = ApagarDadosLocais.mensagemLimpezaIncompleta
+                }
             }
         }
     }

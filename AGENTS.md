@@ -823,7 +823,12 @@ Spec: `docs/exclusao-de-conta.md`.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
   (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
   `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
-  memória lança `bancoSoEmMemoria`.
+  memória lança `bancoSoEmMemoria`. Cada etapa (`Etapa`: banco, fila,
+  cartões, cópias `.corrompido-*` de cada lista, backups do banco,
+  relatórios) roda mesmo se outra falhar; no fim, qualquer falha vira
+  `FalhaNaLimpeza` com as `etapas` (`removerItem` é a costura de teste). O
+  `retomarLimpezasPendentes` loga como `fault` e, com a sessão fechada,
+  mostra `mensagemLimpezaIncompleta` na tela de entrada.
 - **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
   inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
   `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)
