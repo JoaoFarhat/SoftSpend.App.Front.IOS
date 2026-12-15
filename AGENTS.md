@@ -52,8 +52,9 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
   completo (com `userInfo`) e `.sqlite`, `-wal` e `-shm` são **movidos** para
   `Application Support/softspend-backup-<yyyyMMdd-HHmmss>/`; depois um banco
-  novo é criado. Nunca `removeItem`. Abertura normal não loga "backup" nem
-  "quarentena".
+  novo é criado. Nunca `removeItem` — a única exceção é a exclusão de conta
+  confirmada, que apaga todas as `softspend-backup-*` (ver "Exclusão de
+  conta" abaixo). Abertura normal não loga "backup" nem "quarentena".
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
@@ -276,15 +277,21 @@ passada seguinte converge. O `calendario` entra por parâmetro no helper e no
 alterado — o `Date` do `DiaSoftex` continua, sem V2 do `SoftSpendSchemaV1`.
 Testes em `SoftSpendTests/DiaDoCalendarioTests.swift`.
 
-**Backoff exponencial**: base 60s, teto 3600s (1h). `marcarFalha` incrementa
-`tentativas` e seta `proximaTentativaEm`. `deveTentar` só retorna `true` se
+**Backoff exponencial com sorteio**: base 60 s, teto 3600 s (1 h) aplicado
+depois do acréscimo. `marcarFalha` incrementa `tentativas`, sorteia `s` entre
+0 e 0,2 pela fonte injetável do `SyncActor` (`sorteio`, padrão
+`Double.random(in: 0...0.2)`) e seta `proximaTentativaEm` a partir do relógio
+injetável (`relogio`, padrão `Date()`): `min(60 × 2^tentativas × (1 + s),
+3600)`. Cada falha sorteia de novo, então aparelhos e itens que falharam
+juntos não voltam no mesmo instante. `deveTentar` só retorna `true` se
 `proximaTentativaEm <= agora`. Exceção: `429` do limite por minuto
 (`isLimitePorMinuto`; o `429` `daily_ai_limit`, do teto diário de IA, segue
 como falha) não é falha — `marcarAguardandoLimite` deixa `.pending`, sem
 contar tentativa e com `syncError = nil`, e `proximaTentativaEm = agora + 60
-s`. O primeiro 429 também liga `limiteAtingidoNesteSync` (zerado no começo de
-`sync`): todas as etapas param de chamar a API e as passadas restantes não
-rodam, mesmo com `forcar: true`. Testes em
+s`, sem sorteio. O primeiro 429 também liga `limiteAtingidoNesteSync` (zerado
+no começo de `sync`): todas as etapas param de chamar a API e as passadas
+restantes não rodam, mesmo com `forcar: true`. Testes em
+`SoftSpendTests/BackoffComSorteioTests.swift` e
 `SoftSpendTests/LimitePorMinutoTests.swift`.
 
 **Token trancado (iPhone bloqueado no meio do envio)**: os tokens ficam no
@@ -473,6 +480,24 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
 
+**Moeda do gasto e da viagem (sem tela ainda)**: `GastoCreateRequest`/
+`GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
+(do `GastosDia` do V2) e `CicloCreateRequest`/`CicloUpdateRequest` levam
+`moeda`. O `encode(to:)` dos pedidos de gasto manda as três chaves sempre,
+com `null` explícito no gasto em reais — no `PUT`, chave ausente faria o
+servidor manter a cotação antiga. `GastosDiaResponse` lê os três com
+`decimalFlexivel` (número ou texto; a `cotacao` vem como texto; ausente,
+nulo ou ilegível vira `nil`) e `CicloResponse.moeda` é opcional (sem ela, a
+viagem fica `"BRL"`). `FotoGasto`/`FotoCiclo` incluem os campos: trocar a
+cotação durante o envio é mudança (`.pending`). Na leitura do servidor
+entram só sem alteração local, como o resto. `createNewGasto` recebe os
+três com padrão `nil` (gasto em reais). `editGasto` recebe
+`moeda: MoedaDoGasto` (`GastosDiaModel.swift`): `.manter` (padrão) deixa e
+reenvia o que o gasto já tem — a tela de hoje não conhece moeda e não pode
+apagar a cotação —, `.reais` limpa os três (`null` no `PUT`) e
+`.definir(moeda:valor:cotacao:)` troca. `createNewCiclo` recebe `moeda` com padrão `"BRL"` e `editCiclo` com padrão
+`nil`, que mantém a moeda atual. Testes em `SoftSpendTests/MoedaSyncTests.swift`.
+
 ### ComprovanteCrypto
 
 `GastosDia.comprovanteData` é uma propriedade `@Transient` de só leitura que
@@ -521,7 +546,7 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Intents/SoftSpendAtalhos.swift` — `AppShortcutsProvider` com frases em
   português contendo `\(.applicationName)` (exigência da Apple).
 - `Services/RegistroApplePay.swift` — regra pura (recebe `ModelContext`,
-  `userId`, `agora`, `calendario`, fila, cartoes): filtro por cartão
+  `userId`, `agora`, `calendario`, fila, cartoes e `avisar`): filtro por cartão
   (`CartoesApplePay.registrarChegada` — todo nome que chega entra na lista,
   desligado devolve `.ignoradoCartaoDesligado` antes de gravar ou ir para a
   fila), parse do valor (`ValorDaCompra`), categoria por
@@ -529,6 +554,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   (em sobreposição, a que começou primeiro), duplicata em janela
   deslizante de 60 s (mesmo valor + estabelecimento normalizado, em gasto
   vivo **ou** item da fila). Sem viagem/dia de hoje, vai para a fila.
+  No `.gravado`, depois do `save`, chama `avisar` — o padrão é
+  `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
+  quando a permissão já foi concedida e nunca abre o pedido do sistema sem
+  tela; fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
   token é `WhenUnlockedThisDeviceOnly`. Sem `user_data`, recusa
@@ -609,7 +638,8 @@ linha a linha).
   traduz o `scenePhase` da raiz (`.active` = `comecou`, `.background` =
   `parou`; `.inactive` só mexe na cortina) e os pedidos ao `LAContext`
   (`Biometria`, `.deviceOwnerAuthentication`). Relógio `CLOCK_MONOTONIC`
-  (conta com o iPhone dormindo), injetado nos testes.
+  (conta com o iPhone dormindo) e consulta da trava do iPhone são injetados
+  nos testes.
 - Cortina: `CortinaNaCena` (`Scenes/BloqueioView.swift`) põe uma `UIWindow`
   em `.alert + 1` por cena — cobre folhas e alertas e a foto do seletor de
   apps. Não trocar por overlay na raiz (folhas ficariam por cima).
@@ -618,8 +648,11 @@ linha a linha).
   resumo e o widget só pode ler `PainelHoje.conteudoDoWidget` (`.bloqueado`).
   O atalho do Apple Pay grava mesmo assim, sem detalhes na resposta
   (`RegistrarGastoIntent.resposta`); avisos de diária sem valor nem cidade.
-- Todo `logout` desliga (`AuthService.desligarBloqueio`). Erro do pedido vai
-  ao log só com tipo/domínio/código e não se confunde com cancelamento.
+- Todo `logout` desliga (`AuthService.desligarBloqueio`). iPhone sem código
+  não desliga a chave: `.semTrava` destranca só desta vez e, enquanto a
+  consulta der `false`, nem a partida a frio nem a volta depois de 30 s
+  trancam. Erro do pedido vai ao log só com tipo/domínio/código e não se
+  confunde com cancelamento.
 - Testes: `EstadoDoBloqueioTests` (um por linha) e `BloqueioDoAppTests`.
 
 ### Assinatura no app (I1, StoreKit 2)
@@ -688,6 +721,50 @@ excluir a conta ficam livres.
   importar fatura.
 - Testes: `SoftSpendTests/BloqueiosAssinaturaTests.swift` (`Fabrica` monta o
   VM com `FakeLojaAssinatura`/`FakeAssinaturaAPI`).
+
+### Exclusão de conta (marcador de limpeza pendente)
+
+Spec: `docs/exclusao-de-conta.md`.
+
+- `LimpezasDeContaPendentes` (`UserDefaults`) guarda por `userId`
+  `aguardandoServidor` (gravado **antes** do `DELETE /auth/conta`; sem ele o
+  DELETE não sai) ou `confirmada`. Vira `confirmada` só no 2xx do DELETE ou
+  no `AuthService.logoutPorSessaoRecusada` (o servidor recusou o refresh com
+  401/403 — `refreshRecusadoPeloServidor`; o `NetworkManager.shared` liga
+  esse caminho em `aoRecusarSessao`, os managers de teste caem no
+  `aoDeslogar`). **Logout comum nunca confirma**: "Sair", refresh por rede e
+  login ilegível tiram o marcador sem apagar. Também sai no 4xx do DELETE
+  (exceto 404/408), no login da mesma conta, num refresh aceito que começou
+  depois do fim do DELETE (`aoRenovarSessao` → `sessaoRenovada`; um 2xx
+  comum não prova que a conta existe) e quando a limpeza termina.
+- Refresh aceito: o `TokenRefresher` lê o instante antes de enviar o
+  `/auth/refresh` no relógio monotônico (`relogio` do `init` do
+  `NetworkManager`, ms) e o `AuthService` compara com o fim do DELETE no
+  mesmo relógio (`init(limpezasPendentes:relogio:)`). Só tira o marcador
+  `aguardandoServidor` da conta logada, sem DELETE em voo e com o refresh
+  começado depois (empate não conta). `confirmada` nunca sai por aqui.
+- O `AuthService` recebe `limpezasPendentes` no `init`, **sem padrão**
+  (app: `.shared`; testes: `AuthService.deTeste()` /
+  `LimpezasDeContaPendentes.emMemoria()`, em `SoftSpendTests/MarcadoresEmMemoria.swift`).
+  O armazenamento fica atrás de `ArmazemDeMarcadores` (`UserDefaults` no app).
+- Entrada ilegível no marcador não some: a leitura a ignora (log só com a
+  quantidade, sem o `userId`) e gravar/remover outra conta a mantém como
+  estava. Valor inteiro que não é dicionário vai para
+  `limpezas_de_conta_pendentes.ilegivel`, sem sobrescrever.
+- `AuthService.retomarLimpezasPendentes()` roda em todo `logout` e sempre
+  que a cena fica `.active`; nunca apaga a conta logada.
+- `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
+  (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
+  `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
+  memória lança `bancoSoEmMemoria`.
+- **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
+  inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
+  `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)
+  —, mesmo misturando outras contas: o app nunca as lê e o sincronizado das
+  outras contas está no servidor. Só com a exclusão `confirmada`; cópia que
+  não sai faz a limpeza falhar e o marcador fica. Os arquivos ativos não são
+  tocados. Fora daqui, a quarentena continua sem apagar nada.
+- Testes em `SoftSpendTests/ExclusaoDeContaPendenteTests.swift`.
 
 ### Pegadinhas SwiftData / SwiftUI (crashes conhecidos)
 

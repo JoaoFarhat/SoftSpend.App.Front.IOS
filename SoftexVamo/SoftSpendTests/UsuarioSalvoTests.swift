@@ -56,7 +56,8 @@ struct UsuarioSalvoTests {
 
         let r = try RegistroApplePay.registrar(valor: "10,00", estabelecimento: "Padaria",
                                                userId: id, em: ctx, fila: fila,
-                                               cartoes: cartoes, agora: agora, calendario: cal)
+                                               cartoes: cartoes, agora: agora, calendario: cal,
+                                               avisar: { _, _ in })
         guard case .gravado = r else {
             Issue.record("esperava .gravado, veio \(r)")
             return

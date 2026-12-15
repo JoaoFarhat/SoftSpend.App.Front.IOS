@@ -24,6 +24,8 @@ nonisolated final class FakeFaturaAPI: FaturaAPI, @unchecked Sendable {
     )
     var erroAoLer: Error?
     var erroAoGravar: Error?
+    var erroAoConfirmar: Error?
+    var erroAoRemover: Error?
     /// Atraso opcional antes de responder a leitura — simula servidor
     /// lento, para testar o cancelamento da leitura em voo.
     var atrasoLeitura: Duration?
@@ -90,7 +92,9 @@ nonisolated final class FakeFaturaAPI: FaturaAPI, @unchecked Sendable {
         lock.lock()
         _chamadas.append("confirmar")
         _confirmados.append(matchId)
+        let erro = erroAoConfirmar
         lock.unlock()
+        if let erro { throw erro }
         return ExpenseTransactionMatchResponse(
             id: matchId, gastoId: gastoId(doMatchId: matchId), cartaoTransacaoId: 1,
             providerTransactionId: nil, transactionDescription: nil,
@@ -104,7 +108,9 @@ nonisolated final class FakeFaturaAPI: FaturaAPI, @unchecked Sendable {
         lock.lock()
         _chamadas.append("remover")
         _removidos.append(matchId)
+        let erro = erroAoRemover
         lock.unlock()
+        if let erro { throw erro }
         return ExpenseTransactionMatchResponse(
             id: matchId, gastoId: gastoId(doMatchId: matchId), cartaoTransacaoId: 1,
             providerTransactionId: nil, transactionDescription: nil,

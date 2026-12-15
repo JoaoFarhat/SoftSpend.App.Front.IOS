@@ -70,11 +70,13 @@ struct RegistroApplePayTests {
     }
 
     func registrar(_ valor: String = "12,34", _ estabelecimento: String = "Padaria",
-                   cartao: String? = nil, userId: String? = "u1") throws -> ResultadoRegistro {
+                   cartao: String? = nil, userId: String? = "u1",
+                   avisar: @MainActor (CicloSoftex, Date) -> Void = { _, _ in }) throws -> ResultadoRegistro {
         try RegistroApplePay.registrar(valor: valor, estabelecimento: estabelecimento,
                                        cartao: cartao, userId: userId, em: ctx,
                                        fila: fila, cartoes: cartoes,
-                                       agora: agora, calendario: cal)
+                                       agora: agora, calendario: cal,
+                                       avisar: avisar)
     }
 
     func gastosNoBanco() throws -> [GastosDia] {
@@ -103,6 +105,70 @@ struct RegistroApplePayTests {
         #expect(g.valor == Decimal(string: "12.34"))
         #expect(g.syncStatus == .pending)
         #expect(ciclo.gasto_total == Decimal(string: "12.34"))
+    }
+
+    @Test func gravadoChamaAvisarUmaVezComAViagemCerta() throws {
+        let ciclo = viagem(dias: [hoje])
+        var viagensAvisadas: [CicloSoftex] = []
+        var datasAvisadas: [Date] = []
+
+        let r = try registrar("90,00", "Restaurante", avisar: { cicloAvisado, dataAvisada in
+            viagensAvisadas.append(cicloAvisado)
+            datasAvisadas.append(dataAvisada)
+        })
+
+        guard case .gravado = r else {
+            Issue.record("esperava .gravado, veio \(r)")
+            return
+        }
+        #expect(viagensAvisadas.count == 1)
+        #expect(viagensAvisadas.first === ciclo)
+        #expect(datasAvisadas == [agora])
+    }
+
+    @Test func guardadoSemViagemNaoChamaAvisar() throws {
+        var chamadas = 0
+
+        let r = try registrar(avisar: { _, _ in chamadas += 1 })
+
+        #expect(r == .guardadoSemViagem(titulo: "Padaria", valor: Decimal(string: "12.34")!))
+        #expect(chamadas == 0)
+    }
+
+    @Test func duplicadoNaoChamaAvisar() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        gasto(valor: Decimal(string: "12.34")!, titulo: "Padaria", em: diaHoje,
+              criadoEm: agora)
+        var chamadas = 0
+
+        let r = try registrar(avisar: { _, _ in chamadas += 1 })
+
+        #expect(r == .duplicado)
+        #expect(chamadas == 0)
+    }
+
+    @Test func cartaoDesligadoNaoChamaAvisar() throws {
+        _ = viagem(dias: [hoje])
+        _ = try registrar(cartao: "Nubank")  // só cadastra o cartão; o aviso do helper é vazio
+        cartoes.definirLigado(nome: "Nubank", userId: userId, ligado: false)
+        var chamadas = 0
+
+        let r = try registrar("20,00", "Farmácia", cartao: "Nubank",
+                              avisar: { _, _ in chamadas += 1 })
+
+        #expect(r == .ignoradoCartaoDesligado(cartao: "Nubank"))
+        #expect(chamadas == 0)
+    }
+
+    @Test func valorInvalidoNaoChamaAvisar() throws {
+        _ = viagem(dias: [hoje])
+        var chamadas = 0
+
+        let r = try registrar("abc", avisar: { _, _ in chamadas += 1 })
+
+        #expect(r == .recusado(.valorInvalido))
+        #expect(chamadas == 0)
     }
 
     @Test func naoDuplicaARelacaoDiaGastos() throws {

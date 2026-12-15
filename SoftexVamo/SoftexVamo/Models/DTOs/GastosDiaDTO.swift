@@ -16,7 +16,13 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
     let comprovante_url: String?
     let openFinanceStatus: String?
     let openFinanceMatch: ExpenseTransactionMatchResponse?
-    
+    /// Gasto em outra moeda (ISO 4217), o valor nessa moeda e a cotação usada
+    /// para chegar ao `valor` em reais. `nil` nos gastos em reais e na
+    /// resposta de servidor que ainda não conhece os campos.
+    var moeda_original: String? = nil
+    var valor_original: Decimal? = nil
+    var cotacao: Decimal? = nil
+
     enum CodingKeys: String, CodingKey {
         case id
         case clientId = "client_id"
@@ -27,8 +33,11 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         case comprovante_url
         case openFinanceStatus = "open_finance_status"
         case openFinanceMatch = "open_finance_match"
+        case moeda_original
+        case valor_original
+        case cotacao
     }
-    
+
     // Cria um GastosDia a partir do DTO.
     // IMPORTANTE: O caller deve estabelecer a relação "dia" via "dia.gastos.append(gasto)" ou "gasto.dia = dia.
     nonisolated func toGastosDia() -> GastosDia {
@@ -40,8 +49,58 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
             comprovanteUrl: comprovante_url
         )
         gasto.backendId = id
+        gasto.moedaOriginal = moeda_original
+        gasto.valorOriginal = valor_original
+        gasto.cotacao = cotacao
         gasto.syncStatus = .synced
         return gasto
+    }
+}
+
+nonisolated extension GastosDiaResponse {
+    /// Decodificação própria (numa extensão, para manter o init membro a
+    /// membro): a `cotacao` vem como texto (o `Decimal` do servidor), e o
+    /// `valor_original` é lido como número ou texto. Campo ausente, nulo ou
+    /// ilegível vira `nil` em vez de derrubar a leitura da lista.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id)
+        clientId = try c.decodeIfPresent(String.self, forKey: .clientId)
+        dia_id = try c.decodeIfPresent(Int.self, forKey: .dia_id)
+        valor = try c.decode(Decimal.self, forKey: .valor)
+        titulo = try c.decode(String.self, forKey: .titulo)
+        categoria = try c.decode(Categoria.self, forKey: .categoria)
+        comprovante_url = try c.decodeIfPresent(String.self, forKey: .comprovante_url)
+        openFinanceStatus = try c.decodeIfPresent(String.self, forKey: .openFinanceStatus)
+        openFinanceMatch = try c.decodeIfPresent(ExpenseTransactionMatchResponse.self, forKey: .openFinanceMatch)
+        moeda_original = (try? c.decodeIfPresent(String.self, forKey: .moeda_original)) ?? nil
+        valor_original = c.decimalFlexivel(forKey: .valor_original)
+        cotacao = c.decimalFlexivel(forKey: .cotacao)
+    }
+}
+
+nonisolated extension KeyedDecodingContainer {
+    /// `Decimal` que pode vir como número (`12.5`) ou como texto (`"12.5"`,
+    /// como o Pydantic serializa `Decimal`). Ausente, nulo ou ilegível: `nil`.
+    func decimalFlexivel(forKey chave: Key) -> Decimal? {
+        if let numero = try? decodeIfPresent(Decimal.self, forKey: chave) {
+            return numero
+        }
+        if let texto = try? decodeIfPresent(String.self, forKey: chave) {
+            return Decimal(string: texto, locale: Locale(identifier: "en_US_POSIX"))
+        }
+        return nil
+    }
+}
+
+/// Codifica um opcional sempre com a chave: `null` explícito quando `nil`.
+nonisolated private func codificarComNulo<K: CodingKey, T: Encodable>(
+    _ valor: T?, _ chave: K, em c: inout KeyedEncodingContainer<K>
+) throws {
+    if let valor {
+        try c.encode(valor, forKey: chave)
+    } else {
+        try c.encodeNil(forKey: chave)
     }
 }
 
@@ -51,6 +110,29 @@ nonisolated struct GastoCreateRequest: Codable, Sendable {
     let valor: Decimal
     let categoria: Categoria
     let dia_id: Int
+    var moeda_original: String? = nil
+    var valor_original: Decimal? = nil
+    var cotacao: Decimal? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case client_id, titulo, valor, categoria, dia_id
+        case moeda_original, valor_original, cotacao
+    }
+}
+
+nonisolated extension GastoCreateRequest {
+    /// As três chaves de moeda sempre vão, com `null` no gasto em reais.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(client_id, forKey: .client_id)
+        try c.encode(titulo, forKey: .titulo)
+        try c.encode(valor, forKey: .valor)
+        try c.encode(categoria, forKey: .categoria)
+        try c.encode(dia_id, forKey: .dia_id)
+        try codificarComNulo(moeda_original, .moeda_original, em: &c)
+        try codificarComNulo(valor_original, .valor_original, em: &c)
+        try codificarComNulo(cotacao, .cotacao, em: &c)
+    }
 }
 
 nonisolated struct GastoUpdateRequest: Codable, Sendable {
@@ -58,4 +140,28 @@ nonisolated struct GastoUpdateRequest: Codable, Sendable {
     let valor: Decimal
     let categoria: Categoria
     let dia_id: Int?
+    var moeda_original: String? = nil
+    var valor_original: Decimal? = nil
+    var cotacao: Decimal? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case titulo, valor, categoria, dia_id
+        case moeda_original, valor_original, cotacao
+    }
+}
+
+nonisolated extension GastoUpdateRequest {
+    /// O `PUT` manda as três chaves de moeda sempre, com `null` explícito no
+    /// gasto em reais: chave ausente faz o servidor manter o valor antigo
+    /// (um gasto editado de euros para reais ficaria com a cotação velha).
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(titulo, forKey: .titulo)
+        try c.encode(valor, forKey: .valor)
+        try c.encode(categoria, forKey: .categoria)
+        try c.encodeIfPresent(dia_id, forKey: .dia_id)
+        try codificarComNulo(moeda_original, .moeda_original, em: &c)
+        try codificarComNulo(valor_original, .valor_original, em: &c)
+        try codificarComNulo(cotacao, .cotacao, em: &c)
+    }
 }

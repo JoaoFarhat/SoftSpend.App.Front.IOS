@@ -41,7 +41,7 @@ nonisolated enum FimDoPedido: Equatable, Sendable {
     case falhou
     /// A `Task` de quem pediu foi cancelada no meio.
     case interrompido
-    /// O iPhone não tem código: o bloqueio do app desliga.
+    /// O iPhone não tem código: destranca só desta vez, sem mudar a escolha.
     case semTrava
 }
 
@@ -81,7 +81,7 @@ nonisolated enum EventoDoBloqueio: Equatable, Sendable {
     case pedidoComecou(id: Int64, peloToque: Bool, podeDescartarOAtual: Bool)
     /// O pedido `id` terminou; se ele não é o vigente, nada muda.
     case pedidoTerminou(id: Int64, fim: FimDoPedido, agora: Int64)
-    /// Desligou a escolha (sair da conta, apagar a conta, iPhone sem código, Perfil).
+    /// Desligou a escolha (sair da conta, apagar a conta, Perfil).
     case desligou
 }
 
@@ -90,8 +90,8 @@ nonisolated enum MaquinaDoBloqueio {
     static let esperaMs: Int64 = 30_000
 
     /// O próximo estado para `evento` a partir de `estado`. `podeTrancar` é
-    /// "o bloqueio está ligado e há sessão"; só é consultado quando o prazo
-    /// já mandaria trancar.
+    /// "o bloqueio está ligado, há sessão e o iPhone tem código"; só é
+    /// consultado quando o prazo já mandaria trancar.
     static func transicao(
         _ estado: EstadoDoBloqueio,
         _ evento: EventoDoBloqueio,
