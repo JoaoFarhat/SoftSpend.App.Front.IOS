@@ -207,7 +207,7 @@ struct SessaoDoSyncTests {
 
     /// Toda saída de sessão encerra o sync primeiro, antes de apagar tokens.
     @Test func logoutEncerraOSyncAntesDoResto() {
-        let auth = AuthService()
+        let auth = AuthService.deTeste()
         var ordem: [String] = []
         auth.encerrarSync = { ordem.append("sync") }
         auth.apagarTokensDoKeychain = { ordem.append("keychain") }
