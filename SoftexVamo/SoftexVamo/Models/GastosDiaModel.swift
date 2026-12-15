@@ -161,6 +161,9 @@ nonisolated final class GastosDia {
             backendId: dto.id,
             comprovanteUrl: dto.comprovante_url
         )
+        self.moedaOriginal = dto.moeda_original
+        self.valorOriginal = dto.valor_original
+        self.cotacao = dto.cotacao
         self.syncStatus = .synced
         aplicarOpenFinanceStatus(dto.openFinanceStatus, match: dto.openFinanceMatch)
     }
@@ -223,7 +226,10 @@ nonisolated final class GastosDia {
                     confirmedByUser: openFinanceMatchConfirmed,
                     matchedAt: Date.now
                 )
-            }
+            },
+            moeda_original: moedaOriginal,
+            valor_original: valorOriginal,
+            cotacao: cotacao
         )
     }
     

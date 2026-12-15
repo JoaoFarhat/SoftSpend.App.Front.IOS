@@ -1008,6 +1008,9 @@ final class CiclosViewModel: ObservableObject {
             existente.titulo = gasto.titulo
             existente.valor = gasto.valor
             existente.categoria = gasto.categoria
+            existente.moedaOriginal = gasto.moedaOriginal
+            existente.valorOriginal = gasto.valorOriginal
+            existente.cotacao = gasto.cotacao
             existente.comprovanteUrl = gasto.comprovanteUrl
             existente.openFinanceStatusRaw = gasto.openFinanceStatusRaw
             existente.openFinanceMatchBackendId = gasto.openFinanceMatchBackendId
@@ -1051,6 +1054,7 @@ final class CiclosViewModel: ObservableObject {
             existente.receberGastoTotalDoServidor(ciclo.gasto_total)
             existente.periodo = ciclo.periodo
             existente.diaria = ciclo.diaria
+            existente.moeda = ciclo.moeda
             existente.backendId = ciclo.backendId ?? existente.backendId
             existente.userId = userId
             existente.syncStatus = .synced
@@ -1080,7 +1084,8 @@ final class CiclosViewModel: ObservableObject {
         return (try? executarFetch(descriptor))?.first
     }
     
-    func createNewCiclo(startDate: Date, endDate: Date, totalValue: Decimal, titulo: String) async throws {
+    /// `moeda`: código ISO 4217 da viagem (padrão `"BRL"`).
+    func createNewCiclo(startDate: Date, endDate: Date, totalValue: Decimal, titulo: String, moeda: String = "BRL") async throws {
         try garantirGravavel()
         let dayCount = Calendar.current.datesBetween(startDate, and: endDate)
         let safeDayCount = max(dayCount, 1)
@@ -1092,12 +1097,16 @@ final class CiclosViewModel: ObservableObject {
         let periodo = createPeriodoString(from: startDate, to: endDate)
 
         let newCiclo = CicloSoftex(userId: currentUser?.id ?? "", valor_total: totalValue, gasto_total: Decimal(0), periodo: periodo, diaria: saldo, titulo: LimiteTexto.titulo(titulo), dias: nil)
+        newCiclo.moeda = moeda
         let dias: [DiaLoteRequest] = createAllDiasLoteRequest(dayCount: dayCount, startDate: startDate)
         
         try await postToNetwork(newCiclo: newCiclo, dias: dias)
     }
     
-    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil) async throws {
+    /// `moeda`: nova moeda da viagem (ISO 4217); `nil` (padrão) mantém a que
+    /// ela já tem — a tela de edição de hoje não conhece moeda e não pode
+    /// voltar para reais uma viagem em outra moeda criada em outro aparelho.
+    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil) async throws {
         try garantirGravavel()
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
@@ -1109,6 +1118,7 @@ final class CiclosViewModel: ObservableObject {
         cicloLocal.valor_total = ciclo.valor_total
         cicloLocal.diaria = ciclo.diaria
         cicloLocal.periodo = ciclo.periodo
+        if let moeda { cicloLocal.moeda = moeda }
         cicloLocal.syncStatus = .pending
         cicloLocal.syncError = nil
 
@@ -1265,7 +1275,13 @@ final class CiclosViewModel: ObservableObject {
         }
     }
     
-    func createNewGasto(title: String, value: Decimal, dia: DiaSoftex, categoria: Categoria, comprovante: Data? = nil, comprovanteMime: String = "image/jpeg") async throws {
+    /// `moedaOriginal`/`valorOriginal`/`cotacao`: gasto feito em outra moeda
+    /// (`value` é o valor já em reais). `nil` (padrão): gasto em reais.
+    func createNewGasto(
+        title: String, value: Decimal, dia: DiaSoftex, categoria: Categoria,
+        comprovante: Data? = nil, comprovanteMime: String = "image/jpeg",
+        moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil
+    ) async throws {
         try garantirGravavel()
         guard let modelContext else {
             throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
@@ -1284,6 +1300,9 @@ final class CiclosViewModel: ObservableObject {
             comprovanteUrl: nil,
             comprovanteMime: comprovanteMime
         )
+        novoGasto.moedaOriginal = moedaOriginal
+        novoGasto.valorOriginal = valorOriginal
+        novoGasto.cotacao = cotacao
 
         if let comprovante {
             // A chave indisponível falha o lançamento inteiro: a tela avisa e o
@@ -1387,7 +1406,13 @@ final class CiclosViewModel: ObservableObject {
         }
     }
     
-    func editGasto(gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria) async throws {
+    /// `moedaOriginal`/`valorOriginal`/`cotacao`: `nil` (padrão) deixa o gasto
+    /// em reais — o `PUT` manda as três chaves com `null` e o servidor apaga a
+    /// moeda antiga.
+    func editGasto(
+        gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria,
+        moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil
+    ) async throws {
         try garantirGravavel()
         guard let modelContext else {
             throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
@@ -1417,6 +1442,9 @@ final class CiclosViewModel: ObservableObject {
         gastoLocal.titulo = LimiteTexto.titulo(titulo)
         gastoLocal.valor = value
         gastoLocal.categoria = categoria
+        gastoLocal.moedaOriginal = moedaOriginal
+        gastoLocal.valorOriginal = valorOriginal
+        gastoLocal.cotacao = cotacao
         gastoLocal.syncStatus = .pending
         gastoLocal.syncError = nil
 
