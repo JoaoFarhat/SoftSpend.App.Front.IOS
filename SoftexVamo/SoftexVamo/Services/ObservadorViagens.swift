@@ -23,9 +23,12 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
     /// O anexo vale mesmo com remoção pendente descontada (o que a pendência conta).
     let comprovanteValido: Bool
     let estadoEnvio: EstadoEnvio
+    /// "€ 12,50 a 6,21" do gasto em outra moeda; `nil` em reais.
+    let textoConversao: String?
 
     init(id: UUID, titulo: String, valor: Decimal, categoria: Categoria, criadoEm: Date,
-         comprovantePresente: Bool, comprovanteValido: Bool, estadoEnvio: EstadoEnvio) {
+         comprovantePresente: Bool, comprovanteValido: Bool, estadoEnvio: EstadoEnvio,
+         textoConversao: String? = nil) {
         self.id = id
         self.titulo = titulo
         self.valor = valor
@@ -34,6 +37,7 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
         self.comprovantePresente = comprovantePresente
         self.comprovanteValido = comprovanteValido
         self.estadoEnvio = estadoEnvio
+        self.textoConversao = textoConversao
     }
 
     init(gasto: GastosDia) {
@@ -45,7 +49,8 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
             criadoEm: gasto.criadoEm,
             comprovantePresente: gasto.comprovanteUrl != nil || gasto.comprovanteDataCriptografado != nil,
             comprovanteValido: temComprovanteValido(gasto),
-            estadoEnvio: EstadoEnvio.de(gasto)
+            estadoEnvio: EstadoEnvio.de(gasto),
+            textoConversao: MoedaNaTela.textoConversao(gasto)
         )
     }
 }

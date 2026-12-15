@@ -56,7 +56,7 @@ struct NewCicloView: View {
         let ida = idaDia.inicio(no: fuso)
         let volta = (intervalo?.fim ?? idaDia).inicio(no: fuso)
         _form = State(initialValue: FormularioViagem(ida: ida, volta: volta, total: ciclo.valor_total,
-                                                     destino: ciclo.titulo, calendario: calendario,
+                                                     destino: ciclo.titulo, moeda: ciclo.moeda, calendario: calendario,
                                                      datasOriginais: (ida: ida, volta: volta)))
     }
 
@@ -83,6 +83,7 @@ struct NewCicloView: View {
                     .padding(.vertical, 2)
                     .accessibilityLabel("Total e diária ligados: um calcula o outro")
                 campoValor(.diaria)
+                campoMoeda
 
                 if let erroSalvar {
                     Text(erroSalvar)
@@ -256,6 +257,49 @@ struct NewCicloView: View {
         .onTapGesture { foco = total ? .total : .diaria }
     }
 
+    /// "Moeda da viagem" (padrão Real): só escolhe a moeda que vem marcada ao
+    /// lançar um gasto. Trocar não mexe nos gastos já lançados.
+    private var campoMoeda: some View {
+        let atual = GastoEmMoeda.moeda(codigo: form.moeda)
+        return VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                ForEach(GastoEmMoeda.moedas) { moeda in
+                    Button {
+                        form.moeda = moeda.codigo
+                        erroSalvar = nil
+                    } label: {
+                        if moeda.codigo == form.moeda {
+                            Label(MoedaNaTela.rotulo(moeda), systemImage: "checkmark")
+                        } else {
+                            Text(MoedaNaTela.rotulo(moeda))
+                        }
+                    }
+                }
+            } label: {
+                CampoFormulario(rotulo: "Moeda da viagem") {
+                    HStack(spacing: Espaco.p) {
+                        Text(atual.map(MoedaNaTela.rotulo) ?? "Real (R$)")
+                            .font(.body)
+                            .foregroundStyle(Tema.texto)
+                        Spacer(minLength: Espaco.p)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Tema.textoFraco)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Moeda da viagem, \(atual?.nome ?? "Real")")
+            .accessibilityHint("Toque para escolher a moeda que vem marcada ao lançar um gasto")
+            Text("Vem marcada ao lançar um gasto. Total e diária ficam em reais.")
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+                .padding(.horizontal, 2)
+        }
+        .padding(.top, Espaco.p)
+    }
+
     // MARK: Ações
 
     /// Barra fixa no topo: "Cancelar" à esquerda e o título pequeno no meio, como nos formulários do
@@ -329,6 +373,7 @@ struct NewCicloView: View {
     /// encurtar a viagem.
     private func gravar(titulo: String, ida: DiaCivil, volta: DiaCivil, total: Decimal) {
         salvando = true
+        let moeda = form.moeda
         Task {
             if let ciclo {
                 guard let cicloId = ciclo.backendId else {
@@ -355,7 +400,8 @@ struct NewCicloView: View {
                                              diaria: ValoresViagem.diaria(total: total, dias: novosDias.count),
                                              titulo: titulo, dias: nil)
                 do {
-                    try await cicloViewModel.editCiclo(cicloId: cicloId, ciclo: cicloEditado, dias: novosDias)
+                    try await cicloViewModel.editCiclo(cicloId: cicloId, ciclo: cicloEditado, dias: novosDias,
+                                                       moeda: moeda)
                 } catch {
                     salvando = false
                     // Mesmo aviso do ramo de criação: ErroSemEspaco já traz a
@@ -368,7 +414,7 @@ struct NewCicloView: View {
             } else {
                 do {
                     try await cicloViewModel.createNewCiclo(inicio: ida, fim: volta,
-                                                            totalValue: total, titulo: titulo)
+                                                            totalValue: total, titulo: titulo, moeda: moeda)
                 } catch {
                     salvando = false
                     // Aviso no próprio formulário: o alerta da raiz não aparece

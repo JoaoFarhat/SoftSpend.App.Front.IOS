@@ -31,9 +31,10 @@ nonisolated enum ErroApagarDadosLocais: Error, Equatable {
 ///
 /// Os dados dos outros usuários do aparelho ficam intocados: cada usuário só
 /// vê os próprios dados (filtro por `userId`), então a limpeza é por usuário,
-/// nunca um `delete(model:)` geral. A exceção são os relatórios exportados na
-/// pasta temporária, que não levam o `userId` no nome: saem todos (são cópias
-/// que o servidor gera de novo).
+/// nunca um `delete(model:)` geral. As exceções são as cópias de quarentena
+/// (`.corrompido-*` e `softspend-backup-*`), que não dão para separar, e os
+/// relatórios exportados na pasta temporária, que não levam o `userId` no
+/// nome (são cópias que o servidor gera de novo): saem todos.
 ///
 /// Como a conta já não existe no servidor, não há o que sincronizar: os itens
 /// são apagados localmente mesmo marcados `.pending`/`deletadoEm` — o sync
@@ -43,37 +44,113 @@ nonisolated enum ErroApagarDadosLocais: Error, Equatable {
 /// stores da fila/cartões: a exclusão de conta é uma ação de tela e o
 /// `UserModel` não é `nonisolated`.
 enum ApagarDadosLocais {
+    /// Uma parte da limpeza que não saiu. Sobrar qualquer uma delas é dado da
+    /// conta excluída ficando no aparelho — por isso é erro, não só log.
+    nonisolated enum Etapa: String, Sendable, CaseIterable {
+        /// Viagens, dias, gastos, notas, Open Finance e `UserModel` (SwiftData).
+        case bancoLocal
+        /// Compras do Apple Pay que aguardavam viagem (`compras-apple-pay.json`).
+        case filaDeCompras
+        /// Cartões do Apple Pay (`cartoes-apple-pay.json`).
+        case cartoesApplePay
+        /// Cópias `.corrompido-*` da fila de compras.
+        case copiasCorrompidasDaFila
+        /// Cópias `.corrompido-*` da lista de cartões.
+        case copiasCorrompidasDosCartoes
+        /// Pastas `softspend-backup-*` da quarentena do banco.
+        case backupsDoBanco
+        /// Relatórios exportados (`relatorio_*`) na pasta temporária.
+        case relatoriosExportados
+    }
+
+    /// A limpeza rodou inteira, mas alguma etapa falhou. `falhas` traz cada
+    /// etapa com o erro dela (na ordem em que rodaram).
+    nonisolated struct FalhaNaLimpeza: Error, LocalizedError {
+        let falhas: [(etapa: Etapa, erro: Error)]
+
+        var etapas: [Etapa] { falhas.map(\.etapa) }
+
+        var errorDescription: String? {
+            "Limpeza local incompleta: " + falhas
+                .map { "\($0.etapa.rawValue) (\(($0.erro as NSError).domain) \(($0.erro as NSError).code))" }
+                .joined(separator: ", ")
+        }
+    }
+
+    /// Frase que a tela de entrada mostra quando a conta saiu do servidor
+    /// mas a limpeza local não terminou (`AuthService.deleteAccount`).
+    static let mensagemLimpezaIncompleta =
+        "Sua conta foi excluída, mas alguns dados não puderam ser apagados deste iPhone. Para apagar tudo, remova o app do iPhone."
+
     /// Tira do aparelho tudo que é do `userId`:
     ///
-    /// - os `CicloSoftex` — a cascata leva dias, gastos e os comprovantes
-    ///   criptografados (o blob mora na linha do gasto);
-    /// - os modelos do Open Finance — o módulo está desligado, mas qualquer
-    ///   dado dele já gravado também é da conta;
-    /// - o `UserModel` dela;
+    /// - do `contexto`: os `CicloSoftex` (a cascata leva dias, gastos e os
+    ///   comprovantes criptografados — o blob mora na linha do gasto), os
+    ///   modelos do Open Finance (o módulo está desligado, mas qualquer dado
+    ///   dele já gravado também é da conta) e o `UserModel` dela;
     /// - o resumo do widget no App Group (`PainelHoje`);
-    /// - os itens dela na fila de compras e na lista de cartões do Apple Pay
-    ///   (arquivos JSON fora do SwiftData);
-    /// - os relatórios exportados (`relatorio_*`) na pasta temporária;
-    /// - as cópias de quarentena: as pastas `softspend-backup-*` do banco
-    ///   (em `pastaDoBanco`) e os `*.corrompido-*` da fila e dos cartões.
+    /// - os itens dela na fila de compras e na lista de cartões do Apple Pay;
+    /// - **todas** as cópias `.corrompido-*` desses dois arquivos — depois
+    ///   de tirar os itens, porque ler um arquivo corrompido o põe em
+    ///   quarentena e cria mais uma cópia;
+    /// - **todas** as pastas `softspend-backup-*` da quarentena do banco em
+    ///   `pastaDoBanco`;
+    /// - os relatórios exportados (`relatorio_*`) em `pastaTemporaria`.
     ///
-    /// As cópias de quarentena misturam todas as contas do aparelho e saem
-    /// inteiras — é a única exceção ao "a quarentena nunca apaga". O app
-    /// nunca as lê, o que as outras contas sincronizaram continua no
-    /// servidor, e a exigência das lojas pesa mais que um backup manual.
+    /// Depois do `save`, confere que nada do usuário ficou no banco
+    /// (`sobrouDado`, na etapa `bancoLocal`).
     ///
-    /// Depois do `save`, confere que nada do usuário ficou no banco.
+    /// As cópias corrompidas e os backups do banco não dão para separar por
+    /// usuário (não abrem, por definição) e guardam também os dados da conta
+    /// excluída: saem inteiros. Só servem para recuperação manual, e o que
+    /// já estava sincronizado das outras contas volta do servidor.
     ///
-    /// **Lança** em qualquer falha — `fetch`/`save` do SwiftData (banco
-    /// ocupado pelo envio), sobra no banco, arquivo da fila ou dos cartões
-    /// que não lê ou não grava, relatório ou cópia de quarentena que não sai.
-    /// O chamador mantém o marcador e tenta de novo na próxima abertura.
+    /// Cada etapa roda mesmo que uma anterior falhe (tirar o máximo
+    /// possível); no fim, se alguma falhou, lança `FalhaNaLimpeza` com todas.
+    /// `removerItem` é a costura de teste da remoção de arquivo (cópias,
+    /// backups e relatórios). O chamador mantém o marcador e tenta de novo
+    /// na próxima abertura.
     static func apagar(userId: String, contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
                        cartoes: CartoesApplePay = .shared,
                        defaults: UserDefaults = PainelHojeApp.userDefaults,
                        pastaTemporaria: URL = FileManager.default.temporaryDirectory,
-                       pastaDoBanco: URL = BancoLocal.pastaDoBanco) throws {
+                       pastaDoBanco: URL = BancoLocal.pastaDoBanco,
+                       removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
+        var falhas: [(etapa: Etapa, erro: Error)] = []
+        func etapa(_ nome: Etapa, _ passo: () throws -> Void) {
+            do {
+                try passo()
+            } catch {
+                falhas.append((etapa: nome, erro: error))
+            }
+        }
+
+        etapa(.bancoLocal) { try apagarDoBanco(userId: userId, contexto: contexto) }
+        PainelHojeApp.apagar(defaults: defaults)
+        etapa(.filaDeCompras) { try fila.removerTodos(userId: userId) }
+        etapa(.cartoesApplePay) { try cartoes.removerTodos(userId: userId) }
+        etapa(.copiasCorrompidasDaFila) {
+            try QuarentenaArquivo.apagarTodas(de: fila.arquivo, removerItem: removerItem)
+        }
+        etapa(.copiasCorrompidasDosCartoes) {
+            try QuarentenaArquivo.apagarTodas(de: cartoes.arquivo, removerItem: removerItem)
+        }
+        etapa(.backupsDoBanco) {
+            try BancoLocal.apagarBackups(em: pastaDoBanco, removerItem: removerItem)
+        }
+        etapa(.relatoriosExportados) {
+            try QuarentenaArquivo.apagarItens(
+                em: pastaTemporaria, comPrefixo: CiclosViewModel.prefixoArquivoExportacao,
+                removerItem: removerItem)
+        }
+
+        if !falhas.isEmpty {
+            throw FalhaNaLimpeza(falhas: falhas)
+        }
+    }
+
+    private static func apagarDoBanco(userId: String, contexto: ModelContext) throws {
         let ciclos = try contexto.fetch(FetchDescriptor<CicloSoftex>(
             predicate: #Predicate { $0.userId == userId }
         ))
@@ -108,24 +185,6 @@ enum ApagarDadosLocais {
 
         try contexto.save()
         try conferirQueNadaSobrou(userId: userId, contexto: contexto)
-
-        PainelHojeApp.apagar(defaults: defaults)
-        try fila.removerTodos(userId: userId)
-        try cartoes.removerTodos(userId: userId)
-        try apagarRelatoriosExportados(em: pastaTemporaria)
-        try apagarCopiasDeQuarentena(pastaDoBanco: pastaDoBanco,
-                                     arquivosJSON: [fila.arquivo, cartoes.arquivo])
-    }
-
-    /// Apaga as pastas `softspend-backup-*` de `pastaDoBanco` e as cópias
-    /// `<nome>.corrompido-*` de cada arquivo JSON (na pasta dele). Os
-    /// arquivos ativos (o banco, a fila e os cartões) não são tocados.
-    static func apagarCopiasDeQuarentena(pastaDoBanco: URL, arquivosJSON: [URL]) throws {
-        try apagarItens(em: pastaDoBanco, comPrefixo: BancoLocal.prefixoBackup)
-        for arquivo in arquivosJSON {
-            try apagarItens(em: arquivo.deletingLastPathComponent(),
-                            comPrefixo: QuarentenaArquivo.prefixoDasCopias(de: arquivo))
-        }
     }
 
     /// Conta, depois do `save`, o que ainda é do `userId` em cada entidade
@@ -150,28 +209,6 @@ enum ApagarDadosLocais {
         if try contexto.fetchCount(FetchDescriptor<UserModel>(
             predicate: #Predicate { $0.id == userId })) > 0 {
             throw ErroApagarDadosLocais.sobrouDado("UserModel")
-        }
-    }
-
-    /// Apaga os relatórios exportados (`CiclosViewModel.prefixoArquivoExportacao`)
-    /// da pasta. Pasta ausente não é erro; arquivo que não sai, lança.
-    static func apagarRelatoriosExportados(em pasta: URL) throws {
-        try apagarItens(em: pasta, comPrefixo: CiclosViewModel.prefixoArquivoExportacao)
-    }
-
-    /// Apaga (arquivo ou pasta inteira) todo item de `pasta` cujo nome começa
-    /// com `prefixo`. Pasta ausente não é erro; item que não sai, lança.
-    private static func apagarItens(em pasta: URL, comPrefixo prefixo: String) throws {
-        let fm = FileManager.default
-        let itens: [URL]
-        do {
-            itens = try fm.contentsOfDirectory(at: pasta, includingPropertiesForKeys: nil)
-        } catch {
-            guard fm.fileExists(atPath: pasta.path) else { return }
-            throw error
-        }
-        for item in itens where item.lastPathComponent.hasPrefix(prefixo) {
-            try fm.removeItem(at: item)
         }
     }
 }
