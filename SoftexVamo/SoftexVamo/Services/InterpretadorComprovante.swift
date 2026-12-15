@@ -80,8 +80,7 @@ nonisolated enum InterpretadorComprovante {
         ["eletronica"], ["eletronico"], ["cupom"], ["fiscal"], ["sat"],
         ["cnpj"], ["cpf"], ["ie"], ["im"],
         ["nota"], ["extrato"], ["rua"], ["avenida"], ["inscricao"],
-        ["alameda"], ["travessa"], ["praca"], ["rodovia"], ["estrada"],
-        ["bairro"], ["cep"]
+        ["alameda"], ["travessa"], ["praca"], ["rodovia"], ["estrada"], ["cep"]
     ]
 
     private static let regexDatasCandidatas: NSRegularExpression? = try? NSRegularExpression(
