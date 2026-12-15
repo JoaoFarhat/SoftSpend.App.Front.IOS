@@ -1285,6 +1285,23 @@ final class NetworkManager: Sendable {
         return try decoder.decode(AssinaturaResponse.self, from: try await execute(makeRequest(url: url)))
     }
 
+    // MARK: - Cotação sugerida (gasto em outra moeda)
+
+    /// `GET /cotacao/{moeda}`: cotação do Banco Central sugerida para o gasto
+    /// em outra moeda. Só aceita código ISO de 3 letras maiúsculas — nada que
+    /// venha de fora entra no caminho do endereço.
+    nonisolated func cotacao(moeda: String) async throws -> CotacaoSugerida {
+        guard moeda.range(of: "^[A-Z]{3}$", options: .regularExpression) != nil,
+              let url = URL(string: "\(APIConfig.shared.baseURL)/cotacao/\(moeda)") else {
+            throw URLError(.badURL)
+        }
+        let resposta = try decoder.decode(CotacaoResponse.self, from: try await execute(makeRequest(url: url)))
+        guard let cotacao = resposta.cotacao, cotacao > 0 else {
+            throw URLError(.cannotParseResponse)
+        }
+        return CotacaoSugerida(moeda: resposta.moeda ?? moeda, cotacao: cotacao, data: resposta.data)
+    }
+
     nonisolated func enviarTransacaoAssinatura(jws: String) async throws -> AssinaturaResponse {
         guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/assinatura/transacoes") else {
             throw URLError(.badURL)

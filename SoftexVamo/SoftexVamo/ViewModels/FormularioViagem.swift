@@ -39,6 +39,9 @@ struct FormularioViagem: Equatable {
     static let anosPermitidos = 4
 
     var destino: String
+    /// Moeda da viagem (ISO 4217, padrão Real). Só escolhe a moeda que vem
+    /// marcada ao lançar um gasto; total e diária continuam em reais.
+    var moeda: String
     private(set) var ida: Date
     private(set) var volta: Date
     private(set) var totalTexto = ""
@@ -61,10 +64,11 @@ struct FormularioViagem: Equatable {
         return (ida: idaOriginal, volta: voltaOriginal)
     }
 
-    init(ida: Date, volta: Date, total: Decimal? = nil, destino: String = "", calendario: Calendar = .current, hoje: Date = Date(), datasOriginais: (ida: Date, volta: Date)? = nil) {
+    init(ida: Date, volta: Date, total: Decimal? = nil, destino: String = "", moeda: String = MoedaNaTela.real, calendario: Calendar = .current, hoje: Date = Date(), datasOriginais: (ida: Date, volta: Date)? = nil) {
         self.ida = ida
         self.volta = volta
         self.destino = destino
+        self.moeda = MoedaNaTela.codigoValido(moeda)
         self.calendario = calendario
         self.hoje = hoje
         self.idaOriginal = datasOriginais?.ida
