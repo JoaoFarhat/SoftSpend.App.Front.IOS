@@ -91,6 +91,23 @@ struct InterpretadorComprovanteTests {
         ]) == "Padaria Real")
     }
 
+    @Test(arguments: [
+        "ALAMEDA DAS FLORES, 10",
+        "TRAVESSA DO COMERCIO, 20",
+        "PRACA CENTRAL, 30",
+        "RODOVIA BR-101, KM 4",
+        "ESTRADA DO CAMPO, 50",
+        "BAIRRO CENTRO",
+        "CEP 78000-000"
+    ])
+    func tituloPulaEnderecoAcimaDoCnpj(endereco: String) {
+        #expect(InterpretadorComprovante.encontrarTitulo(em: [
+            "PADARIA REAL",
+            endereco,
+            "CNPJ 00.000.000/0001-00"
+        ]) == "Padaria Real")
+    }
+
     // MARK: Valor — não é pedaço de número maior
 
     @Test func cnpjSozinhoNaoDaValor() {
