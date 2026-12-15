@@ -557,7 +557,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   No `.gravado`, depois do `save`, chama `avisar` — o padrão é
   `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
   quando a permissão já foi concedida e nunca abre o pedido do sistema sem
-  tela; fila, duplicata, cartão desligado e recusas não avisam.
+  tela; se ela ainda não foi perguntada, as chaves gravadas nesta verificação
+  são esquecidas para o próximo lançamento com tela poder perguntar e avisar.
+  Fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
   token é `WhenUnlockedThisDeviceOnly`. Sem `user_data`, recusa
