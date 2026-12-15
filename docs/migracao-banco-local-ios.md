@@ -168,7 +168,7 @@ Em `createModelContainer()`:
 - **Trocar o fallback destrutivo por quarentena.** Se o container falhar:
   1. logar o erro completo (`String(describing: error)` e `(error as NSError).userInfo`);
   2. mover `softspend_v1.sqlite`, `-wal` e `-shm` para
-     `Application Support/softspend-backup-<yyyyMMdd-HHmmss>/` (nunca `removeItem`);
+     `Application Support/softspend-backup-<yyyyMMdd-HHmmss>/` (nunca `removeItem`; a única exceção é a exclusão de conta confirmada, ver `docs/exclusao-de-conta.md`);
   3. criar o banco novo; se ainda falhar, `fatalError` como hoje;
   4. logar o caminho do backup.
 - Bancos criados por builds **anteriores** ao V1 (formas antigas do modelo) não

@@ -242,13 +242,17 @@ struct PainelHojeTests {
 
     /// Exclusão de conta: a limpeza local também tira o resumo do App Group.
     @Test func apagarDadosLocaisLimpaAChave() throws {
+        // Pasta que não existe: sem relatório nem quarentena para apagar.
+        let pastaVazia = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vazia-\(UUID().uuidString)", isDirectory: true)
         let c = viagem()
         let painel = try #require(montar([c]))
         PainelHoje.gravar(painel, em: defaults)
         #expect(PainelHoje.ler(de: defaults) != nil)
 
         try ApagarDadosLocais.apagar(userId: userId, contexto: ctx,
-                                     fila: fila, cartoes: cartoes, defaults: defaults)
+                                     fila: fila, cartoes: cartoes, defaults: defaults,
+                                     pastaTemporaria: pastaVazia, pastaDoBanco: pastaVazia)
         #expect(PainelHoje.ler(de: defaults) == nil)
     }
 
