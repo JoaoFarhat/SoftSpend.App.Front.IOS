@@ -53,10 +53,14 @@ jobs:
       # não dá o Keychain ao app, e os testes do comprovante cifrado falham.
       - name: Compilar e testar
         run: |
-          xcodebuild test \
+          xcodebuild test -resultBundlePath $RUNNER_TEMP/R.xcresult \
             -project SoftSpend.xcodeproj -scheme SoftSpend \
             -destination "id=$SIMULADOR" \
             -configuration Debug CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+
+      - name: Detalhe das falhas
+        if: always()
+        run: xcrun xcresulttool get test-results summary --path $RUNNER_TEMP/R.xcresult --compact | head -c 6000
 
       # O build de Debug não enxerga o que fica dentro de `#if DEBUG`
       # (seletor de ambiente do `APIConfig`, `VitrineView`, `DemoInicio`):
