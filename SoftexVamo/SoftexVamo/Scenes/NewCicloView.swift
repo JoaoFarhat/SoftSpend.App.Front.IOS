@@ -46,18 +46,27 @@ struct NewCicloView: View {
     init(ciclo: CicloSoftex, onBack: (() -> Void)? = nil) {
         self.ciclo = ciclo
         self.onBack = onBack
-        let intervalo = intervaloViagem(ciclo)
-        let ida = intervalo?.ini ?? Calendar.current.startOfDay(for: Date())
-        let volta = intervalo?.fim ?? ida
+        // O `DatePicker` trabalha com instantes: cada data da viagem vira o
+        // início dela no fuso do aparelho, e volta a ser data de calendário
+        // ao salvar (`FormularioViagem.idaDia`/`voltaDia`).
+        let calendario = DiaDoCalendario.calendarioDoAparelho()
+        let fuso = calendario.timeZone
+        let intervalo = intervaloViagem(ciclo, calendario: calendario)
+        let idaDia = intervalo?.ini ?? DiaCivil(instante: Date(), fuso: fuso)
+        let ida = idaDia.inicio(no: fuso)
+        let volta = (intervalo?.fim ?? idaDia).inicio(no: fuso)
         _form = State(initialValue: FormularioViagem(ida: ida, volta: volta, total: ciclo.valor_total,
-                                                     destino: ciclo.titulo,
+                                                     destino: ciclo.titulo, moeda: ciclo.moeda, calendario: calendario,
                                                      datasOriginais: (ida: ida, volta: volta)))
     }
 
     init(formulario: FormularioViagem? = nil) {
-        let hoje = Calendar.current.startOfDay(for: Date())
-        let volta = Calendar.current.date(byAdding: .day, value: 7, to: hoje) ?? hoje
-        _form = State(initialValue: formulario ?? FormularioViagem(ida: hoje, volta: volta, hoje: hoje))
+        let calendario = DiaDoCalendario.calendarioDoAparelho()
+        let hojeDia = DiaCivil(instante: Date(), fuso: calendario.timeZone)
+        let hoje = hojeDia.inicio(no: calendario.timeZone)
+        let volta = hojeDia.somando(dias: 7).inicio(no: calendario.timeZone)
+        _form = State(initialValue: formulario ?? FormularioViagem(ida: hoje, volta: volta,
+                                                                   calendario: calendario, hoje: hoje))
     }
 
     var body: some View {
@@ -74,6 +83,7 @@ struct NewCicloView: View {
                     .padding(.vertical, 2)
                     .accessibilityLabel("Total e diária ligados: um calcula o outro")
                 campoValor(.diaria)
+                campoMoeda
 
                 if let erroSalvar {
                     Text(erroSalvar)
@@ -146,8 +156,8 @@ struct NewCicloView: View {
     private var datas: some View {
         VStack(spacing: Espaco.p) {
             HStack(spacing: Espaco.p) {
-                botaoData("Ida", form.ida, .ida)
-                botaoData("Volta", form.volta, .volta)
+                botaoData("Ida", form.idaDia, .ida)
+                botaoData("Volta", form.voltaDia, .volta)
             }
             if let dataAberta {
                 calendario(dataAberta)
@@ -156,7 +166,7 @@ struct NewCicloView: View {
         }
     }
 
-    private func botaoData(_ rotulo: String, _ data: Date, _ qual: DataAberta) -> some View {
+    private func botaoData(_ rotulo: String, _ data: DiaCivil, _ qual: DataAberta) -> some View {
         Button {
             foco = nil
             withAnimation(.easeInOut(duration: 0.2)) { dataAberta = dataAberta == qual ? nil : qual }
@@ -247,6 +257,49 @@ struct NewCicloView: View {
         .onTapGesture { foco = total ? .total : .diaria }
     }
 
+    /// "Moeda da viagem" (padrão Real): só escolhe a moeda que vem marcada ao
+    /// lançar um gasto. Trocar não mexe nos gastos já lançados.
+    private var campoMoeda: some View {
+        let atual = GastoEmMoeda.moeda(codigo: form.moeda)
+        return VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                ForEach(GastoEmMoeda.moedas) { moeda in
+                    Button {
+                        form.moeda = moeda.codigo
+                        erroSalvar = nil
+                    } label: {
+                        if moeda.codigo == form.moeda {
+                            Label(MoedaNaTela.rotulo(moeda), systemImage: "checkmark")
+                        } else {
+                            Text(MoedaNaTela.rotulo(moeda))
+                        }
+                    }
+                }
+            } label: {
+                CampoFormulario(rotulo: "Moeda da viagem") {
+                    HStack(spacing: Espaco.p) {
+                        Text(atual.map(MoedaNaTela.rotulo) ?? "Real (R$)")
+                            .font(.body)
+                            .foregroundStyle(Tema.texto)
+                        Spacer(minLength: Espaco.p)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Tema.textoFraco)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Moeda da viagem, \(atual?.nome ?? "Real")")
+            .accessibilityHint("Toque para escolher a moeda que vem marcada ao lançar um gasto")
+            Text("Vem marcada ao lançar um gasto. Total e diária ficam em reais.")
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+                .padding(.horizontal, 2)
+        }
+        .padding(.top, Espaco.p)
+    }
+
     // MARK: Ações
 
     /// Barra fixa no topo: "Cancelar" à esquerda e o título pequeno no meio, como nos formulários do
@@ -291,8 +344,8 @@ struct NewCicloView: View {
         guard let total = form.total else { return }
         erroSalvar = nil
         let titulo = form.destino.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ida = form.ida
-        let volta = form.volta
+        let ida = form.idaDia
+        let volta = form.voltaDia
 
         // Encurtar a viagem apaga, sem aviso, os dias fora das novas datas e os
         // gastos deles (editCiclo): com gastos em risco, confirma antes.
@@ -313,13 +366,14 @@ struct NewCicloView: View {
     private func confirmarEncurtar() {
         guard let total = form.total else { return }
         gravar(titulo: form.destino.trimmingCharacters(in: .whitespacesAndNewlines),
-               ida: form.ida, volta: form.volta, total: total)
+               ida: form.idaDia, volta: form.voltaDia, total: total)
     }
 
     /// Salva de fato — direto, ou depois do "Salvar e excluir" do aviso de
     /// encurtar a viagem.
-    private func gravar(titulo: String, ida: Date, volta: Date, total: Decimal) {
+    private func gravar(titulo: String, ida: DiaCivil, volta: DiaCivil, total: Decimal) {
         salvando = true
+        let moeda = form.moeda
         Task {
             if let ciclo {
                 guard let cicloId = ciclo.backendId else {
@@ -336,18 +390,18 @@ struct NewCicloView: View {
                     erroSalvar = "Os dias da viagem ainda estão carregando. Tente de novo em instantes."
                     return
                 }
-                let dias = Calendar.current.datesBetween(ida, and: volta)
+                let novosDias = cicloViewModel.createAllDiasLoteRequest(de: ida, ate: volta)
                 // Portador fora do contexto (o `editCiclo` só lê os campos):
                 // mexer no `ciclo` antes da chamada deixaria a viagem alterada
                 // em memória quando o envio é recusado (ErroSemEspaco).
                 let cicloEditado = CicloSoftex(userId: ciclo.userId, valor_total: total,
                                              gasto_total: ciclo.gasto_total,
                                              periodo: periodoCurto(ida, volta),
-                                             diaria: ValoresViagem.diaria(total: total, dias: max(dias, 1)),
+                                             diaria: ValoresViagem.diaria(total: total, dias: novosDias.count),
                                              titulo: titulo, dias: nil)
-                let novosDias = cicloViewModel.createAllDiasLoteRequest(dayCount: dias, startDate: ida)
                 do {
-                    try await cicloViewModel.editCiclo(cicloId: cicloId, ciclo: cicloEditado, dias: novosDias)
+                    try await cicloViewModel.editCiclo(cicloId: cicloId, ciclo: cicloEditado, dias: novosDias,
+                                                       moeda: moeda)
                 } catch {
                     salvando = false
                     // Mesmo aviso do ramo de criação: ErroSemEspaco já traz a
@@ -359,8 +413,8 @@ struct NewCicloView: View {
                 }
             } else {
                 do {
-                    try await cicloViewModel.createNewCiclo(startDate: ida, endDate: volta,
-                                                            totalValue: total, titulo: titulo)
+                    try await cicloViewModel.createNewCiclo(inicio: ida, fim: volta,
+                                                            totalValue: total, titulo: titulo, moeda: moeda)
                 } catch {
                     salvando = false
                     // Aviso no próprio formulário: o alerta da raiz não aparece
@@ -379,7 +433,7 @@ struct NewCicloView: View {
         }
     }
 
-    private func periodoCurto(_ ida: Date, _ volta: Date) -> String {
+    private func periodoCurto(_ ida: DiaCivil, _ volta: DiaCivil) -> String {
         "\(dataCurta(ida)) - \(dataCurta(volta))"
     }
 }

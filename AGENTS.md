@@ -37,16 +37,20 @@ O app usa **SwiftData** como banco local (`CicloSoftex`, `DiaSoftex`, `GastosDia
 Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
-  `SoftSpendSchemaV2` (2.0.0) e `SoftSpendMigrationPlan` (`schemas = [V1, V2]`,
-  um stage `.lightweight` V1 → V2), todos `nonisolated`. O `BancoLocal` abre
-  com o V2.
-- O V1 está **congelado** em 7 classes aninhadas (só propriedades armazenadas,
-  nome de entidade curto, igual ao do banco). Não mexer nelas.
-- O V2 aponta para as classes vivas e acrescenta a moeda:
-  `CicloSoftex.moeda` (`"BRL"`) e `GastosDia.moedaOriginal`/`valorOriginal`/
-  `cotacao` (opcionais). **Qualquer mudança em um `@Model` exige, antes,
-  congelar o V2** em cópias aninhadas e criar o V3 (seção 5 da spec).
-  Testes em `SoftSpendTests/MigracaoV2Tests.swift`.
+  `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0) e
+  `SoftSpendMigrationPlan` (`schemas = [V1, V2, V3]`, stages `.lightweight`
+  V1 → V2 e V2 → V3), todos `nonisolated`. O `BancoLocal` abre com o V3.
+- O V1 e o V2 estão **congelados** em 7 classes aninhadas cada (só
+  propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
+  mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
+  `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`).
+- O V3 aponta para as classes vivas e acrescenta `DiaSoftex.dataLocal`
+  (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem" abaixo). Logo depois de
+  abrir, `BancoLocal.migrarDias` → `DiaSoftex.preencherDataLocal` preenche os
+  dias antigos (idempotente, não mexe em `syncStatus`). **Qualquer mudança em
+  um `@Model` exige, antes, congelar o V3** em cópias aninhadas e criar o V4
+  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift` e
+  `MigracaoV3Tests.swift`.
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -55,6 +59,18 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
   novo é criado. Nunca `removeItem` — a única exceção é a exclusão de conta
   confirmada, que apaga todas as `softspend-backup-*` (ver "Exclusão de
   conta" abaixo). Abertura normal não loga "backup" nem "quarentena".
+- **Exclusão de conta apaga as quarentenas** (`ApagarDadosLocais.apagar`):
+  além dos dados do `userId`, saem **todas** as pastas `softspend-backup-*`
+  (`BancoLocal.apagarBackups`) e todas as `.corrompido-*` da fila e dos
+  cartões (`QuarentenaArquivo.apagarTodas`, depois do `removerTodos`, que
+  pode criar mais uma). Não dá para separar por usuário. Cada etapa roda
+  mesmo se outra falhar; dentro de cada etapa de quarentena, uma cópia ou
+  backup que não sai não impede os próximos — todas são tentadas e o primeiro
+  erro delas é lançado ao terminar a etapa. Qualquer falha (inclusive
+  leitura/gravação da fila ou dos cartões, e sobra no banco depois do `save`)
+  vira `FalhaNaLimpeza` com as `etapas`; o marcador de limpeza pendente fica
+  e a próxima abertura tenta de novo. Testes em
+  `SoftSpendTests/ApagarDadosLocaisTests.swift`.
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
@@ -161,6 +177,25 @@ pelos 8 s comuns — o pedido sai com `timeoutInterval` 90.
 
 ### SyncManager e SyncActor
 
+Spec: `docs/sync-em-partes.md`. Mesma fronteira do Android:
+`Services/SyncManager.swift` (fila e sessão; `SyncManager.kt`),
+`Services/Sync/SyncActor.swift` (motor; `SyncEngine.kt`),
+`Services/Sync/PoliticaDeReenvio.swift` (classificar erro, espera, estado
+do item; `PoliticaDeReenvio.kt`) e `Services/Sync/EnvioDeComprovante.swift`
+(ordem dos ramos da nota; `EnvioDeComprovante.kt`). Regra de espera ou de
+contagem de tentativa nova entra na `PoliticaDeReenvio` (com a linha na
+tabela de `PoliticaDeReenvioTests` e no Android), nunca no motor.
+
+**Sessão**: cada pedido abre uma `SessaoDeSync` (`userId` + época,
+`Services/Sync/SessaoDeSync.swift`). O motor a confere antes de cada chamada
+à API, depois de cada `await` e em toda gravação (`salvar`, com a trava do
+`ControleDeSessao` presa). `AuthService.logout` chama
+`SyncManager.encerrarSessao()` primeiro (costura `encerrarSync`): muda a
+época, cancela a tarefa, apaga pedidos guardados e zera a faixa. Pedido na
+mesma sessão vira volta a mais da tarefa (T9); sessão nova espera a antiga
+terminar. O motor tem fila própria (`entrarNaFila`): nunca dois `sync` ao
+mesmo tempo. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
+
 O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 `pendentesRestantes` na UI. O trabalho pesado roda no `SyncActor`, um
 `@ModelActor` (background) com seu próprio `ModelContext`:
@@ -261,21 +296,47 @@ resposta recebe `marcarFalha` sozinho ("Falha ao sincronizar dia"). 404
 descarta os dias do lote; 429 marca o lote aguardando o limite e para o sync.
 Testes em `SoftSpendTests/DiasEmLoteTests.swift`.
 
-**Data do dia (`data_local`, spec `docs/data-do-dia.md`)**: o dia da viagem é
-uma data de calendário, não o instante. `DiaLoteRequest.dataLocal` sai dos
-componentes `ano/mês/dia` de `dia.data` no `Calendar.current` do aparelho
-(`DiaDoCalendario.texto`, em `Services/DiaDoCalendario.swift`), e o servidor a
-grava em `dias.data_dia` (lê-la em UTC errava um dia em todo fuso a leste de
-Greenwich). Na resposta, `DiaSoftexResponse.dataLocal` (opcional — servidor
-antigo não devolve) reconstrói `DiaSoftex.data` como o início daquele dia no
-fuso do aparelho (`DiaDoCalendario.inicioDoDia`), então dois aparelhos em
-fusos diferentes concordam sobre qual é o dia. No `enviarDiasEmLote`, a data
-da resposta só substitui a local se o usuário não a mexeu durante o envio
-(`atual.data == envio.foto.data`); quando difere, a foto marca mudança e a
-passada seguinte converge. O `calendario` entra por parâmetro no helper e no
-`init(from:)` para os testes não dependerem do fuso do CI. Sem `@Model`
-alterado — o `Date` do `DiaSoftex` continua, sem V2 do `SoftSpendSchemaV1`.
-Testes em `SoftSpendTests/DiaDoCalendarioTests.swift`.
+**Dia da viagem (spec `docs/fuso-horario.md`, igual ao Android)**: o dia é
+uma data de calendário pura em todo o app — `DiaCivil`
+(`Compartilhado/DiaCivil.swift`), nunca um instante.
+
+- Banco: `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, `SoftSpendSchemaV3`), lido e
+  gravado pelo `@Transient diaCivil`. A coluna antiga `data` é `private` e só
+  a migração a lê. Ordenar por `SortDescriptor(\.dataLocal)`.
+- Fuso só para converter instante (agora, hora do gasto, `criadoEm`,
+  `recebidaEm`, `DatePicker`): `DiaCivil(instante:fuso:)`. **Nenhuma função de
+  domínio tem fuso padrão**: `ResumoViagem`, `cicloDoInicio`,
+  `intervaloViagem`, `viagemDoInicio`, `gruposViagens`, `PainelHoje.situacao`,
+  `PainelHojeApp`, `RegistroApplePay.registrar`/`viagemEDia`,
+  `AvisoDiaria.verificar`, `ComparacaoViagens.comparar`, `FormularioViagem`,
+  `horaCurta`, `diaPorExtenso(Date)`, `dataCurta(Date)` pedem o
+  `calendario`/`fuso`. As telas passam `DiaDoCalendario.calendarioDoAparelho()`
+  / `fusoDoAparelho()` (`Services/DiaDoCalendario.swift`), lido na hora e
+  nunca guardado.
+- Fio: `DiaLoteRequest(clientId:dia:)` manda `data_local` e `data` =
+  `…T00:00:00Z` da mesma data. Resposta: `DiaSoftexResponse.diaCivil` usa
+  `data_local`; sem ele (servidor antigo), `DiaCivil.doInstanteDoServidor`
+  (hora UTC ≥ 11 → dia seguinte). No `enviarDiasEmLote`, a foto (`FotoDia.dia`)
+  compara datas de calendário: outra meia-noite do mesmo dia não é mudança.
+- Criar/editar viagem recebe datas de calendário
+  (`createNewCiclo(inicio:fim:…)`, `createAllDiasLoteRequest(de:ate:)`); o
+  `editCiclo` compara `diaCivil`, então trocar de fuso não apaga dia nem gasto.
+- Datas da fatura (`CompraLida.data`, `fechamento`, `vencimento`) continuam
+  `Date` (início do dia no fuso do aparelho, por causa do `DatePicker`), mas o
+  texto `"yyyy-MM-dd"` passa pelo `DiaCivil` (`DiaFatura.data(de:fuso:)`/
+  `texto(de:fuso:)`): uma regra só, gregoriana. A data impressa no comprovante
+  (`InterpretadorComprovante.encontrarData`) também é conferida no gregoriano.
+- `DiaCivil.inicio(no:)` parte do meio-dia: no dia sem meia-noite (horário de
+  verão começando à 00:00) o dia começa à 01:00.
+- Testes em `SoftSpendTests/DiaDoCalendarioTests.swift`, `MigracaoV3Tests.swift`
+  e `CalendarioGregorianoTests.swift`. A paridade com o Android é conferida em
+  `VetoresFusoHorarioTests.swift`, que lê
+  `Fixtures/FusoHorario/vetores-fuso-horario.json` — cópia fiel da tabela da
+  §6 do `docs/fuso-horario.md` do Android (mudou lá, muda aqui). Nos testes,
+  `SoftSpendTests/DiaDeTeste.swift` tem ajudantes `DiaSoftex(data:saldo:)`/
+  `DiaLoteRequest(clientId:data:)`/`createNewCiclo(startDate:…)` que convertem
+  com o fuso do aparelho de teste (só testes; teste com calendário de fuso
+  fixo usa `DiaSoftex(data:fuso:saldo:)`).
 
 **Backoff exponencial com sorteio**: base 60 s, teto 3600 s (1 h) aplicado
 depois do acréscimo. `marcarFalha` incrementa `tentativas`, sorteia `s` entre
@@ -480,7 +541,7 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
 
-**Moeda do gasto e da viagem (sem tela ainda)**: `GastoCreateRequest`/
+**Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
 (do `GastosDia` do V2) e `CicloCreateRequest`/`CicloUpdateRequest` levam
 `moeda`. O `encode(to:)` dos pedidos de gasto manda as três chaves sempre,
@@ -493,10 +554,51 @@ cotação durante o envio é mudança (`.pending`). Na leitura do servidor
 entram só sem alteração local, como o resto. `createNewGasto` recebe os
 três com padrão `nil` (gasto em reais). `editGasto` recebe
 `moeda: MoedaDoGasto` (`GastosDiaModel.swift`): `.manter` (padrão) deixa e
-reenvia o que o gasto já tem — a tela de hoje não conhece moeda e não pode
-apagar a cotação —, `.reais` limpa os três (`null` no `PUT`) e
+reenvia o que o gasto já tem — quem não conhece moeda não pode apagar a
+cotação; o `RascunhoGasto` sempre manda `.definir` ou `.reais` —, `.reais` limpa os três (`null` no `PUT`) e
 `.definir(moeda:valor:cotacao:)` troca. `createNewCiclo` recebe `moeda` com padrão `"BRL"` e `editCiclo` com padrão
 `nil`, que mantém a moeda atual. Testes em `SoftSpendTests/MoedaSyncTests.swift`.
+
+**Moeda nas telas** (plano "Lançar gasto em outra moeda", regras 1 a 6). A
+conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
+`Decimal`, texto "€ 12,50 a 6,21", última cotação por moeda no
+`UserDefaults`); os textos de tela ficam em `Services/MoedaNaTela.swift`
+(`lerCotacao` com até 6 casas, `textoCotacao`, `avisoCotacao`,
+`textoConversao`).
+
+- Viagem: "Moeda da viagem" no `NewCicloView` (padrão Real,
+  `FormularioViagem.moeda`), enviada no `createNewCiclo`/`editCiclo`. Só
+  escolhe a moeda que vem marcada ao lançar; total e diária ficam em reais.
+- `RascunhoGasto`: `moeda` (padrão: a da viagem do dia), `valorTexto` na
+  moeda escolhida (`valorDigitado`), `cotacaoTexto` e `valor` **em reais**
+  (`valorDigitado × cotacao`, 0 sem cotação; na edição com moeda, valor
+  original e cotação iguais aos guardados, fica o valor em reais guardado —
+  o servidor aceita 1 centavo de diferença na conta). Sobra da diária, teto
+  (`erroValor`) e `valorAntesDaEdicao` usam sempre os reais. `podeSalvar`
+  exige cotação válida fora do Real (`faltaCotacao`); o `salvar` lança
+  `CotacaoFaltando` se chegar sem ela. Salvar manda os três campos
+  (`createNewGasto`) ou `MoedaDoGasto` `.definir`/`.reais` (`editGasto`) e
+  grava a cotação como última usada da moeda.
+- Cotação sugerida: `Network/CotacaoAPI.swift` (`GET /cotacao/{moeda}`,
+  injetada no `init` do rascunho, padrão `NetworkManager.shared`; o
+  `NetworkManager` só aceita código de 3 letras maiúsculas no caminho). A
+  busca começa em `prepararCotacao()` (o `.task` do `ConfirmarGastoView`,
+  nunca no `init`, que roda várias vezes no `State(initialValue:)`) ou em
+  `trocarMoeda`. Cotação digitada (`editarCotacao`) fica fixa: a sugestão
+  que chega depois não a troca. Falha da busca (sem internet, 404, 503):
+  usa a última cotação usada da moeda ou deixa o campo vazio — **nunca**
+  mostra erro nem trava o lançamento.
+- Edição (`init(editando:)`): abre com a moeda, o valor original e a
+  cotação guardados (`origemCotacao == .guardada`) e não busca de novo
+  (regra 4); sem os três juntos, abre em reais. Trocar para Real limpa a
+  cotação e o `editGasto(moeda: .reais)` manda `null` nas três chaves.
+- Tela: símbolo da moeda com menu no campo do valor; linha "Cotação 6,21 ·
+  = R$ 77,63" (toque edita) e o texto "Cotação do Banco Central, sem IOF;
+  ajuste se quiser." `LinhaGasto` (início, via
+  `GastoObservado.textoConversao`) e `DetalheGastoView` mostram o valor em
+  reais e, menor, "€ 12,50 a 6,21".
+- Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
+  `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
 
 ### ComprovanteCrypto
 
@@ -557,7 +659,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   No `.gravado`, depois do `save`, chama `avisar` — o padrão é
   `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
   quando a permissão já foi concedida e nunca abre o pedido do sistema sem
-  tela; fila, duplicata, cartão desligado e recusas não avisam.
+  tela; se ela ainda não foi perguntada, as chaves gravadas nesta verificação
+  são esquecidas para o próximo lançamento com tela poder perguntar e avisar.
+  Fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
   token é `WhenUnlockedThisDeviceOnly`. Sem `user_data`, recusa
@@ -590,13 +694,18 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   lido por `recarregarFila` no `task(id: hoje)`) e folha
   `Scenes/ComprasSemViagemView.swift`: cada item mostra estabelecimento,
   valor, cartão e data, com "Lançar em …" (destino por
-  `RegistroApplePay.viagemEDia` — a folha puxa os ciclos num fetch só por
-  render, via `ciclosVivos`, e filtra em memória — `allCiclos` pode ainda
-  não ter carregado) e "Descartar" (pede `.confirmationDialog` com
-  `presenting:` — a compra some para sempre). Sem viagem para a data,
-  só "Descartar" e o texto "Crie a viagem desta data para lançar". `lancar`
-  só grava se o `id` ainda estiver na fila (toque duplo vira no-op), tira o
-  item da fila depois do `save` e grava `criadoEm = recebidaEm`.
+  `RegistroApplePay.destinosDaFila` — função pura que recebe a busca; a folha
+  passa `CiclosLocais.vivosOuErro` num fetch só por render e filtra em
+  memória, porque `allCiclos` pode ainda não ter carregado) e "Descartar"
+  (pede `.confirmationDialog` com `presenting:` — a compra some para sempre).
+  Erro ao ler as viagens não vira lista vazia: a folha mostra no topo "Não
+  foi possível ler suas viagens agora. Tente de novo." e nenhum cartão mostra
+  "Lançar em …" nem "Crie a viagem desta data para lançar". Sem viagem para
+  a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
+  para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
+  duplo vira no-op), tira o item da fila depois do `save` e grava
+  `criadoEm = recebidaEm`. O `CiclosLocais.vivos` segue trocando falha por
+  lista vazia para o registro do Apple Pay guardar a compra na fila.
 - `Scenes/ComoLigarApplePayView.swift` — tela de ajuda na seção Preferências
   de `PerfilView` (linha "Apple Pay (atalho)"); a automação é criada pelo
   usuário no app Atalhos (a Apple não permite criar pelo app). O passo a
@@ -609,8 +718,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   compila também no widget): resumo `Codable` gravado no `UserDefaults` do
   App Group `group.br.com.softspend.app` (chave `painelHoje`) — o banco
   SwiftData fica fora do grupo, por isso o resumo vai por defaults.
-  `gravar` devolve `true` só na mudança; `situacao(em:)` acha hoje pelo
-  texto `"yyyy-MM-dd"` gregoriano no fuso do aparelho.
+  `gravar` devolve `true` só na mudança; `situacao(em:calendario:)` acha hoje
+  pela data em que o instante cai no fuso do `calendario` (sem padrão;
+  `DiaCivil`, que também compila no widget).
 - `Services/PainelHojeApp.swift` (só app): `montar` usa `cicloDoInicio` +
   `ResumoViagem`; `atualizar` grava (ou apaga, sem viagem) e chama
   `WidgetCenter.reloadTimelines(ofKind: "SoftSpendHoje")` só na mudança.
@@ -626,6 +736,22 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - O App Group ainda não existe no provisioning — sem ele,
   `UserDefaults(suiteName:)` cai no `.standard` (fallback já embutido).
   Testes em `SoftSpendTests/PainelHojeTests.swift`.
+
+### Atalho da Siri "Quanto posso gastar hoje"
+
+- `Services/RespostaQuantoPosso.swift` (só Foundation, `nonisolated`) monta a
+  frase a partir do `PainelHoje` já gravado: só responde se `painel.userId`
+  for o usuário salvo; `.semViagem`, resumo ausente/ilegível ou conta
+  diferente caem na neutra "Não achei uma viagem em andamento. Abra o
+  SoftSpend." Usa `painel.situacao(em:)`, `nomeCidade` e `formatarBRL`.
+- `Intents/QuantoPossoGastarIntent.swift` só lê
+  `PainelHoje.ler(de: PainelHojeApp.userDefaults)` e `UsuarioSalvo.id()` e
+  devolve `.result(dialog:)`; não abre o app, o banco, o cofre nem chama rede
+  ou sync. `SoftSpendAtalhos` expõe esse segundo atalho ("Quanto posso gastar
+  hoje", "Quanto sobra da diária", "Saldo de hoje", ícone `banknote`) e o de
+  "Registrar gasto" fica igual.
+- Testes em `SoftSpendTests/RespostaQuantoPossoTests.swift` (calendário com
+  fuso fixo).
 
 ### Bloqueio do app (Face ID, Touch ID ou código)
 
@@ -756,7 +882,12 @@ Spec: `docs/exclusao-de-conta.md`.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha
   (inclusive `removerTodos` da fila/cartões e sobra no banco depois do
   `save`); apaga também os `relatorio_*` da pasta temporária. Banco só em
-  memória lança `bancoSoEmMemoria`.
+  memória lança `bancoSoEmMemoria`. Cada etapa (`Etapa`: banco, fila,
+  cartões, cópias `.corrompido-*` de cada lista, backups do banco,
+  relatórios) roda mesmo se outra falhar; no fim, qualquer falha vira
+  `FalhaNaLimpeza` com as `etapas` (`removerItem` é a costura de teste). O
+  `retomarLimpezasPendentes` loga como `fault` e, com a sessão fechada,
+  mostra `mensagemLimpezaIncompleta` na tela de entrada.
 - **Exceção à quarentena**: a mesma limpeza apaga as cópias de quarentena
   inteiras — as pastas `softspend-backup-*` (`BancoLocal.prefixoBackup`) e os
   `*.corrompido-*` da fila e dos cartões (`QuarentenaArquivo.prefixoDasCopias`)

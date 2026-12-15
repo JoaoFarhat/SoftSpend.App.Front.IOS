@@ -2,10 +2,11 @@ import Foundation
 import UserNotifications
 import os
 
-/// "Segunda", "Terça", ..., sempre em português.
-nonisolated func diaDaSemana(_ data: Date, calendario: Calendar = .current) -> String {
+/// "Segunda", "Terça", ..., sempre em português. Data de calendário: não
+/// depende de fuso.
+nonisolated func diaDaSemana(_ dia: DiaCivil) -> String {
     let nomes = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"]
-    let indice = calendario.component(.weekday, from: data) - 1
+    let indice = dia.diaDaSemana - 1
     return nomes.indices.contains(indice) ? nomes[indice] : ""
 }
 
@@ -15,8 +16,9 @@ nonisolated func diaDaSemana(_ data: Date, calendario: Calendar = .current) -> S
 /// aparelho não dividem a chave — sem o `cicloId`, o aviso da segunda viagem do
 /// dia nunca sairia. O `cicloId` é opcional para os usos sem viagem (demo).
 enum AvisoDiaria: Equatable {
-    case oitentaPorCento(livre: Decimal, cicloId: UUID? = nil, data: Date)
-    case passou(valor: Decimal, cicloId: UUID? = nil, data: Date)
+    /// `data` é a data de calendário de hoje (`docs/fuso-horario.md`).
+    case oitentaPorCento(livre: Decimal, cicloId: UUID? = nil, data: DiaCivil)
+    case passou(valor: Decimal, cicloId: UUID? = nil, data: DiaCivil)
 
     /// Preferência "Avisos de diária" (Ajustes, Tarefa 9). Ausente = ligada.
     static let chaveAtivos = "avisosDiariaAtivos"
@@ -32,7 +34,9 @@ enum AvisoDiaria: Equatable {
         case agendar
         /// Ainda não foi perguntada e este fluxo pode abrir o pedido do sistema.
         case pedirAntes
-        /// Negada, ou ainda não perguntada num fluxo sem tela para perguntar.
+        /// Ainda não foi perguntada e este fluxo não pode abrir o pedido do sistema.
+        case aindaNaoPerguntado
+        /// Negada.
         case naoAgendar
     }
 
@@ -43,7 +47,7 @@ enum AvisoDiaria: Equatable {
                                     podePedirPermissao: Bool) -> DecisaoAgendamento {
         switch status {
         case .notDetermined:
-            return podePedirPermissao ? .pedirAntes : .naoAgendar
+            return podePedirPermissao ? .pedirAntes : .aindaNaoPerguntado
         case .denied:
             return .naoAgendar
         case .authorized, .provisional, .ephemeral:
@@ -55,12 +59,19 @@ enum AvisoDiaria: Equatable {
         }
     }
 
+    /// Só a permissão ainda não perguntada num fluxo sem tela libera esquecer
+    /// as chaves: o aviso não saiu porque não havia como perguntar, não porque
+    /// a pessoa negou.
+    nonisolated static func deveEsquecer(_ decisao: DecisaoAgendamento) -> Bool {
+        decisao == .aindaNaoPerguntado
+    }
+
     // MARK: Regra
 
     /// Avisos que o gasto de hoje pede e que ainda não foram dados hoje nesta
     /// viagem (`cicloId` entra na chave).
     /// Passar da diária também conta como ter chegado a 80% (as duas chaves são gravadas).
-    static func avaliar(gastoHoje: Decimal, diaria: Decimal, jaAvisados: Set<String>, cicloId: UUID, hoje: Date) -> [AvisoDiaria] {
+    static func avaliar(gastoHoje: Decimal, diaria: Decimal, jaAvisados: Set<String>, cicloId: UUID, hoje: DiaCivil) -> [AvisoDiaria] {
         guard diaria > 0 else { return [] }
         var avisos: [AvisoDiaria] = []
         let oitenta = AvisoDiaria.oitentaPorCento(livre: max(0, diaria - gastoHoje), cicloId: cicloId, data: hoje)
@@ -74,7 +85,7 @@ enum AvisoDiaria: Equatable {
         return avisos
     }
 
-    var data: Date {
+    var data: DiaCivil {
         switch self {
         case .oitentaPorCento(_, _, let data), .passou(_, _, let data): return data
         }
@@ -86,23 +97,12 @@ enum AvisoDiaria: Equatable {
         }
     }
 
-    /// "yyyy-MM-dd" no calendário gregoriano e no fuso atual, qualquer que seja
-    /// o calendário ou o idioma do aparelho (budista, árabe...).
-    private static let formatoChave: DateFormatter = {
-        let f = DateFormatter()
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = .autoupdatingCurrent
-        f.calendar = cal
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .autoupdatingCurrent
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
     /// "80-<id>-yyyy-MM-dd" / "passou-<id>-yyyy-MM-dd"; sem `cicloId`,
-    /// "80-yyyy-MM-dd" / "passou-yyyy-MM-dd" como antes.
+    /// "80-yyyy-MM-dd" / "passou-yyyy-MM-dd" como antes. A data é o texto
+    /// gregoriano da data de calendário, qualquer que seja o calendário ou o
+    /// idioma do aparelho (budista, árabe...).
     var chave: String {
-        let dia = Self.formatoChave.string(from: data)
+        let dia = data.texto
         let id = cicloId.map { "\($0.uuidString)-" } ?? ""
         switch self {
         case .oitentaPorCento: return "80-\(id)\(dia)"
@@ -152,22 +152,36 @@ enum AvisoDiaria: Equatable {
         defaults.set(Array(recentes), forKey: chaveEnviados)
     }
 
+    /// Tira só as chaves dadas, mantendo as demais como estavam.
+    static func esquecer(_ chaves: Set<String>, em defaults: UserDefaults = .standard) {
+        guard !chaves.isEmpty else { return }
+        let restantes = (defaults.stringArray(forKey: chaveEnviados) ?? [])
+            .filter { !chaves.contains($0) }
+        defaults.set(restantes, forKey: chaveEnviados)
+    }
+
     // MARK: Disparo
 
     /// Confere o dia de hoje do ciclo depois de salvar ou editar um gasto de hoje
     /// e agenda os avisos que faltam. Não faz nada com a preferência desligada.
+    /// `hoje` é o instante de agora; o `calendario` (fuso de quem chama, sem
+    /// padrão) acha a data de hoje.
     /// `podePedirPermissao == false` nunca abre o pedido do sistema (automação
-    /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai.
+    /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai e as
+    /// chaves gravadas aqui são esquecidas para uma próxima verificação com tela.
     @MainActor
-    static func verificar(ciclo: CicloSoftex, hoje: Date, defaults: UserDefaults = .standard,
+    static func verificar(ciclo: CicloSoftex, hoje: Date, calendario: Calendar,
+                          defaults: UserDefaults = .standard,
                           podePedirPermissao: Bool = true) {
         guard ativos(em: defaults) else { return }
-        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje)
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
         guard case .durante = resumo.estado else { return }
         let avisos = avaliar(gastoHoje: resumo.gastoHoje, diaria: resumo.diaria,
-                             jaAvisados: avisados(em: defaults), cicloId: ciclo.id, hoje: hoje)
+                             jaAvisados: avisados(em: defaults), cicloId: ciclo.id,
+                             hoje: DiaCivil(instante: hoje, fuso: calendario.timeZone))
         guard !avisos.isEmpty else { return }
-        registrar(Set(avisos.map(\.chave)), em: defaults)
+        let chavesRegistradas = Set(avisos.map(\.chave))
+        registrar(chavesRegistradas, em: defaults)
 
         // Chegou direto acima da diária: o "ainda dá para gastar R$ 0,00" não ajuda,
         // vai só o de passou (a chave dos 80% fica gravada mesmo assim).
@@ -176,26 +190,38 @@ enum AvisoDiaria: Equatable {
         let cidade = nomeCidade(ciclo.titulo)
         let diaria = resumo.diaria
         Task {
+            var resultados: [DecisaoAgendamento] = []
             for aviso in enviar {
-                await agendar(aviso, cidade: cidade, diaria: diaria,
-                              podePedirPermissao: podePedirPermissao)
+                let resultado = await agendar(aviso, cidade: cidade, diaria: diaria,
+                                              podePedirPermissao: podePedirPermissao)
+                resultados.append(resultado)
+            }
+            if !resultados.isEmpty && resultados.allSatisfy({ deveEsquecer($0) }) {
+                // Nenhum aviso desta verificação saiu: inclusive a chave dos
+                // 80%, gravada quando o gasto já entra acima da diária, volta
+                // a poder avisar no próximo lançamento com tela.
+                esquecer(chavesRegistradas, em: defaults)
             }
         }
     }
 
     /// Mostra a notificação na hora. Pede a permissão na primeira vez, a menos
     /// que `podePedirPermissao` seja `false` (o fluxo veio de uma automação sem
-    /// tela): neste caso, `.notDetermined` não pede nem agenda.
+    /// tela): neste caso, `.notDetermined` não pede nem agenda. Devolve a
+    /// decisão que valeu para o aviso (`.pedirAntes` vira `.agendar` ou
+    /// `.naoAgendar` conforme a resposta da pessoa).
+    @discardableResult
     static func agendar(_ aviso: AvisoDiaria, cidade: String, diaria: Decimal,
-                        podePedirPermissao: Bool = true) async {
+                        podePedirPermissao: Bool = true) async -> DecisaoAgendamento {
         let central = UNUserNotificationCenter.current()
         let status = await central.notificationSettings().authorizationStatus
-        switch decidir(status: status, podePedirPermissao: podePedirPermissao) {
-        case .naoAgendar:
-            return
+        let decisao = decidir(status: status, podePedirPermissao: podePedirPermissao)
+        switch decisao {
+        case .naoAgendar, .aindaNaoPerguntado:
+            return decisao
         case .pedirAntes:
             let permitiu = (try? await central.requestAuthorization(options: [.alert, .sound])) ?? false
-            guard permitiu else { return }
+            guard permitiu else { return .naoAgendar }
         case .agendar:
             break
         }
@@ -214,6 +240,7 @@ enum AvisoDiaria: Equatable {
         } catch {
             logger.error("Falha ao agendar aviso de diária: \(error.localizedDescription, privacy: .public)")
         }
+        return .agendar
     }
 }
 

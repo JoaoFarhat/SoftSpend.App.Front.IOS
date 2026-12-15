@@ -23,9 +23,12 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
     /// O anexo vale mesmo com remoção pendente descontada (o que a pendência conta).
     let comprovanteValido: Bool
     let estadoEnvio: EstadoEnvio
+    /// "€ 12,50 a 6,21" do gasto em outra moeda; `nil` em reais.
+    let textoConversao: String?
 
     init(id: UUID, titulo: String, valor: Decimal, categoria: Categoria, criadoEm: Date,
-         comprovantePresente: Bool, comprovanteValido: Bool, estadoEnvio: EstadoEnvio) {
+         comprovantePresente: Bool, comprovanteValido: Bool, estadoEnvio: EstadoEnvio,
+         textoConversao: String? = nil) {
         self.id = id
         self.titulo = titulo
         self.valor = valor
@@ -34,6 +37,7 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
         self.comprovantePresente = comprovantePresente
         self.comprovanteValido = comprovanteValido
         self.estadoEnvio = estadoEnvio
+        self.textoConversao = textoConversao
     }
 
     init(gasto: GastosDia) {
@@ -45,7 +49,8 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
             criadoEm: gasto.criadoEm,
             comprovantePresente: gasto.comprovanteUrl != nil || gasto.comprovanteDataCriptografado != nil,
             comprovanteValido: temComprovanteValido(gasto),
-            estadoEnvio: EstadoEnvio.de(gasto)
+            estadoEnvio: EstadoEnvio.de(gasto),
+            textoConversao: MoedaNaTela.textoConversao(gasto)
         )
     }
 }
@@ -53,13 +58,14 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
 /// Um dia vivo da viagem, com os gastos vivos em ordem estável.
 nonisolated struct DiaObservado: Identifiable, Equatable, Sendable {
     let id: UUID
-    let data: Date
+    /// A data de calendário do dia (`docs/fuso-horario.md`).
+    let data: DiaCivil
     let saldo: Decimal
     let gastos: [GastoObservado]
 
     init(dia: DiaSoftex) {
         id = dia.id
-        data = dia.data
+        data = dia.diaCivil
         saldo = dia.saldo
         gastos = dia.gastos
             .filter { $0.deletadoEm == nil }
@@ -87,12 +93,12 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
     /// início usa; a lista de Viagens não abre esse detalhe.
     let dias: [DiaObservado]
     let criadoEm: Date
-    /// Início e fim da viagem, já resolvidos pelos dias ou pelo `periodo`.
-    let inicio: Date?
-    let fim: Date?
+    /// Primeira e última data da viagem, já resolvidas pelos dias ou pelo `periodo`.
+    let inicio: DiaCivil?
+    let fim: DiaCivil?
 
     init(id: UUID, titulo: String, valorTotal: Decimal, gastoTotalGravado: Decimal,
-         gastoTotal: Decimal, criadoEm: Date, inicio: Date?, fim: Date?,
+         gastoTotal: Decimal, criadoEm: Date, inicio: DiaCivil?, fim: DiaCivil?,
          diaria: Decimal = 0, dias: [DiaObservado] = []) {
         self.id = id
         self.titulo = titulo
@@ -109,12 +115,14 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
     /// Monta o resumo a partir do modelo. Quem chama precisa estar no mesmo
     /// contexto/ator do objeto (na tela é só o fallback anterior à primeira
     /// leitura do observador; no observador é um contexto próprio de background).
-    init(ciclo: CicloSoftex, calendario: Calendar = .current) {
+    /// O `calendario` (fuso de quem chama, sem padrão) só lê o ano do
+    /// `periodo` de viagem sem dias (`intervaloViagem`).
+    init(ciclo: CicloSoftex, calendario: Calendar) {
         let intervalo = intervaloViagem(ciclo, calendario: calendario)
         let diasObservados = (ciclo.dias ?? [])
             .filter { $0.deletadoEm == nil }
             .sorted {
-                if $0.data != $1.data { return $0.data < $1.data }
+                if $0.diaCivil != $1.diaCivil { return $0.diaCivil < $1.diaCivil }
                 return $0.id.uuidString < $1.id.uuidString
             }
             .map(DiaObservado.init)
@@ -149,9 +157,9 @@ typealias PublicarViagens = @Sendable (AtualizacaoViagens) async -> Void
 /// Como `cicloDoInicio`, mas sobre os resumos leves: não toca nos dias nem nos
 /// gastos dos modelos para escolher a viagem.
 nonisolated func viagemDoInicio(_ viagens: [ViagemObservada], hoje: Date,
-                                calendario: Calendar = .current) -> ViagemObservada? {
-    let h = calendario.startOfDay(for: hoje)
-    let comIntervalo = viagens.compactMap { viagem -> (ViagemObservada, Date, Date)? in
+                                calendario: Calendar) -> ViagemObservada? {
+    let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
+    let comIntervalo = viagens.compactMap { viagem -> (ViagemObservada, DiaCivil, DiaCivil)? in
         guard let ini = viagem.inicio, let fim = viagem.fim else { return nil }
         return (viagem, ini, fim)
     }
@@ -167,8 +175,8 @@ nonisolated func viagemDoInicio(_ viagens: [ViagemObservada], hoje: Date,
 }
 
 /// Ordem da sobreposição: primeiro dia mais antigo; no empate, a criada antes.
-private nonisolated func comecouAntesObservada(_ a: ViagemObservada, _ iniA: Date,
-                                               que b: ViagemObservada, _ iniB: Date) -> Bool {
+private nonisolated func comecouAntesObservada(_ a: ViagemObservada, _ iniA: DiaCivil,
+                                               que b: ViagemObservada, _ iniB: DiaCivil) -> Bool {
     iniA != iniB ? iniA < iniB : a.criadoEm < b.criadoEm
 }
 
@@ -546,7 +554,8 @@ actor MapeadorViagens {
         let item: ViagemObservada?
         if ciclo.userId == userId && ciclo.deletadoEm == nil {
             aoMapearViagem(ciclo.id)
-            item = ViagemObservada(ciclo: ciclo, calendario: calendario ?? .current)
+            // Sem calendário injetado (o app), o do aparelho lido agora — nunca guardado.
+            item = ViagemObservada(ciclo: ciclo, calendario: calendario ?? DiaDoCalendario.calendarioDoAparelho())
         } else {
             item = nil
         }

@@ -2,8 +2,8 @@
 //  QuarentenaArquivo.swift
 //  SoftexVamo
 //
-//  Nome e poda dos `.corrompido-*` das listas JSON fora do SwiftData
-//  (ComprasAguardandoViagem e CartoesApplePay).
+//  Nome, poda e remoção dos `.corrompido-*` das listas JSON fora do
+//  SwiftData (ComprasAguardandoViagem e CartoesApplePay).
 //
 
 import Foundation
@@ -25,16 +25,16 @@ nonisolated enum QuarentenaArquivo {
             "corrompido-\(carimbo.string(from: agora))-\(uuidCurto())")
     }
 
-    /// Apaga os `.corrompido-*` de `arquivo` além dos `maximoGuardadas`
-    /// mais novos — o carimbo no nome já ordena do mais velho para o mais
-    /// novo. Falha na poda não derruba a quarentena: o pior caso é sobrar
-    /// cópia velha. Chamada depois do `moveItem`, sob a trava de quem usa.
     /// Começo do nome de toda cópia de `arquivo` (`<nome>.corrompido-`),
     /// usado pela poda e pela exclusão de conta (`ApagarDadosLocais`).
     static func prefixoDasCopias(de arquivo: URL) -> String {
         "\(arquivo.lastPathComponent).corrompido-"
     }
 
+    /// Apaga os `.corrompido-*` de `arquivo` além dos `maximoGuardadas`
+    /// mais novos — o carimbo no nome já ordena do mais velho para o mais
+    /// novo. Falha na poda não derruba a quarentena: o pior caso é sobrar
+    /// cópia velha. Chamada depois do `moveItem`, sob a trava de quem usa.
     static func podar(de arquivo: URL) {
         let pasta = arquivo.deletingLastPathComponent()
         guard let nomes = try? FileManager.default.contentsOfDirectory(atPath: pasta.path)
@@ -43,6 +43,51 @@ nonisolated enum QuarentenaArquivo {
         for nome in nomes.filter({ $0.hasPrefix(prefixo) }).sorted().dropLast(maximoGuardadas) {
             try? FileManager.default.removeItem(at: pasta.appendingPathComponent(nome))
         }
+    }
+
+    /// Apaga **todas** as `.corrompido-*` de `arquivo`, sem teto — é a
+    /// exclusão de conta (`ApagarDadosLocais`): a cópia guarda os itens de
+    /// quem tinha dado no arquivo, inclusive da conta excluída. Ao contrário
+    /// da `podar`, **lança** quando ler a pasta ou apagar uma cópia falha:
+    /// sobrar cópia aqui é dado da conta ficando no aparelho. Uma cópia que
+    /// não sai não impede as próximas; o primeiro erro sobe no fim.
+    /// Pasta que não existe não tem o que apagar e não lança.
+    static func apagarTodas(
+        de arquivo: URL,
+        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) throws {
+        try apagarItens(em: arquivo.deletingLastPathComponent(),
+                        comPrefixo: prefixoDasCopias(de: arquivo),
+                        removerItem: removerItem)
+    }
+
+    /// Apaga os itens de `pasta` cujo nome começa com `prefixo` (arquivo ou
+    /// pasta inteira). Pasta ausente não lança; falha ao listar lança. Uma
+    /// remoção que falha não impede as próximas — todas são tentadas e o
+    /// primeiro erro é lançado no fim. Usada também pelo
+    /// `BancoLocal.apagarBackups` (pastas `softspend-backup-*` da quarentena
+    /// do banco).
+    static func apagarItens(
+        em pasta: URL,
+        comPrefixo prefixo: String,
+        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) throws {
+        let nomes: [String]
+        do {
+            nomes = try FileManager.default.contentsOfDirectory(atPath: pasta.path)
+        } catch {
+            guard FileManager.default.fileExists(atPath: pasta.path) else { return }
+            throw error
+        }
+        var primeiroErro: Error?
+        for nome in nomes.filter({ $0.hasPrefix(prefixo) }) {
+            do {
+                try removerItem(pasta.appendingPathComponent(nome))
+            } catch {
+                if primeiroErro == nil { primeiroErro = error }
+            }
+        }
+        if let primeiroErro { throw primeiroErro }
     }
 
     /// Carimbo fixo em UTC, não no fuso do aparelho: a poda ordena as cópias

@@ -19,6 +19,6 @@ struct ApplePayIntentTests {
     }
 
     @Test func atalhosTemAFraseComNomeDoApp() {
-        #expect(SoftSpendAtalhos.appShortcuts.count == 1)
+        #expect(SoftSpendAtalhos.appShortcuts.count == 2)
     }
 }

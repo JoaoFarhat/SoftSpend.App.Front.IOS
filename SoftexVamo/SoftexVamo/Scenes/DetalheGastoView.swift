@@ -82,6 +82,14 @@ struct DetalheGastoView: View {
                         .accessibilityAddTraits(.isHeader)
                     ValorMonetario(gasto.valor, destaque: true)
                         .foregroundStyle(Tema.texto)
+                    // Gasto em outra moeda: o valor original e a cotação
+                    // guardada, menor ("€ 12,50 a 6,21").
+                    if let conversao = MoedaNaTela.textoConversao(gasto) {
+                        Text(conversao)
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(Tema.textoFraco)
+                    }
                 }
                 .padding(.horizontal, Espaco.g + 2)
                 .padding(.top, Espaco.g + 4)
@@ -240,7 +248,9 @@ struct DetalheGastoView: View {
     // MARK: Lista
 
     private func lista(_ gasto: GastosDia, temComprovante: Bool, notaIlegivel: Bool) -> some View {
-        let data = gasto.dia.map { "\(dataCurta($0.data)), \(horaCurta(gasto.criadoEm))" } ?? horaCurta(gasto.criadoEm)
+        let fuso = DiaDoCalendario.fusoDoAparelho()
+        let data = gasto.dia.map { "\(dataCurta($0.diaCivil)), \(horaCurta(gasto.criadoEm, fuso: fuso))" }
+            ?? horaCurta(gasto.criadoEm, fuso: fuso)
         return VStack(spacing: 0) {
             linha("Data") {
                 Text(data).monospacedDigit().foregroundStyle(Tema.texto)

@@ -10,29 +10,28 @@
 //  Atenção à data: o backend serializa `date` como "2026-07-21" (dia inteiro,
 //  sem hora nem fuso) e o `JSONDecoder` compartilhado só aceita ISO com hora.
 //  Por isso `data`, `fechamento` e `vencimento` têm codificação própria, como
-//  início do dia no fuso do aparelho — assim `Calendar.isDate(_:inSameDayAs:)`
-//  casa com os `DiaSoftex` locais.
+//  início do dia no fuso do aparelho (o `DatePicker` do vencimento e a
+//  conferência trabalham com `Date`); a tela volta à data de calendário com o
+//  mesmo fuso (`ImportarFaturaViewModel.diaPara`).
+//
+//  O texto passa pelo `DiaCivil` — a mesma regra (gregoriana, validada) do
+//  `data_local` dos dias —, em vez de um `DateFormatter` próprio: uma regra só
+//  para `"yyyy-MM-dd"` no app (`docs/fuso-horario.md`), com o fuso passado
+//  explicitamente.
 //
 
 import Foundation
 
-/// "2026-07-21" ⇄ `Date` no fuso local.
-nonisolated private let formatoDiaFatura: DateFormatter = {
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.dateFormat = "yyyy-MM-dd"
-    return f
-}()
-
-/// Lê a data da fatura só no formato exato do fio. `DateFormatter` aceita
-/// variações mesmo sem `isLenient` ("2026-7-21", separadores trocados); a
-/// volta formatada precisa ser o mesmo texto, como no `DiaDoCalendario`.
-nonisolated private func diaDaFaturaEstrito(_ texto: String) -> Date? {
-    guard let data = formatoDiaFatura.date(from: texto),
-          formatoDiaFatura.string(from: data) == texto else {
-        return nil
+/// "2026-07-21" ⇄ `Date` (início do dia no fuso passado).
+nonisolated enum DiaFatura {
+    /// `nil` fora de `"yyyy-MM-dd"` ou com data inexistente (30/02).
+    static func data(de texto: String, fuso: TimeZone) -> Date? {
+        DiaCivil(texto: texto)?.inicio(no: fuso)
     }
-    return data
+
+    static func texto(de data: Date, fuso: TimeZone) -> String {
+        DiaCivil(instante: data, fuso: fuso).texto
+    }
 }
 
 /// Vínculo sugerido na prévia: ainda não é um match gravado (não tem id);
@@ -133,7 +132,7 @@ nonisolated extension CompraLida: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         indice = try c.decode(Int.self, forKey: .indice)
         let textoData = try c.decode(String.self, forKey: .data)
-        guard let d = diaDaFaturaEstrito(textoData) else {
+        guard let d = DiaFatura.data(de: textoData, fuso: DiaDoCalendario.fusoDoAparelho()) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .data, in: c,
                 debugDescription: "Data inválida: \(textoData)"
@@ -155,7 +154,7 @@ nonisolated extension CompraLida: Codable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(indice, forKey: .indice)
-        try c.encode(formatoDiaFatura.string(from: data), forKey: .data)
+        try c.encode(DiaFatura.texto(de: data, fuso: DiaDoCalendario.fusoDoAparelho()), forKey: .data)
         try c.encode(descricao, forKey: .descricao)
         try c.encode(valor, forKey: .valor)
         try c.encodeIfPresent(parcelaAtual, forKey: .parcelaAtual)
@@ -238,8 +237,9 @@ nonisolated extension FaturaLida: Codable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(emissor, forKey: .emissor)
         try c.encodeIfPresent(finalCartao, forKey: .finalCartao)
-        try c.encodeIfPresent(fechamento.map(formatoDiaFatura.string), forKey: .fechamento)
-        try c.encodeIfPresent(vencimento.map(formatoDiaFatura.string), forKey: .vencimento)
+        let fuso = DiaDoCalendario.fusoDoAparelho()
+        try c.encodeIfPresent(fechamento.map { DiaFatura.texto(de: $0, fuso: fuso) }, forKey: .fechamento)
+        try c.encodeIfPresent(vencimento.map { DiaFatura.texto(de: $0, fuso: fuso) }, forKey: .vencimento)
         try c.encodeIfPresent(totalFatura, forKey: .totalFatura)
         try c.encode(moeda, forKey: .moeda)
         try c.encodeIfPresent(somaConfere, forKey: .somaConfere)
@@ -252,7 +252,7 @@ nonisolated extension FaturaLida: Codable {
         _ c: KeyedDecodingContainer<CodingKeys>, chave: CodingKeys
     ) throws -> Date? {
         guard let texto = try c.decodeIfPresent(String.self, forKey: chave) else { return nil }
-        guard let d = diaDaFaturaEstrito(texto) else {
+        guard let d = DiaFatura.data(de: texto, fuso: DiaDoCalendario.fusoDoAparelho()) else {
             throw DecodingError.dataCorruptedError(
                 forKey: chave, in: c,
                 debugDescription: "Data inválida: \(texto)"

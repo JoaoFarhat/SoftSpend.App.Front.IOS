@@ -60,20 +60,17 @@ nonisolated struct PainelHoje: Codable, Equatable, Sendable {
     /// `kind` do widget que lê o resumo.
     static let kindWidget = "SoftSpendHoje"
 
-    /// Situação de `agora` na viagem do resumo. O dia de hoje é achado pelo
-    /// texto `"yyyy-MM-dd"` no calendário gregoriano com o fuso do
-    /// `calendario` (o do aparelho, por padrão) — a mesma regra de
-    /// `DiaDoCalendario.texto`, reimplementada aqui porque o widget compila
-    /// este arquivo sem o `Services` do app.
-    func situacao(em agora: Date, calendario: Calendar = .current) -> SituacaoHoje {
-        let cal = Self.gregoriano(calendario)
-        let hoje = Self.texto(de: agora, calendario: cal)
+    /// Situação de `agora` na viagem do resumo. A data de hoje é a data em que
+    /// `agora` cai no fuso do `calendario` — o de quem chama, sem padrão
+    /// (`docs/fuso-horario.md`); os dias do resumo são datas de calendário.
+    func situacao(em agora: Date, calendario: Calendar) -> SituacaoHoje {
+        let hoje = DiaCivil(instante: agora, fuso: calendario.timeZone).texto
 
         let ordenados = dias.sorted { $0.data < $1.data }
         guard let primeiro = ordenados.first, let ultimo = ordenados.last else { return .semViagem }
 
         if hoje < primeiro.data {
-            return .antes(diasFaltando: Self.diasEntre(hoje, e: primeiro.data, calendario: cal))
+            return .antes(diasFaltando: Self.diasEntre(hoje, e: primeiro.data))
         }
         if hoje > ultimo.data { return .encerrada }
 
@@ -141,37 +138,10 @@ nonisolated struct PainelHoje: Codable, Equatable, Sendable {
         return true
     }
 
-    /// Gregoriano com o fuso do `calendario` recebido: o `"yyyy-MM-dd"` tem
-    /// que ser gregoriano mesmo num aparelho com outro calendário (o
-    /// budista leria ano 2569), e o dia muda com o fuso.
-    static func gregoriano(_ calendario: Calendar) -> Calendar {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = calendario.timeZone
-        return cal
-    }
-
-    /// `"yyyy-MM-dd"` dos componentes de `data` no `calendario` — a data de
-    /// calendário, não o instante (mesma regra de `DiaDoCalendario.texto`).
-    static func texto(de data: Date, calendario: Calendar) -> String {
-        let c = calendario.dateComponents([.year, .month, .day], from: data)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-
     /// Dias de calendário entre duas datas `"yyyy-MM-dd"`; 0 se algum texto
     /// não é uma data nesse formato.
-    private static func diasEntre(_ de: String, e ate: String, calendario: Calendar) -> Int {
-        guard let ini = inicioDoDia(de, calendario: calendario),
-              let fim = inicioDoDia(ate, calendario: calendario) else { return 0 }
-        return calendario.dateComponents([.day], from: ini, to: fim).day ?? 0
-    }
-
-    /// O início do dia `"yyyy-MM-dd"` no `calendario`; `nil` fora do formato.
-    private static func inicioDoDia(_ texto: String, calendario: Calendar) -> Date? {
-        let partes = texto.split(separator: "-", omittingEmptySubsequences: false)
-        guard partes.count == 3,
-              let ano = Int(partes[0]), let mes = Int(partes[1]), let dia = Int(partes[2]) else {
-            return nil
-        }
-        return calendario.date(from: DateComponents(year: ano, month: mes, day: dia))
+    private static func diasEntre(_ de: String, e ate: String) -> Int {
+        guard let ini = DiaCivil(texto: de), let fim = DiaCivil(texto: ate) else { return 0 }
+        return ini.dias(ate: fim)
     }
 }

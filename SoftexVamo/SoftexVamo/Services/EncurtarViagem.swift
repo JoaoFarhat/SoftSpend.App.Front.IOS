@@ -11,21 +11,16 @@ import Foundation
 nonisolated enum EncurtarViagem {
     /// Número de gastos vivos (`deletadoEm == nil`) dos dias vivos que ficam
     /// fora de `ida...volta`. Mesma comparação do `editCiclo`: o dia sobrevive
-    /// se bate (`Calendar.isDate(_:inSameDayAs:)`) com uma das novas datas,
-    /// geradas como em `createAllDiasLoteRequest` (ida + i dias, no mínimo 1).
-    static func gastosForaDoPeriodo(dias: [DiaSoftex], ida: Date, volta: Date,
-                                    calendario: Calendar = .current) -> Int {
-        let quantidade = max(calendario.datesBetween(ida, and: volta), 1)
-        var novasDatas: [Date] = []
-        for i in 0..<quantidade {
-            if let data = calendario.date(byAdding: .day, value: i, to: ida) {
-                novasDatas.append(data)
-            }
-        }
+    /// se a data de calendário dele é uma das novas datas, geradas como em
+    /// `createAllDiasLoteRequest` (de `ida` a `volta`, no mínimo a `ida`).
+    /// Datas de calendário: não depende de fuso.
+    static func gastosForaDoPeriodo(dias: [DiaSoftex], ida: DiaCivil, volta: DiaCivil) -> Int {
+        let datas = ida.ate(volta)
+        let novasDatas = Set(datas.isEmpty ? [ida] : datas)
 
         var total = 0
         for dia in dias where dia.deletadoEm == nil {
-            let ficaDentro = novasDatas.contains { calendario.isDate($0, inSameDayAs: dia.data) }
+            let ficaDentro = novasDatas.contains(dia.diaCivil)
             guard !ficaDentro else { continue }
             total += dia.gastos.reduce(0) { $0 + ($1.deletadoEm == nil ? 1 : 0) }
         }

@@ -20,6 +20,16 @@ struct QuarentenaArquivoTests {
         try FileManager.default.contentsOfDirectory(atPath: pasta.path).sorted()
     }
 
+    /// Duas cópias de quarentena com nomes válidos; devolve o prefixo delas
+    /// para chamar `apagarItens` direto.
+    private func semearDuasCopiasCorrompidas() throws -> String {
+        let prefixo = "\(arquivo.lastPathComponent).corrompido-"
+        for sufixo in ["20261201-000000-aaaa1111", "20261202-000000-bbbb2222"] {
+            try Data("lixo".utf8).write(to: pasta.appendingPathComponent("\(prefixo)\(sufixo)"))
+        }
+        return prefixo
+    }
+
     /// Mesmo carimbo (`agora` fixo): dois destinos gerados seguidos, como duas
     /// quarentenas no mesmo segundo, diferem pelo sufixo — sem o uuid curto
     /// o segundo `moveItem` caía em destino já existente e o erro subia.
@@ -73,6 +83,85 @@ struct QuarentenaArquivoTests {
 
         let semPasta = pasta.appendingPathComponent("inexistente/lista.json")
         QuarentenaArquivo.podar(de: semPasta)
+    }
+
+    /// Exclusão de conta: `apagarTodas` tira todas as cópias (sem o teto de
+    /// 5 da poda) e não toca o arquivo nem os outros da pasta. Pasta que
+    /// não existe não lança.
+    @Test func apagarTodasTiraTodasAsCopias() throws {
+        for i in 0..<7 {
+            try Data("lixo".utf8).write(to: pasta.appendingPathComponent(
+                "\(arquivo.lastPathComponent).corrompido-2026112\(i)-000000-abcd"))
+        }
+        try Data("lista".utf8).write(to: arquivo)
+        try Data("outro".utf8).write(to: pasta.appendingPathComponent("outro.json.corrompido-x"))
+
+        try QuarentenaArquivo.apagarTodas(de: arquivo)
+
+        #expect(try nomesNaPasta() == [arquivo.lastPathComponent, "outro.json.corrompido-x"])
+        try QuarentenaArquivo.apagarTodas(de: pasta.appendingPathComponent("inexistente/lista.json"))
+    }
+
+    /// Falha ao apagar uma cópia lança (é dado da conta ficando no aparelho).
+    @Test func apagarTodasLancaQuandoNaoApaga() throws {
+        try Data("lixo".utf8).write(to: pasta.appendingPathComponent(
+            "\(arquivo.lastPathComponent).corrompido-20261120-000000-abcd"))
+        struct Negado: Error {}
+
+        #expect(throws: Negado.self) {
+            try QuarentenaArquivo.apagarTodas(de: arquivo, removerItem: { _ in throw Negado() })
+        }
+    }
+
+    /// A primeira cópia falhou: a segunda é tentada e sai mesmo assim — a
+    /// exclusão de conta não pode parar no primeiro erro e deixar as outras
+    /// cópias com dados no aparelho. O erro da primeira sobe no fim. A ordem
+    /// do `contentsOfDirectory` não é garantida, então a costura falha na
+    /// primeira tentativa, qualquer que seja a cópia.
+    @Test func apagarItensTentaAsProximasQuandoUmaFalha() throws {
+        let prefixo = try semearDuasCopiasCorrompidas()
+        struct Negado: Error {}
+        var tentativas: [String] = []
+
+        #expect(throws: Negado.self) {
+            try QuarentenaArquivo.apagarItens(em: pasta, comPrefixo: prefixo, removerItem: { url in
+                tentativas.append(url.lastPathComponent)
+                if tentativas.count == 1 { throw Negado() }
+                try FileManager.default.removeItem(at: url)
+            })
+        }
+
+        let primeira = try #require(tentativas.first)
+        #expect(tentativas.count == 2)
+        #expect(try nomesNaPasta() == [primeira])
+    }
+
+    /// Duas cópias falharam: mesmo tentando as duas, o erro que sobe é o da
+    /// primeira — o chamador recebe a causa primeira da limpeza incompleta.
+    @Test func apagarItensLancaOPrimeiroErroQuandoMaisDeUmaFalha() throws {
+        let prefixo = try semearDuasCopiasCorrompidas()
+        struct PrimeiroErro: Error {}
+        struct SegundoErro: Error {}
+        var tentativas = 0
+
+        #expect(throws: PrimeiroErro.self) {
+            try QuarentenaArquivo.apagarItens(em: pasta, comPrefixo: prefixo, removerItem: { _ in
+                tentativas += 1
+                if tentativas == 1 { throw PrimeiroErro() }
+                throw SegundoErro()
+            })
+        }
+
+        #expect(tentativas == 2)
+    }
+
+    /// Todas as cópias apagadas: nada é lançado.
+    @Test func apagarItensComTodasSaindoNaoLanca() throws {
+        let prefixo = try semearDuasCopiasCorrompidas()
+
+        try QuarentenaArquivo.apagarItens(em: pasta, comPrefixo: prefixo)
+
+        #expect(try nomesNaPasta().isEmpty)
     }
 
     /// O carimbo é fixo em UTC, não no fuso do aparelho: quem viaja de fuso

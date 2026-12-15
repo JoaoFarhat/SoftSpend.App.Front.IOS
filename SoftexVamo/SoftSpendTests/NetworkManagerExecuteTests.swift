@@ -559,14 +559,23 @@ struct NetworkManagerExecuteTests {
 
         let dias = try await managerDeTeste().fetchDias(cicloId: 1)
 
-        var calendario = Calendar(identifier: .gregorian)
-        calendario.timeZone = try #require(TimeZone(secondsFromGMT: 0))
-        let esperada = try #require(calendario.date(
-            from: DateComponents(year: 2026, month: 11, day: 25, hour: 10, minute: 30, second: 0)
-        )) + Double(milissegundos) / 1000
+        // Sem `data_local` (servidor antigo), o dia sai do instante pela regra
+        // do servidor: 10:30Z é o próprio dia UTC (`docs/fuso-horario.md`).
+        _ = milissegundos
+        try #require(dias.count == 1)
+        #expect(dias[0].diaCivil == DiaCivil.de("2026-11-25"))
+    }
+
+    /// Com `data_local`, ele é o dia, qualquer que seja o instante.
+    @Test func dataLocalDaRespostaEhODia() async throws {
+        URLProtocolDeTeste.enfileirar(
+            .init(200, #"[{"id":1,"client_id":"c1","data":"2026-07-20T22:00:00Z","data_local":"2026-07-21","saldo":10}]"#)
+        )
+
+        let dias = try await managerDeTeste().fetchDias(cicloId: 1)
 
         try #require(dias.count == 1)
-        #expect(abs(dias[0].data.timeIntervalSince(esperada)) < 0.001)
+        #expect(dias[0].diaCivil == DiaCivil.de("2026-07-21"))
     }
 
     @Test func dataInvalidaLanca() async {

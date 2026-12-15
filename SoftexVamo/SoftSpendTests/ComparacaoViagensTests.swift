@@ -34,16 +34,14 @@ struct ComparacaoViagensTests {
                             periodo: "", diaria: diaria, titulo: titulo, dias: [])
         ctx.insert(c)
         for n in ini...fim {
-            let dia = DiaSoftex(data: d("\(n)/\(mes)"), saldo: diaria)
+            let dia = DiaSoftex(data: d("\(n)/\(mes)"), fuso: cal.timeZone, saldo: diaria)
             ctx.insert(dia)
             dia.ciclo = c
         }
         return c
     }
     func dia(_ c: CicloSoftex, _ n: Int, _ mes: Int = 7) -> DiaSoftex {
-        c.dias!.first {
-            cal.component(.day, from: $0.data) == n && cal.component(.month, from: $0.data) == mes
-        }!
+        c.dias!.first { $0.diaCivil.dia == n && $0.diaCivil.mes == mes }!
     }
     @discardableResult
     func gasto(_ valor: String, em dia: DiaSoftex, categoria: Categoria = .ALIMENTACAO,
@@ -95,7 +93,7 @@ struct ComparacaoViagensTests {
 
         let lista = comparar([antiga, recente, meio])
         #expect(lista.map(\.titulo) == ["Recente", "Meio", "Antiga"])
-        #expect(lista.first?.fim == cal.startOfDay(for: d("12/07")))
+        #expect(lista.first?.fim == DiaCivil.de("2026-07-12"))
     }
 
     @Test func empateNoFimDesempataPorIdEmQualquerOrdem() {

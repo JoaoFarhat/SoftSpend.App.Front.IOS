@@ -20,7 +20,13 @@ import os
 /// `nonisolated` porque a ação pode rodar com o aparelho trancado, fora do
 /// MainActor; a inicialização é preguiçosa e thread-safe (static let).
 nonisolated enum BancoLocal {
-    private static let abertura = criar()
+    private static let abertura: (container: ModelContainer, semEspacoNoDisco: Bool) = {
+        let aberto = criar()
+        if !aberto.semEspacoNoDisco {
+            migrarDias(aberto.container, fusoDoAparelho: DiaDoCalendario.fusoDoAparelho())
+        }
+        return aberto
+    }()
 
     static let container: ModelContainer = abertura.container
 
@@ -34,8 +40,9 @@ nonisolated enum BancoLocal {
     static let avisoSemEspaco = "Sem espaço no iPhone; libere espaço e abra de novo"
 
     /// Começo do nome das pastas de quarentena do banco, em `Application
-    /// Support`. A quarentena nunca apaga; a única exceção é a exclusão de
-    /// conta confirmada (`ApagarDadosLocais`, docs/exclusao-de-conta.md).
+    /// Support` (`softspend-backup-<yyyyMMdd-HHmmss>[-<uuid8>]`). A quarentena
+    /// nunca apaga; a única exceção é a exclusão de conta confirmada
+    /// (`ApagarDadosLocais`, docs/exclusao-de-conta.md).
     static let prefixoBackup = "softspend-backup-"
 
     /// Onde ficam o banco e as pastas de quarentena.
@@ -44,6 +51,21 @@ nonisolated enum BancoLocal {
     }
 
     private static let logger = Logger(subsystem: "br.com.softspend", category: "BancoLocal")
+
+    /// Apaga todas as pastas `softspend-backup-*` de `pasta` — chamado só na
+    /// exclusão de conta (`ApagarDadosLocais`): a cópia do banco em quarentena
+    /// guarda viagens, gastos e notas da conta excluída. É o único lugar que
+    /// apaga backup; a quarentena em si continua só movendo. **Lança** se
+    /// não conseguir listar a pasta ou apagar algum backup (dado da conta
+    /// ficaria no aparelho); um backup que não sai não impede os próximos,
+    /// e o primeiro erro sobe no fim. Pasta ausente não lança.
+    static func apagarBackups(
+        em pasta: URL = pastaDoBanco,
+        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) throws {
+        try QuarentenaArquivo.apagarItens(em: pasta, comPrefixo: prefixoBackup,
+                                          removerItem: removerItem)
+    }
 
     /// O que fazer quando o `ModelContainer` não abre. Decisão pura sobre o
     /// `NSError` (domínio + código + cadeia `NSUnderlyingErrorKey`), testada
@@ -79,9 +101,28 @@ nonisolated enum BancoLocal {
         return ehFaltaDeEspaco(subjacente)
     }
 
-    /// Abre o banco local com o schema versionado atual (`SoftSpendSchemaV2`)
-    /// e o `SoftSpendMigrationPlan` — um banco ainda no V1 é migrado na
-    /// abertura (stage leve V1 → V2), sem perder o que não subiu.
+    /// Segunda metade da migração V2 → V3 (`docs/fuso-horario.md` §5): o stage
+    /// leve só cria a coluna `DiaSoftex.dataLocal`; aqui cada dia antigo ganha
+    /// a sua data de calendário, antes de qualquer tela ou do App Intent lerem
+    /// o banco (roda dentro do `static let`, uma vez por processo). Idempotente:
+    /// sem dia vazio, é uma consulta e nada mais. Falha só loga — o
+    /// `DiaSoftex.diaCivil` lê a coluna antiga enquanto `dataLocal` está vazio,
+    /// e a próxima abertura tenta de novo.
+    static func migrarDias(_ container: ModelContainer, fusoDoAparelho: TimeZone) {
+        do {
+            let preenchidos = try DiaSoftex.preencherDataLocal(em: ModelContext(container),
+                                                               fusoDoAparelho: fusoDoAparelho)
+            if preenchidos > 0 {
+                logger.info("Migração do dia: \(preenchidos, privacy: .public) dias com data de calendário.")
+            }
+        } catch {
+            logger.error("Migração do dia falhou (tenta de novo na próxima abertura): \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Abre o banco local com o schema versionado atual (`SoftSpendSchemaV3`)
+    /// e o `SoftSpendMigrationPlan` — um banco ainda no V1 ou no V2 é migrado
+    /// na abertura (stages leves V1 → V2 → V3), sem perder o que não subiu.
     ///
     /// Se o container não abrir, o erro decide o fallback
     /// (`acaoAposFalhaDeAbertura`):
@@ -100,7 +141,7 @@ nonisolated enum BancoLocal {
     ///   backend.
     /// Spec: docs/migracao-banco-local-ios.md.
     private static func criar() -> (container: ModelContainer, semEspacoNoDisco: Bool) {
-        let schema = Schema(versionedSchema: SoftSpendSchemaV2.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV3.self)
 
         let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)

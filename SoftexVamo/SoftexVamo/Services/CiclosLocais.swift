@@ -17,8 +17,16 @@ enum CiclosLocais {
         )
     }
 
-    /// Viagens vivas do usuário, lidas direto do banco local.
+    /// Viagens vivas do usuário, lidas direto do banco local. Mantém a falha
+    /// como lista vazia para o registro do Apple Pay, que trata "não leu" como
+    /// "não há viagem aberta" e guarda a compra na fila em vez de perdê-la.
     static func vivos(userId: String, em contexto: ModelContext) -> [CicloSoftex] {
-        (try? contexto.fetch(descritorVivos(userId: userId))) ?? []
+        (try? vivosOuErro(userId: userId, em: contexto)) ?? []
+    }
+
+    /// Mesma leitura de `vivos`, mas com o erro do banco: a folha "sem viagem"
+    /// precisa distinguir "não consegui ler" de "não existe viagem para a data".
+    static func vivosOuErro(userId: String, em contexto: ModelContext) throws -> [CicloSoftex] {
+        try contexto.fetch(descritorVivos(userId: userId))
     }
 }

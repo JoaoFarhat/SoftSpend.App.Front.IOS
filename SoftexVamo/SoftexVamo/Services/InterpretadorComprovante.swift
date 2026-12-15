@@ -370,10 +370,15 @@ nonisolated enum InterpretadorComprovante {
         hoje: Date = .now
     ) -> DiaMesAno? {
         var primeiraValida: DiaMesAno?
+        // O ano impresso na nota é gregoriano: conferir no calendário do
+        // aparelho (budista, japonês) recusava toda data como fora da janela.
+        // O calendário recebido só empresta o fuso.
+        var gregoriano = Calendar(identifier: .gregorian)
+        gregoriano.timeZone = calendario.timeZone
 
         for linha in linhas {
             guard !linhaDescartadaDeData(linha) else { continue }
-            guard let data = primeiraDataValida(em: linha, calendario: calendario, hoje: hoje)
+            guard let data = primeiraDataValida(em: linha, calendario: gregoriano, hoje: hoje)
             else { continue }
 
             if linhaPreferidaDeData(linha) {

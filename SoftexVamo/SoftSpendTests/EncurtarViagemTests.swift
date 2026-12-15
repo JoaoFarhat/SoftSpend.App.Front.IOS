@@ -9,7 +9,6 @@ import SwiftData
 struct EncurtarViagemTests {
     let container: ModelContainer
     let ctx: ModelContext
-    let cal = Calendar.current
 
     init() throws {
         container = try ModelContainer(
@@ -19,12 +18,13 @@ struct EncurtarViagemTests {
         ctx = ModelContext(container)
     }
 
-    private func data(_ dia: Int) -> Date {
-        cal.date(from: DateComponents(year: 2026, month: 9, day: dia, hour: 12))!
+    /// Data de calendário de setembro/2026 (sem fuso: `docs/fuso-horario.md`).
+    private func data(_ dia: Int) -> DiaCivil {
+        DiaCivil(ano: 2026, mes: 9, dia: dia)!
     }
 
     private func dia(_ d: Int) -> DiaSoftex {
-        let dia = DiaSoftex(data: data(d), saldo: 100)
+        let dia = DiaSoftex(dia: data(d), saldo: 100)
         ctx.insert(dia)
         return dia
     }
