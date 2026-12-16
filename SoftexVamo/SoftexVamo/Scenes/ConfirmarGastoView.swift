@@ -110,19 +110,6 @@ func diaDeHoje(_ ciclo: CicloSoftex, hoje: DiaCivil) -> DiaSoftex? {
     return dias.first { $0.diaCivil == hoje } ?? dias.first
 }
 
-func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
-    // Um dia por data: com duplicata antiga ainda no aparelho, fica o que já está no servidor
-    // (ou o que tem gastos), para o gasto não ir para a cópia (10/11).
-    let vivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
-    let porData = Dictionary(grouping: vivos) { $0.diaCivil }
-    return porData.values.compactMap { mesmos in
-        mesmos.max { a, b in
-            ((a.backendId != nil ? 1 : 0), a.gastos.count) < ((b.backendId != nil ? 1 : 0), b.gastos.count)
-        }
-    }
-    .sorted { $0.diaCivil < $1.diaCivil }
-}
-
 /// "23/07" da data em que o instante `data` cai no `fuso` (de quem chama,
 /// sem padrão), independente do idioma do aparelho.
 nonisolated func dataCurta(_ data: Date, fuso: TimeZone) -> String {

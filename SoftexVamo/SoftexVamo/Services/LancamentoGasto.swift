@@ -660,6 +660,19 @@ nonisolated func temComprovanteValido(_ gasto: GastosDia) -> Bool {
     !gasto.comprovanteParaRemover && (gasto.comprovanteUrl != nil || gasto.comprovanteDataCriptografado != nil)
 }
 
+func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
+    // Um dia por data: com duplicata antiga ainda no aparelho, fica o que já está no servidor
+    // (ou o que tem gastos), para o gasto não ir para a cópia (10/11).
+    let vivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
+    let porData = Dictionary(grouping: vivos) { $0.diaCivil }
+    return porData.values.compactMap { mesmos in
+        mesmos.max { a, b in
+            ((a.backendId != nil ? 1 : 0), a.gastos.count) < ((b.backendId != nil ? 1 : 0), b.gastos.count)
+        }
+    }
+    .sorted { $0.diaCivil < $1.diaCivil }
+}
+
 /// Destino do "Lançar de novo": sempre um dia de data igual a hoje — nunca o
 /// primeiro dia da viagem por falta de hoje. Se a viagem do gasto não tem
 /// hoje, vale a mesma escolha do registro rápido (`RegistroApplePay.viagemEDia`).
