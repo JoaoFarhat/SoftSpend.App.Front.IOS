@@ -237,6 +237,7 @@ struct ObservadorViagensTests {
         #expect(doObservado.diaria == doModelo.diaria)
         #expect(doObservado.total == doModelo.total)
         #expect(doObservado.gastoTotal == doModelo.gastoTotal)
+        #expect(doObservado.saldoPrevisto == doModelo.saldoPrevisto)
         #expect(doObservado.gastoHoje == doModelo.gastoHoje)
         #expect(doObservado.semComprovante == doModelo.semComprovante)
         #expect(doObservado.diasEstourados == doModelo.diasEstourados)
