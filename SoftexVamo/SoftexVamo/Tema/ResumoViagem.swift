@@ -56,12 +56,77 @@ private nonisolated func diasEEstado(ini: DiaCivil, fim: DiaCivil, hoje: DiaCivi
     return (lista, estado)
 }
 
+/// O saldo previsto no fim da viagem, já arredondado para o real inteiro
+/// (`.plain`); `nil` fora das regras: sem dias, hoje fora do intervalo,
+/// primeiro dia ou total não positivo.
+///
+/// A média é a dos dias fechados (antes de hoje; ausente vale zero). Hoje e os
+/// dias que faltam entram pelo maior entre essa média e o que já está lançado
+/// neles. Os dias são contínuos do primeiro ao último.
+nonisolated func previsaoDoFim(dias: [(DiaCivil, Decimal)], total: Decimal, hoje: DiaCivil) -> Decimal? {
+    guard total > 0 else { return nil }
+
+    var porDia: [DiaCivil: Decimal] = [:]
+    for (data, gasto) in dias { porDia[data, default: 0] += gasto }
+
+    guard let primeiro = porDia.keys.min(), let ultimo = porDia.keys.max(),
+          hoje > primeiro, hoje <= ultimo else { return nil }
+
+    let diasFechados = primeiro.dias(ate: hoje)
+    var gastoFechado = Decimal(0)
+    var cursor = primeiro
+    for _ in 0..<diasFechados {
+        gastoFechado += porDia[cursor] ?? 0
+        cursor = cursor.somando(dias: 1)
+    }
+
+    // A conta exata evita arredondar a média antes do saldo final: x > média
+    // equivale a x * diasFechados > gastoFechado, e o denominador entra só na
+    // divisão já arredondada para o real inteiro.
+    var gastoAcimaDaMedia = Decimal(0)
+    var diasPelaMedia = 0
+    let fechadosDecimal = Decimal(diasFechados)
+    cursor = hoje
+    while cursor <= ultimo {
+        let gasto = porDia[cursor] ?? 0
+        if gasto * fechadosDecimal > gastoFechado {
+            gastoAcimaDaMedia += gasto
+        } else {
+            diasPelaMedia += 1
+        }
+        cursor = cursor.somando(dias: 1)
+    }
+
+    let saldoVezesDiasFechados = (total - gastoFechado - gastoAcimaDaMedia) * fechadosDecimal
+        - gastoFechado * Decimal(diasPelaMedia)
+    var bruto = saldoVezesDiasFechados / fechadosDecimal
+    var inteiro = Decimal()
+    NSDecimalRound(&inteiro, &bruto, 0, .plain)
+    return inteiro
+}
+
+/// A frase da previsão no Início: sobra, falta ou o total certinho.
+nonisolated func frasePrevisao(_ saldo: Decimal) -> String {
+    var bruto = saldo
+    var inteiro = Decimal()
+    NSDecimalRound(&inteiro, &bruto, 0, .plain)
+    if inteiro > 0 {
+        return "No ritmo atual, você termina com \(formatarBRLCurto(inteiro)) sobrando."
+    }
+    if inteiro < 0 {
+        return "No ritmo atual, você passa \(formatarBRLCurto(-inteiro)) do total."
+    }
+    return "No ritmo atual, você gasta o total certinho."
+}
+
 nonisolated struct ResumoViagem {
     let estado: EstadoViagem
     let dias: [DiaResumo]
     let diaria: Decimal
     let total: Decimal
     let gastoTotal: Decimal
+    /// Saldo previsto no fim pela `previsaoDoFim`; `nil` fora das regras dela.
+    let saldoPrevisto: Decimal?
     let gastoHoje: Decimal
     /// IDs dos gastos vivos sem comprovante. As telas só precisam da contagem;
     /// guardar o ID em vez do `@Model` deixa o resumo pronto para virar valor.
@@ -76,7 +141,7 @@ nonisolated struct ResumoViagem {
     init(ciclo: CicloSoftex?, hoje: Date, calendario: Calendar) {
         guard let ciclo, let (ini, fim) = intervalo(ciclo) else {
             estado = .semViagem; dias = []; diaria = 0; total = 0
-            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            gastoTotal = 0; saldoPrevisto = nil; gastoHoje = 0; semComprovante = []; diasEstourados = 0
             return
         }
         let hojeDia = DiaCivil(instante: hoje, fuso: calendario.timeZone)
@@ -97,6 +162,7 @@ nonisolated struct ResumoViagem {
         diaria = diariaCiclo
         total = ciclo.valor_total
         gastoTotal = lista.reduce(0) { $0 + $1.gasto }
+        saldoPrevisto = previsaoDoFim(dias: lista.map { ($0.data, $0.gasto) }, total: ciclo.valor_total, hoje: hojeDia)
         gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
         diasEstourados = lista.filter(\.estourou).count
         // Mesma regra de Todos os gastos e Fechar viagem (remoção pendente conta).
@@ -111,13 +177,13 @@ nonisolated struct ResumoViagem {
     init(observada viagem: ViagemObservada?, hoje: Date, calendario: Calendar) {
         guard let viagem, !viagem.dias.isEmpty else {
             estado = .semViagem; dias = []; diaria = 0; total = 0
-            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            gastoTotal = 0; saldoPrevisto = nil; gastoHoje = 0; semComprovante = []; diasEstourados = 0
             return
         }
         let datas = viagem.dias.map(\.data)
         guard let ini = datas.min(), let fim = datas.max() else {
             estado = .semViagem; dias = []; diaria = 0; total = 0
-            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            gastoTotal = 0; saldoPrevisto = nil; gastoHoje = 0; semComprovante = []; diasEstourados = 0
             return
         }
 
@@ -135,6 +201,7 @@ nonisolated struct ResumoViagem {
         diaria = viagem.diaria
         total = viagem.valorTotal
         gastoTotal = lista.reduce(0) { $0 + $1.gasto }
+        saldoPrevisto = previsaoDoFim(dias: lista.map { ($0.data, $0.gasto) }, total: viagem.valorTotal, hoje: hojeDia)
         gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
         diasEstourados = lista.filter(\.estourou).count
         semComprovante = viagem.dias.flatMap(\.gastos)

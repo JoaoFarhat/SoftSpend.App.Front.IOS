@@ -172,6 +172,13 @@ struct CartaoPassagem: View {
                     .fixedSize(horizontal: false, vertical: true)
                 BarrasPorDia(dias: resumo.dias, aoTocar: aoTocarDia)
                     .padding(.top, Espaco.m + 4)
+                if let saldo = resumo.saldoPrevisto {
+                    Text(frasePrevisao(saldo))
+                        .font(.footnote)
+                        .foregroundStyle(saldo < 0 ? Tema.estouro : Tema.textoFraco)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, Espaco.p)
+                }
             }
         case .antes(let faltando):
             // Tela 5: "Começa em" pequeno, "3 dias" no tamanho de destaque.
