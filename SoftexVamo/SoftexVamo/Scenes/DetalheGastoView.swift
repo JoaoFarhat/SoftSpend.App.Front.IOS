@@ -159,6 +159,7 @@ struct DetalheGastoView: View {
                                },
                                aoSalvar: { copiando = nil })
                 .environmentObject(viewModel)
+                .onDisappear { copia.rascunho.cancelarLeitura() }
         }
         .alert("Não deu certo", isPresented: Binding(get: { erro != nil }, set: { if !$0 { erro = nil } })) {
             Button("OK", role: .cancel) {}
