@@ -143,13 +143,13 @@ nonisolated struct ResumoViagem {
     }
 }
 
-/// Primeiro e último dia declarados no `periodo` ("dd/MM - dd/MM"), no ano
-/// em que o ciclo foi criado. O `calendario` (fuso de quem chama, sem padrão)
-/// só lê o ano do `criadoEm`, que é um instante; os dias não passam por fuso.
-/// Diferente de `intervaloViagem`, não usa os dias baixados: a comparação
-/// precisa saber quantos dias a viagem declara para reconhecer uma cópia
-/// local incompleta.
-nonisolated func intervaloDeclaradoViagem(_ ciclo: CicloSoftex, calendario: Calendar) -> (ini: DiaCivil, fim: DiaCivil)? {
+/// Primeiro e último dia da viagem: pelos dias do ciclo; sem dias carregados,
+/// pelo `periodo` ("dd/MM - dd/MM"), no ano em que o ciclo foi criado. O
+/// `calendario` (fuso de quem chama, sem padrão) só lê o ano do `criadoEm`,
+/// que é um instante; os dias não passam por fuso.
+nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar) -> (ini: DiaCivil, fim: DiaCivil)? {
+    if let dias = intervalo(ciclo) { return dias }
+
     let partes = ciclo.periodo.components(separatedBy: "-").map { $0.trimmingCharacters(in: .whitespaces) }
     guard partes.count == 2 else { return nil }
     let ano = DiaCivil(instante: ciclo.criadoEm, fuso: calendario.timeZone).ano
@@ -161,13 +161,6 @@ nonisolated func intervaloDeclaradoViagem(_ ciclo: CicloSoftex, calendario: Cale
     guard let ini = data(partes[0], ano: ano), var fim = data(partes[1], ano: ano) else { return nil }
     if fim < ini, let virada = data(partes[1], ano: ano + 1) { fim = virada }
     return (ini, fim)
-}
-
-/// Primeiro e último dia da viagem: pelos dias do ciclo; sem dias carregados,
-/// pelo `periodo` declarado.
-nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar) -> (ini: DiaCivil, fim: DiaCivil)? {
-    if let dias = intervalo(ciclo) { return dias }
-    return intervaloDeclaradoViagem(ciclo, calendario: calendario)
 }
 
 /// Ciclo que o início deve mostrar: o que contém hoje (em sobreposição, o que

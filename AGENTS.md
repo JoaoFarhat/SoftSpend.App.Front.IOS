@@ -607,7 +607,18 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 - Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
   `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
 
-### Tela "Comparar viagens"
+### Comparar viagens e sugestão de diária
+
+`Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas
+e com gasto vivo (máx. 10, da que terminou por último; desempate pelo
+`cicloId`). `sugestaoDiaria` é a mediana da média por dia das até 5 mais
+recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens. Antes da
+conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a viagem
+encerrada cuja soma dos gastos vivos no aparelho não bate com o `gasto_total`
+gravado — a leitura está incompleta e distorceria a média. A soma é a
+mesma do `ResumoViagem` (gastos não apagados de dias não apagados); gasto
+local ainda não enviado já entrou no `gasto_total`, então não vira
+divergência. A tela "Comparar viagens" usa esta mesma função.
 
 - Rota `.compararViagens` em `SubViews/Rota.swift`, montada no
   `DestinoRota` do `MainView`. O botão "Comparar" fica no topo de
@@ -624,17 +635,27 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   paginado). Erro do banco vira a mensagem "Não foi possível ler suas
   viagens agora. Tente de novo." com retry, não uma lista vazia.
 - O modelo testável está em `ViewModels/ComparacaoViagensViewModel.swift`.
-  Antes de `ComparacaoViagens.comparar`, `ModeloComparacaoViagens.montar`
-  tira a viagem incompleta no aparelho: encerrada, com gasto, mas com menos
-  dias vivos do que o período declara (`intervaloDeclaradoViagem`, extraído
-  de `intervaloViagem` sem mudar a regra dele). Ela recebe o aviso de
-  contagem no topo em vez de uma média calculada sobre parte da viagem.
+  `ModeloComparacaoViagens.montar` aplica a regra de gastos completos acima
+  antes de `ComparacaoViagens.comparar` e mostra a contagem das viagens que
+  ficaram de fora no topo.
 - As porcentagens por categoria usam maior resto em inteiros
   (`ModeloComparacaoViagens.porcentagens`) e somam 100; o desempate é
   determinístico. Estado vazio: "Compare suas viagens" + "Encerre pelo
   menos 2 viagens com gastos para ver uma ao lado da outra." + "Ver viagens".
-- Testes em `SoftSpendTests/ComparacaoViagensTelaTests.swift`; o bloqueio
-  entra em `BloqueiosAssinaturaTests.swift`.
+- Testes da tela em `SoftSpendTests/ComparacaoViagensTelaTests.swift`; o
+  bloqueio entra em `BloqueiosAssinaturaTests.swift`.
+
+Na Nova viagem (só criar), `ViewModels/SugestaoDiariaNovaViagem.swift` guarda
+o estado da linha "Nas suas últimas viagens: R$ 175 por dia" + "Usar",
+calculada uma vez no `.task` do `NewCicloView` com `CiclosLocais.vivosOuErro`
+(sem recair no `vivos`, que engole erro). Erro de leitura ou menos de 2
+viagens só escondem a linha. Ela também some com a diária preenchida e, depois
+do "Usar", não volta. Nada é preenchido sozinho; "Usar" passa pela
+`editarDiaria` (por isso mudar as datas refaz o total) e nunca sobrescreve
+diária digitada. O botão tem alvo de 44 pt
+(`SugestaoDiariaNovaViagem.alvoToqueBotaoUsar`). Testes em
+`SoftSpendTests/SugestaoDiariaNovaViagemTests.swift`.
+
 
 ### ComprovanteCrypto
 
