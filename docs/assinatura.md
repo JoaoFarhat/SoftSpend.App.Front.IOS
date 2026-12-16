@@ -212,13 +212,14 @@ Regra única: **antes** de chamar o servidor, se o último `GET /api/assinatura`
 | Onde | Arquivo | Comportamento sem acesso |
 | --- | --- | --- |
 | Nova viagem | `SubViews/MainView.swift` (abertura do `NewCicloView`, ~linha 267) | Abre os planos. **Editar** viagem existente (`InicioView`, `ViagensView`) fica livre |
+| Comparar viagens | `Scenes/ViagensView.swift` (botão "Comparar") e `SubViews/MainView.swift` (`Rota.compararViagens`) | Abre os planos; a tela não abre |
 | Ler com IA | `Services/LancamentoGasto.swift` (~linha 137, `extrairGastoDeImagem`) | Abre os planos; o gasto à mão segue livre |
 | Exportar | `ViewModels/CiclosViewModel.swift` `exportarCiclo` e `Scenes/FecharViagemView.swift` | Abre os planos |
 | Importar fatura | `ViewModels/ImportarFaturaViewModel.swift` `ler()` | Abre os planos |
 
 - O `GET /api/assinatura` é lido na abertura do app, ao voltar para o primeiro plano e depois de compra ou restauração; o resultado fica em memória (e em `UserDefaults` só como dica de interface, nunca como autorização).
 - **Estados na faixa de aviso:** `grace`/`billing_retry` mostram "Seu pagamento falhou"; `trial` mostra "Teste grátis até DD/MM".
-- Testes: viewmodel com loja falsa e `tem_acesso` falso → 4 gatilhos abrem os planos e **não** chamam a rede; `tem_acesso` verdadeiro e estado desconhecido → chamam; um 403 `subscription_required` direto → abre os planos (sem alerta de erro).
+- Testes: viewmodel com loja falsa e `tem_acesso` falso → 5 gatilhos abrem os planos e **não** chamam a rede; `tem_acesso` verdadeiro e estado desconhecido → chamam; um 403 `subscription_required` direto → abre os planos (sem alerta de erro).
 
 ## 4. Ligar o bloqueio (passo do usuário, só no fim)
 
@@ -228,7 +229,7 @@ Ordem, **depois** que a versão da loja com I1 e I2 estiver publicada e os produ
 1. Conferir, com uma conta Sandbox e `BILLING_ENFORCEMENT=off`, a compra, a restauração e o `GET /api/assinatura` mostrando `trial`/`active`.
 2. Decidir sobre as contas antigas (§6).
 3. Na EC2, trocar `BILLING_ENFORCEMENT` para `on` e reiniciar o serviço.
-4. Conferir no iPhone: conta sem assinatura bloqueia as quatro ações; conta com assinatura não.
+4. Conferir no iPhone: conta sem assinatura bloqueia as cinco ações; conta com assinatura não.
 5. Se algo der errado: voltar a `off` e reiniciar o serviço (alguns segundos; nada foi apagado). Roteiro completo em `docs/publicacao.md` §6.
 
 ## 5. O que o usuário cria na App Store Connect

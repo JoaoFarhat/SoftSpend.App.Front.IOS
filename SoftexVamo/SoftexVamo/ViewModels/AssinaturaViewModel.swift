@@ -146,10 +146,16 @@ final class AssinaturaViewModel: ObservableObject {
         return true
     }
 
-    /// "Nova viagem" pede assinatura; as outras rotas passam direto. A
-    /// edição (`NewCicloView(ciclo:)`) não é rota — fica livre (§3.5).
+    /// "Nova viagem" e "Comparar viagens" pedem assinatura; as outras rotas
+    /// passam direto. A edição (`NewCicloView(ciclo:)`) não é rota — fica
+    /// livre (§3.5).
     func permiteAbrir(_ rota: Rota) -> Bool {
-        rota != .novaViagem || exigirAcesso()
+        switch rota {
+        case .novaViagem, .compararViagens:
+            return exigirAcesso()
+        default:
+            return true
+        }
     }
 
     /// Toque na faixa de aviso e na ação bloqueada: abre os planos.
