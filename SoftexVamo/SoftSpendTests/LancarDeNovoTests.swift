@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import SwiftData
+import UIKit
 @testable import SoftSpend
 
 /// "Lançar de novo" no detalhe do gasto: a cópia abre como gasto novo no dia
