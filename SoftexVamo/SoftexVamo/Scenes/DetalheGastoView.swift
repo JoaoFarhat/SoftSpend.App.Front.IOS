@@ -10,9 +10,11 @@ struct DetalheGastoView: View {
 
     @EnvironmentObject private var viewModel: CiclosViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @Query private var gastos: [GastosDia]
 
     @State private var editando: RascunhoGasto?
+    @State private var copiando: CopiaDeGasto?
     @State private var ampliada = false
     @State private var confirmandoApagar = false
     @State private var confirmandoDescarte = false
@@ -95,11 +97,18 @@ struct DetalheGastoView: View {
                 lista(gasto, temComprovante: temComprovante, notaIlegivel: notaIlegivel)
                     .padding(.top, Espaco.g)
 
+                Button("Lançar de novo") { lancarDeNovo(gasto) }
+                    .font(.body)
+                    .foregroundStyle(Tema.marcaTexto)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.top, Espaco.g)
+                    .disabled(apagando)
+
                 Button("Apagar gasto", role: .destructive) { confirmandoApagar = true }
                     .font(.body)
                     .foregroundStyle(Tema.estouro)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.top, Espaco.g)
+                    .padding(.top, Espaco.p)
                     .disabled(apagando)
             }
             .padding(.bottom, Espaco.g)
@@ -139,6 +148,16 @@ struct DetalheGastoView: View {
                                        Task { await guardarLeituraDaNota(leitura, gastoId: gasto.id) }
                                    }
                                })
+                .environmentObject(viewModel)
+        }
+        .fullScreenCover(item: $copiando) { copia in
+            ConfirmarGastoView(rascunho: copia.rascunho, ciclo: copia.ciclo, hoje: hoje,
+                               rotuloVoltar: "Cancelar",
+                               aoVoltar: {
+                                   copia.rascunho.cancelarLeitura()
+                                   copiando = nil
+                               },
+                               aoSalvar: { copiando = nil })
                 .environmentObject(viewModel)
         }
         .alert("Não deu certo", isPresented: Binding(get: { erro != nil }, set: { if !$0 { erro = nil } })) {
@@ -353,6 +372,34 @@ struct DetalheGastoView: View {
 
     // MARK: Ações
 
+    /// Abre o formulário de gasto novo preenchido a partir deste gasto. Nada
+    /// grava aqui: a cópia só existe se a pessoa salvar no formulário.
+    private func lancarDeNovo(_ gasto: GastosDia) {
+        guard let cicloDoGasto = gasto.dia?.ciclo else {
+            erro = LancarDeNovo.avisoSemViagemHoje
+            return
+        }
+        do {
+            // A lista paginada do ViewModel não basta: a viagem que contém
+            // hoje pode estar fora dela. A leitura é feita no banco local na
+            // hora do toque, como nas outras telas que escolhem viagem.
+            let ciclos = try CiclosLocais.vivosOuErro(userId: cicloDoGasto.userId, em: modelContext)
+            guard let destino = LancarDeNovo.destino(
+                gasto: gasto, ciclos: ciclos, hoje: hoje,
+                calendario: DiaDoCalendario.calendarioDoAparelho()
+            ) else {
+                erro = LancarDeNovo.avisoSemViagemHoje
+                return
+            }
+            copiando = CopiaDeGasto(
+                rascunho: RascunhoGasto(copiando: gasto, dia: destino.dia),
+                ciclo: destino.ciclo
+            )
+        } catch {
+            erro = LancarDeNovo.avisoErroLeituraViagens
+        }
+    }
+
     /// Comprovante mexido na edição: troca tem os dados/imagem no rascunho;
     /// remoção vira `semNota`. Sem mexer no comprovante, o cache continua valendo.
     private func leituraDepoisDaEdicao(_ rascunho: RascunhoGasto) -> LeituraComprovanteLocal? {
@@ -448,6 +495,14 @@ struct DetalheGastoView: View {
             }
         }
     }
+}
+
+/// A cópia aberta pelo "Lançar de novo": o rascunho novo e a viagem de hoje
+/// em que ele será salvo.
+private struct CopiaDeGasto: Identifiable {
+    let id = UUID()
+    let rascunho: RascunhoGasto
+    let ciclo: CicloSoftex
 }
 
 extension RascunhoGasto: Identifiable {
