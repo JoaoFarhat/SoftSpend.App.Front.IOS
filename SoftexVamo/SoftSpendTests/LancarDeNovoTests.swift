@@ -249,7 +249,7 @@ struct LancarDeNovoTests {
 
     @Test func viagemEncerradaVaiParaAViagemQueContemHoje() throws {
         let encerrada = viagem(titulo: "Encerrada", dias: [diaCivil(1), diaCivil(5)])
-        let atual = viagem(titulo: "Atual", dias: [diaCivil(13), diaCivil(15)])
+        let atual = viagem(titulo: "Atual", dias: [diaCivil(13), diaCivil(14), diaCivil(15)])
         let diaOrigem = try #require(dia(diaCivil(1), de: encerrada))
         let original = gasto(em: diaOrigem)
 
