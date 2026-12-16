@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import SwiftData
 
 nonisolated private struct ChaveFormularioNovaViagem: EnvironmentKey {
     static var defaultValue: FormularioViagem? { nil }
@@ -26,9 +27,11 @@ struct NewCicloView: View {
     private enum DataAberta { case ida, volta }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @EnvironmentObject var cicloViewModel: CiclosViewModel
 
     @State private var form: FormularioViagem
+    @State private var sugestaoDiaria = SugestaoDiariaNovaViagem()
     @State private var dataAberta: DataAberta?
     @State private var erroSalvar: String?
     @State private var salvando = false
@@ -83,6 +86,10 @@ struct NewCicloView: View {
                     .padding(.vertical, 2)
                     .accessibilityLabel("Total e diária ligados: um calcula o outro")
                 campoValor(.diaria)
+                if let textoSugestao = sugestaoDiaria.texto(criando: !isEditing,
+                                                            diariaTexto: form.diariaTexto) {
+                    linhaSugestao(textoSugestao)
+                }
                 campoMoeda
 
                 if let erroSalvar {
@@ -120,6 +127,9 @@ struct NewCicloView: View {
             if let ciclo, ciclo.backendId != nil, !(ciclo.dias ?? []).contains(where: { $0.deletadoEm == nil }) {
                 cicloViewModel.abrirViagem(ciclo)
             }
+        }
+        .task {
+            carregarSugestaoDiaria()
         }
         .navigationBarHidden(true)
         .confirmationDialog("Encurtar a viagem?", isPresented: $confirmandoEncurtar,
@@ -257,6 +267,29 @@ struct NewCicloView: View {
         .onTapGesture { foco = total ? .total : .diaria }
     }
 
+    /// Linha da sugestão de diária, só na criação e só com o campo vazio.
+    /// O botão fica com alvo de 44 pt sem virar um botão grande de formulário.
+    private func linhaSugestao(_ texto: String) -> some View {
+        HStack(alignment: .center, spacing: Espaco.m) {
+            Text(texto)
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Espaco.p)
+            Button("Usar") {
+                usarSugestaoDiaria()
+            }
+            .buttonStyle(.plain)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Tema.marcaTexto)
+            .frame(minWidth: SugestaoDiariaNovaViagem.alvoToqueBotaoUsar,
+                   minHeight: SugestaoDiariaNovaViagem.alvoToqueBotaoUsar)
+            .contentShape(Rectangle())
+            .accessibilityHint("Preenche a diária com a sugestão")
+        }
+        .padding(.horizontal, 2)
+    }
+
     /// "Moeda da viagem" (padrão Real): só escolhe a moeda que vem marcada ao
     /// lançar um gasto. Trocar não mexe nos gastos já lançados.
     private var campoMoeda: some View {
@@ -331,6 +364,26 @@ struct NewCicloView: View {
     private func fechar() {
         foco = nil
         if let onBack { onBack() } else { dismiss() }
+    }
+
+    /// O `FormularioViagem` é um valor: o `usar` trabalha numa cópia e a
+    /// cópia aplicada volta ao `@State` — o mesmo caminho da digitação.
+    private func usarSugestaoDiaria() {
+        var formulario = form
+        sugestaoDiaria.usar(em: &formulario)
+        form = formulario
+        erroSalvar = nil
+    }
+
+    /// Uma leitura só dos ciclos locais, no `.task` (nunca no `init`, que o
+    /// `State(initialValue:)` monta várias vezes). Edição não calcula; erro de
+    /// leitura só esconde a sugestão, sem aviso no formulário.
+    private func carregarSugestaoDiaria() {
+        guard !isEditing else { return }
+        let userId = AuthService.shared.currentUser?.id ?? UsuarioSalvo.id() ?? ""
+        sugestaoDiaria.carregar(hoje: form.hoje, calendario: form.calendario) {
+            try CiclosLocais.vivosOuErro(userId: userId, em: modelContext)
+        }
     }
 
     private func salvar() {

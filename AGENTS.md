@@ -607,6 +607,29 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 - Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
   `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
 
+### Comparar viagens e sugestão de diária
+
+`Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas
+e com gasto vivo (máx. 10, da que terminou por último; desempate pelo
+`cicloId`). `sugestaoDiaria` é a mediana da média por dia das até 5 mais
+recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens. Antes da
+conta, `viagemIncompletaParaComparacao` tira a viagem encerrada com menos
+dias vivos no aparelho do que o `periodo` declara — a média de uma parte da
+viagem inflaria a sugestão. O `periodo` é lido por
+`intervaloDeclaradoViagem` (`Tema/ResumoViagem.swift`), sem olhar os dias
+baixados; `intervaloViagem` segue preferindo os dias.
+
+Na Nova viagem (só criar), `ViewModels/SugestaoDiariaNovaViagem.swift` guarda
+o estado da linha "Nas suas últimas viagens: R$ 175 por dia" + "Usar",
+calculada uma vez no `.task` do `NewCicloView` com `CiclosLocais.vivosOuErro`
+(sem recair no `vivos`, que engole erro). Erro de leitura ou menos de 2
+viagens só escondem a linha. Ela também some com a diária preenchida e, depois
+do "Usar", não volta. Nada é preenchido sozinho; "Usar" passa pela
+`editarDiaria` (por isso mudar as datas refaz o total) e nunca sobrescreve
+diária digitada. O botão tem alvo de 44 pt
+(`SugestaoDiariaNovaViagem.alvoToqueBotaoUsar`). Testes em
+`SoftSpendTests/SugestaoDiariaNovaViagemTests.swift`.
+
 ### ComprovanteCrypto
 
 `GastosDia.comprovanteData` é uma propriedade `@Transient` de só leitura que
