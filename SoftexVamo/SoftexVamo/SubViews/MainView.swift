@@ -328,6 +328,8 @@ private struct DestinoRota: View {
         case .viagem(let id):
             // Os gastos da viagem aberta, sem trocar o ciclo do início.
             DetalheViagemView(cicloId: id, hoje: hoje)
+        case .compararViagens:
+            CompararViagensView(hoje: hoje)
         case .todosGastos(let filtro, let cicloId):
             // Sem viagem indicada, a do início (a que o usuário está vendo).
             TodosGastosView(cicloId: cicloId ?? viewModel.cicloInicioEm(hoje)?.id, filtro: filtro)

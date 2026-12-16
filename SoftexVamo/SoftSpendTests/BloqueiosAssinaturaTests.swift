@@ -104,12 +104,17 @@ struct BloqueiosAssinaturaTests {
         #expect(!f.vm.planosAbertos)
     }
 
-    @Test func novaViagemBloqueadaEDemaisRotasLivres() async {
+    @Test func novaViagemECompararBloqueadasEDemaisRotasLivres() async {
         let f = Fabrica()
         f.responder(temAcesso: false)
         await f.vm.carregarEstado()
 
         #expect(!f.vm.permiteAbrir(.novaViagem))
+        #expect(f.vm.planosAbertos)
+
+        f.vm.planosAbertos = false
+        // A comparação é uma ação de assinante: a tela não abre e os planos abrem.
+        #expect(!f.vm.permiteAbrir(.compararViagens))
         #expect(f.vm.planosAbertos)
 
         f.vm.planosAbertos = false
