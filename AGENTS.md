@@ -613,11 +613,37 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 e com gasto vivo (máx. 10, da que terminou por último; desempate pelo
 `cicloId`). `sugestaoDiaria` é a mediana da média por dia das até 5 mais
 recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens. Antes da
-conta, `viagemIncompletaParaComparacao` tira a viagem encerrada com menos
-dias vivos no aparelho do que o `periodo` declara — a média de uma parte da
-viagem inflaria a sugestão. O `periodo` é lido por
-`intervaloDeclaradoViagem` (`Tema/ResumoViagem.swift`), sem olhar os dias
-baixados; `intervaloViagem` segue preferindo os dias.
+conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a viagem
+encerrada cuja soma dos gastos vivos no aparelho não bate com o `gasto_total`
+gravado — a leitura está incompleta e distorceria a média. A soma é a
+mesma do `ResumoViagem` (gastos não apagados de dias não apagados); gasto
+local ainda não enviado já entrou no `gasto_total`, então não vira
+divergência. A tela "Comparar viagens" usa esta mesma função.
+
+- Rota `.compararViagens` em `SubViews/Rota.swift`, montada no
+  `DestinoRota` do `MainView`. O botão "Comparar" fica no topo de
+  `ViagensView`. A ação é de assinante: o toque passa por `exigirAcesso()` e a rota também
+  é barrada em `permiteAbrir` — sem acesso a tela não abre e os planos abrem.
+- `Scenes/CompararViagensView.swift` usa Swift Charts: uma barra empilhada
+  por viagem (máximo 10, da mais recente), segmentos por categoria nas cores
+  `cat-*`, rolagem horizontal, tabela com dias/total/média/dias acima e toque
+  na barra ou na linha destacando a viagem (as outras a 40%). A frase única
+  do VoiceOver (`descricaoAcessivel`) tem total e média; o gráfico fica
+  escondido da acessibilidade para não ler segmento por segmento.
+- A leitura é só local e acontece no `.task` da tela com
+  `CiclosLocais.vivosOuErro` — nunca no `body` e nunca `allCiclos` (que é
+  paginado). Erro do banco vira a mensagem "Não foi possível ler suas
+  viagens agora. Tente de novo." com retry, não uma lista vazia.
+- O modelo testável está em `ViewModels/ComparacaoViagensViewModel.swift`.
+  `ModeloComparacaoViagens.montar` aplica a regra de gastos completos acima
+  antes de `ComparacaoViagens.comparar` e mostra a contagem das viagens que
+  ficaram de fora no topo.
+- As porcentagens por categoria usam maior resto em inteiros
+  (`ModeloComparacaoViagens.porcentagens`) e somam 100; o desempate é
+  determinístico. Estado vazio: "Compare suas viagens" + "Encerre pelo
+  menos 2 viagens com gastos para ver uma ao lado da outra." + "Ver viagens".
+- Testes da tela em `SoftSpendTests/ComparacaoViagensTelaTests.swift`; o
+  bloqueio entra em `BloqueiosAssinaturaTests.swift`.
 
 Na Nova viagem (só criar), `ViewModels/SugestaoDiariaNovaViagem.swift` guarda
 o estado da linha "Nas suas últimas viagens: R$ 175 por dia" + "Usar",
@@ -629,6 +655,7 @@ do "Usar", não volta. Nada é preenchido sozinho; "Usar" passa pela
 diária digitada. O botão tem alvo de 44 pt
 (`SugestaoDiariaNovaViagem.alvoToqueBotaoUsar`). Testes em
 `SoftSpendTests/SugestaoDiariaNovaViagemTests.swift`.
+
 
 ### ComprovanteCrypto
 
@@ -846,15 +873,15 @@ libera recurso.
 
 ### Bloqueios da assinatura (I2b, §3.5)
 
-Quatro ações pedem acesso: nova viagem, ler comprovante com IA, exportar e
-importar fatura. Ver/editar gastos, lançar manual, editar viagem, sair e
-excluir a conta ficam livres.
+Cinco ações pedem acesso: nova viagem, comparar viagens, ler comprovante com
+IA, exportar e importar fatura. Ver/editar gastos, lançar manual, editar
+viagem, sair e excluir a conta ficam livres.
 
 - A porta é `AssinaturaViewModel.exigirAcesso()`: `false` só com
   `tem_acesso == false` conhecido — abre os planos (`planosAbertos`) e a ação
   não roda. Estado desconhecido (sem internet, rota ainda fora) deixa passar:
   quem decide no envio é o servidor. `permiteAbrir(_ rota:)` aplica isso a
-  `.novaViagem` no `MainView.abrir`; `tratarErroDeAcesso(_)` reconhece o 403
+  `.novaViagem` e `.compararViagens` no `MainView.abrir`; `tratarErroDeAcesso(_)` reconhece o 403
   `subscription_required` direto (`APIError.assinaturaNecessaria`) e abre os
   planos em vez de "Erro no servidor" — sem logout nem retry de token.
 - Cada gatilho recebe o `AssinaturaViewModel` por parâmetro (padrão

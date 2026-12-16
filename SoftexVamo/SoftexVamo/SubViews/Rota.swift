@@ -12,6 +12,7 @@ enum Rota: Hashable {
     case novaViagem
     case viagens
     case viagem(UUID)
+    case compararViagens
     /// `cicloId` nil = a viagem do início; com id, os gastos daquela viagem
     /// (ex.: "Resolver" em Fechar viagem, aberta a partir de Viagens).
     case todosGastos(filtro: FiltroGastos, cicloId: UUID? = nil)

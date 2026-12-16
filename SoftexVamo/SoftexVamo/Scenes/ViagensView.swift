@@ -101,6 +101,7 @@ struct ViagensView: View {
 
     @EnvironmentObject private var viewModel: CiclosViewModel
     @Environment(\.abrirRota) private var abrirRota
+    @ObservedObject private var assinatura = AssinaturaViewModel.shared
 
     var body: some View {
         // Sem observador (pré-visualizações e testes de tela antigos) a lista cai
@@ -148,12 +149,24 @@ struct ViagensView: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { abrirRota(.novaViagem) } label: {
-                    Image(systemName: "plus")
-                        .font(.title3)
+                HStack(spacing: Espaco.g) {
+                    Button("Comparar") {
+                        // O bloqueio é no toque; a rota também é barrada
+                        // no `MainView` para nenhum caminho passar sem ele.
+                        if assinatura.exigirAcesso() {
+                            abrirRota(.compararViagens)
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Tema.marcaTexto)
+                    .accessibilityLabel("Comparar viagens")
+                    Button { abrirRota(.novaViagem) } label: {
+                        Image(systemName: "plus")
+                            .font(.title3)
+                    }
+                    .tint(Tema.marcaTexto)
+                    .accessibilityLabel("Nova viagem")
                 }
-                .tint(Tema.marcaTexto)
-                .accessibilityLabel("Nova viagem")
             }
         }
     }
