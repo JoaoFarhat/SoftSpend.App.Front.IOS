@@ -90,24 +90,16 @@ nonisolated enum ComparacaoViagens {
         return sugestaoDiaria(comparar(completas, hoje: hoje, calendario: calendario))
     }
 
-    /// Viagem encerrada com menos dias vivos no banco do que o `periodo`
-    /// declara fica fora da comparação — o resumo dela não é a viagem inteira.
-    /// Só conta quando a viagem tem gasto (a média dividida por poucos dias
-    /// infla a sugestão). `periodo` ilegível (viagem antiga) não é incompleta:
-    /// sem o texto não há como saber.
+    /// Viagem encerrada cuja soma dos gastos vivos no aparelho não bate com
+    /// o `gasto_total` gravado fica fora da comparação: a leitura local está
+    /// incompleta e a média calculada com ela não é a da viagem. A soma é a do
+    /// `ResumoViagem` — gastos não apagados de dias não apagados. Gasto local
+    /// ainda não enviado já entrou no `gasto_total`, então não vira divergência.
     static func viagemIncompletaParaComparacao(_ ciclo: CicloSoftex, hoje: Date,
                                                calendario: Calendar) -> Bool {
-        guard ciclo.deletadoEm == nil,
-              let (ini, fim) = intervaloDeclaradoViagem(ciclo, calendario: calendario)
-        else { return false }
-        let hojeDia = DiaCivil(instante: hoje, fuso: calendario.timeZone)
-        guard fim < hojeDia else { return false }
-        let diasVivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
-        let esperados = ini.dias(ate: fim) + 1
-        guard diasVivos.count < esperados else { return false }
-        let temGastoVivo = diasVivos.contains { dia in
-            dia.gastos.contains { $0.deletadoEm == nil }
-        }
-        return ciclo.gasto_total > 0 || temGastoVivo
+        guard ciclo.deletadoEm == nil else { return false }
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
+        guard resumo.estado == .encerrada else { return false }
+        return resumo.gastoTotal != ciclo.gasto_total
     }
 }

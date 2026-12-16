@@ -126,15 +126,15 @@ nonisolated struct ModeloComparacaoViagens: Equatable, Sendable {
     }
 
     /// Aplica primeiro a regra de dados completos e só depois o
-    /// `ComparacaoViagens.comparar`: uma viagem encerrada cujo período declara
-    /// mais dias do que o banco local tem fica fora, com aviso, em vez de
-    /// mostrar uma média calculada sobre uma parte da viagem.
+    /// `ComparacaoViagens.comparar`: uma viagem encerrada cuja soma dos gastos
+    /// vivos não bate com o `gasto_total` fica fora, com aviso, em vez de
+    /// mostrar uma média calculada sobre uma leitura incompleta.
     static func montar(_ ciclos: [CicloSoftex], hoje: Date,
                        calendario: Calendar) -> ModeloComparacaoViagens {
         var completas: [CicloSoftex] = []
         var incompletas = 0
         for ciclo in ciclos {
-            if viagemIncompletaParaComparacao(ciclo, hoje: hoje, calendario: calendario) {
+            if ComparacaoViagens.viagemIncompletaParaComparacao(ciclo, hoje: hoje, calendario: calendario) {
                 incompletas += 1
             } else {
                 completas.append(ciclo)
@@ -164,26 +164,6 @@ nonisolated struct ModeloComparacaoViagens: Equatable, Sendable {
             )
         }
         return ModeloComparacaoViagens(viagens: viagens, incompletas: incompletas)
-    }
-
-    /// Viagem encerrada, com gasto, mas com menos dias vivos no banco do que o
-    /// período declara. Sem `periodo` legível não há como saber o tamanho que
-    /// falta; ela segue o filtro normal de `comparar`.
-    static func viagemIncompletaParaComparacao(_ ciclo: CicloSoftex, hoje: Date,
-                                               calendario: Calendar) -> Bool {
-        guard ciclo.deletadoEm == nil,
-              let (ini, fim) = intervaloDeclaradoViagem(ciclo, calendario: calendario) else { return false }
-        let hojeDia = DiaCivil(instante: hoje, fuso: calendario.timeZone)
-        guard fim < hojeDia else { return false }
-
-        let diasVivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
-        let esperados = ini.dias(ate: fim) + 1
-        guard diasVivos.count < esperados else { return false }
-
-        let temGastoVivo = diasVivos.contains { dia in
-            dia.gastos.contains { $0.deletadoEm == nil }
-        }
-        return ciclo.gasto_total > 0 || temGastoVivo
     }
 
     /// Percentuais inteiros pelo método do maior resto: primeiro o chão de

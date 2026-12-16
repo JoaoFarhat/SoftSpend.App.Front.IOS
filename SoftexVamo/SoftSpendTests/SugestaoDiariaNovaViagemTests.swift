@@ -68,18 +68,21 @@ struct SugestaoDiariaNovaViagemTests {
                 == "Nas suas últimas viagens: R$ 175 por dia")
     }
 
-    @Test func viagemIncompletaNoAparelhoNaoInflaASugestao() throws {
+    @Test func viagemComGastosFaltandoNaoRebaixaASugestao() throws {
         let completa100 = viagem(de: .de("2026-07-01"), ate: .de("2026-07-02"), totalGasto: 200)
         let completa110 = viagem(de: .de("2026-07-04"), ate: .de("2026-07-05"), totalGasto: 220)
-        // Declara 3 dias mas só 1 chegou ao aparelho: a média local seria 500/dia.
-        let incompleta500 = viagem(de: .de("2026-07-08"), ate: .de("2026-07-10"),
-                                   totalGasto: 500, diasVivos: 1)
+        // Todos os dias estão no aparelho, mas faltam gastos: a soma local é
+        // 10 e o total gravado da viagem é 500. Se entrasse, a média de 5/dia
+        // rebaixaria a mediana de 105 para 100.
+        let comGastosFaltando = viagem(de: .de("2026-07-08"), ate: .de("2026-07-09"), totalGasto: 10)
+        comGastosFaltando.gasto_total = dec("500")
 
         let valor = ComparacaoViagens.sugestaoDiaria(
-            ciclos: [completa100, completa110, incompleta500], hoje: d("20/07"), calendario: cal)
+            ciclos: [completa100, completa110, comGastosFaltando], hoje: d("20/07"), calendario: cal)
 
-        // Sem a regra 2 a incompleta entraria e a mediana seria 110.
         #expect(valor == dec("105"))
+        #expect(!ComparacaoViagens.viagemIncompletaParaComparacao(completa100, hoje: d("20/07"), calendario: cal))
+        #expect(ComparacaoViagens.viagemIncompletaParaComparacao(comGastosFaltando, hoje: d("20/07"), calendario: cal))
     }
 
     @Test func naoApareceNaEdicaoComMenosDeDuasViagensNemComErroDeLeitura() throws {

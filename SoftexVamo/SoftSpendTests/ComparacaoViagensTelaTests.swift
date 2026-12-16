@@ -34,7 +34,7 @@ struct ComparacaoViagensTelaTests {
     func dec(_ s: String) -> Decimal { Decimal(string: s)! }
 
     /// Viagem com período declarado de `ini` a `fim`; `diasAte` menor que
-    /// `fim` simula uma cópia local incompleta (o resto ainda não baixou).
+    /// `fim` simula dias que ainda não baixaram.
     func ciclo(titulo: String = "Cuiabá, MT", de ini: Int, ate fim: Int, mes: Int = 7,
                diaria: Decimal = 100, diasAte: Int? = nil) -> CicloSoftex {
         let c = CicloSoftex(userId: "u", valor_total: diaria * Decimal(fim - ini + 1),
@@ -60,6 +60,7 @@ struct ComparacaoViagensTelaTests {
                categoria: Categoria = .ALIMENTACAO) -> GastosDia {
         let g = GastosDia(valor: dec(valor), titulo: "x", categoria: categoria, dia: dia)
         ctx.insert(g)
+        dia.ciclo?.gasto_total += g.valor
         return g
     }
 
@@ -90,9 +91,12 @@ struct ComparacaoViagensTelaTests {
         #expect(porcentagens.map(\.categoria) == [.ALIMENTACAO, .TRANSPORTE, .LAZER])
     }
 
-    @Test func viagemIncompletaFicaForaComAviso() {
-        let incompleta = ciclo(titulo: "Incompleta, MT", de: 1, ate: 4, diasAte: 2)
+    @Test func viagemComGastosFaltandoFicaForaComAviso() {
+        // Todos os dias estão no aparelho, mas faltam gastos: a soma local é
+        // 100 e o total gravado da viagem é 400.
+        let incompleta = ciclo(titulo: "Incompleta, MT", de: 1, ate: 4)
         gasto("100", em: dia(incompleta, 1))
+        incompleta.gasto_total = dec("400")
         let completaA = ciclo(titulo: "Completa A, MT", de: 5, ate: 6)
         gasto("100", em: dia(completaA, 5))
         let completaB = ciclo(titulo: "Completa B, MT", de: 8, ate: 9)
