@@ -43,12 +43,25 @@ struct ResumoViagemTests {
         c.dias!.first { $0.diaCivil.dia == n }!
     }
     @discardableResult
-    func gasto(_ valor: String, em dia: DiaSoftex, comprovante: Bool = false, deletado: Bool = false) -> GastosDia {
+    func gasto(_ valor: String, em dia: DiaSoftex, comprovante: Bool = false, deletado: Bool = false,
+               divisao: DivisaoDoGasto? = nil) -> GastosDia {
         let g = GastosDia(valor: dec(valor), titulo: "x", categoria: .ALIMENTACAO, dia: dia,
                           comprovanteUrl: comprovante ? "https://x/y.jpg" : nil)
+        if let divisao { g.divisaoJSON = JSONLivre.texto(de: divisao) }
         ctx.insert(g)
         if deletado { g.deletadoEm = d("23/07") }
         return g
+    }
+
+    func grupo4() -> [Participante] {
+        [Participante(id: "ana", nome: "Ana"),
+         Participante(id: "beto", nome: "Beto"),
+         Participante(id: "caio", nome: "Caio")]
+    }
+
+    func divisaoEm4(pagoPor: String = "eu") -> DivisaoDoGasto {
+        DivisaoDoGasto(pagoPor: pagoPor, modo: .igual,
+                       entre: ["eu", "ana", "beto", "caio"], partes: nil)
     }
     func cuiaba() -> CicloSoftex {
         let c = ciclo(de: 20, ate: 25)
@@ -87,6 +100,66 @@ struct ResumoViagemTests {
         gasto("225", em: dia(c2, 20))
         #expect(resumo(c2, "23/07").dias[0].proporcao == 0.5)
     }
+    /// Regra 7 da divisão: o jantar de R$ 200 dividido por 4 conta R$ 50 na
+    /// diária. O total da viagem continua com os R$ 200 inteiros.
+    @Test func jantarDe200DivididoPor4Conta50NoDia() {
+        let c = ciclo(de: 20, ate: 25)
+        c.definirParticipantes(grupo4())
+        gasto("200.00", em: dia(c, 23), divisao: divisaoEm4())
+
+        let r = resumo(c, "23/07")
+        #expect(r.dias[3].gasto == dec("50.00"))
+        #expect(r.gastoHoje == dec("50.00"))
+        #expect(r.livreHoje == dec("400.00"))
+        #expect(r.gastoTotal == dec("200.00"))
+
+        let observada = ViagemObservada(ciclo: c, calendario: cal)
+        let doObservado = ResumoViagem(observada: observada, hoje: d("23/07"), calendario: cal)
+        #expect(doObservado.gastoHoje == dec("50.00"))
+        #expect(doObservado.dias.map(\.gasto) == r.dias.map(\.gasto))
+        #expect(doObservado.gastoTotal == dec("200.00"))
+    }
+
+    /// Quem pagou não muda a conta da diária: pago por outro, o gasto entra
+    /// só com a parte de "eu".
+    @Test func gastoPagoPorOutroContaSoASuaParte() {
+        let c = ciclo(de: 20, ate: 25)
+        c.definirParticipantes(grupo4())
+        gasto("200.00", em: dia(c, 23), divisao: divisaoEm4(pagoPor: "ana"))
+
+        let r = resumo(c, "23/07")
+        #expect(r.gastoHoje == dec("50.00"))
+        #expect(r.gastoTotal == dec("200.00"))
+    }
+
+    /// Sem grupo a diária fica como hoje: mesmo um gasto que traz uma divisão
+    /// antiga conta pelo valor inteiro.
+    @Test func viagemSemGrupoContaOValorInteiro() {
+        let c = ciclo(de: 20, ate: 25)
+        gasto("200.00", em: dia(c, 23), divisao: divisaoEm4())
+
+        let r = resumo(c, "23/07")
+        #expect(r.gastoHoje == dec("200.00"))
+        #expect(r.livreHoje == dec("250.00"))
+        #expect(r.gastoTotal == dec("200.00"))
+    }
+
+    /// O aviso passa pelo resumo: R$ 200 dividido por 4 são R$ 50 de uma
+    /// diária de R$ 60 — avisa os 80%, mas não "passou" (o valor inteiro passaria).
+    @Test func avisoDiariaSegueASuaParteDoResumo() throws {
+        let c = ciclo(de: 20, ate: 25, total: 360, diaria: 60)
+        c.definirParticipantes(grupo4())
+        gasto("200.00", em: dia(c, 23), divisao: divisaoEm4())
+
+        let avaliacao = try #require(AvisoDiaria.avaliar(
+            ciclo: c, hoje: d("23/07"), calendario: cal, jaAvisados: []
+        ))
+        #expect(avaliacao.diaria == 60)
+        #expect(avaliacao.avisos == [
+            .oitentaPorCento(livre: dec("10.00"), cicloId: c.id, data: DiaCivil.de("2026-07-23")),
+        ])
+    }
+
     @Test func pendencias() { #expect(resumo(cuiaba(), "23/07").semComprovante.count == 1) }
     @Test func deletadoNaoContaEmNada() {
         let c = cuiaba()
