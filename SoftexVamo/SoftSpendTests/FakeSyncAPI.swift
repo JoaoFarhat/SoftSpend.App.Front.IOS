@@ -410,7 +410,7 @@ actor Portao {
 
     /// Espera a chamada chegar, ou o sync terminar sem ela (devolve `false`):
     /// um teste que falha não fica travado esperando uma chamada que não vem.
-    func chegouAntes(doFimDe tarefa: Task<Int, Never>) async -> Bool {
+    func chegouAntes<T: Sendable>(doFimDe tarefa: Task<T, Never>) async -> Bool {
         Task { [weak self] in
             _ = await tarefa.value
             await self?.desistirDaChegada()

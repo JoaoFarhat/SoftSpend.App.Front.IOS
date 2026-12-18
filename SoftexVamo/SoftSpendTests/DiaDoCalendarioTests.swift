@@ -271,7 +271,7 @@ struct DiaDoCalendarioTests {
         let portao = api.segurar(.postDiasLote)
         let syncActor = SyncActor(modelContainer: container, api: api)
         let usuario = userId
-        let tarefa = Task { await syncActor.sync(agora: .now, userId: usuario) }
+        let tarefa = Task { await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: usuario)) }
         await portao.aguardarChegada()
 
         // Como a tela faria: muda a data do dia com o pedido em voo.
