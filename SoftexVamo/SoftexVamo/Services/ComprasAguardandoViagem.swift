@@ -31,8 +31,9 @@ nonisolated struct CompraAguardandoViagem: Codable, Identifiable, Equatable, Sen
 /// Arquivo ausente lê como lista vazia, sem derrubar o app. Arquivo corrompido
 /// é movido para `compras-apple-pay.json.corrompido-<data>-<uuid>` e lê como
 /// lista vazia — sobrescrever direto perderia os itens de todos os usuários. Arquivo
-/// que existe mas não lê (permissão, I/O) faz `adicionar`/`remover` abortarem:
-/// ler como vazio deixaria a próxima gravação apagar a fila inteira.
+/// que existe mas não lê (permissão, I/O) faz `contem`/`adicionar` lançarem e
+/// `remover` devolver `false`: ler como vazio deixaria a próxima gravação
+/// apagar a fila inteira.
 ///
 /// Toda leitura e gravação passa por `trava`: `adicionar`/`remover` leem e
 /// regravam o arquivo inteiro e, sem serializar, ação e folha mexendo juntas
@@ -75,12 +76,14 @@ final class ComprasAguardandoViagem {
 
     /// O `id` ainda está na fila? Conferido antes do "Lançar" gravar: a lista
     /// da folha é uma cópia e um toque duplo lançaria a mesma compra duas vezes.
-    /// Falha na leitura devolve `false` — o `lancar` vira no-op em vez de criar
-    /// um gasto sem conseguir tirar o item da fila.
-    func contem(id: UUID) -> Bool {
+    /// Arquivo ausente e JSON corrompido (que vai para a quarentena) devolvem
+    /// `false`; arquivo que existe mas não lê **lança** — `false` faria o
+    /// `lancar` virar no-op calado, como se a compra já tivesse saído da fila.
+    func contem(id: UUID) throws -> Bool {
         trava.lock()
         defer { trava.unlock() }
-        return ((try? todasTrancado()) ?? []).contains { $0.id == id }
+        let lista = try todasTrancado()
+        return lista.contains { $0.id == id }
     }
 
     /// Guarda a compra e **lança** quando a gravação falha — `registrar`
