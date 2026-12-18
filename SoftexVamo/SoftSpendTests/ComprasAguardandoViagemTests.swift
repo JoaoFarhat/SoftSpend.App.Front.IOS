@@ -162,8 +162,6 @@ struct ComprasAguardandoViagemTests {
         #expect(fila.ler(userId: userId).map(\.valor) == [42])
     }
 
-    /// Com uma pasta no lugar do arquivo, a leitura falha: `remover` devolve
-    /// `false` e não regrava nada — restaurado o arquivo, a compra segue na fila.
     @Test func removerComArquivoIlegivelDevolveFalseEMantemACompra() throws {
         let item = compra(valor: 42, recebidaEm: Date(timeIntervalSince1970: 1_780_000_000))
         try fila.adicionar(item)
@@ -173,6 +171,7 @@ struct ComprasAguardandoViagemTests {
         try FileManager.default.createDirectory(at: arquivo, withIntermediateDirectories: false)
 
         #expect(fila.remover(id: item.id) == false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: arquivo.path).isEmpty)
 
         try FileManager.default.removeItem(at: arquivo)
         try dados.write(to: arquivo)
