@@ -10,7 +10,7 @@ import SwiftUI
 /// Viagens fora do "Agora": as próximas (da mais perto para a mais longe) e as
 /// anteriores (da mais recente para a mais antiga; sem datas, no fim).
 /// `hoje` é o instante de agora e o `calendario` o fuso de quem chama (sem
-/// padrão), só para achar a data de hoje e o ano do `periodo`.
+/// padrão), só para achar a data de hoje e escolher o ano do `periodo`.
 func gruposViagens(_ ciclos: [CicloSoftex], agora: CicloSoftex?, hoje: Date,
                    calendario: Calendar) -> (proximas: [CicloSoftex], anteriores: [CicloSoftex]) {
     let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
