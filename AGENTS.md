@@ -194,7 +194,9 @@ tabela de `PoliticaDeReenvioTests` e no Android), nunca no motor.
 época, cancela a tarefa, apaga pedidos guardados e zera a faixa. Pedido na
 mesma sessão vira volta a mais da tarefa (T9); sessão nova espera a antiga
 terminar. O motor tem fila própria (`entrarNaFila`): nunca dois `sync` ao
-mesmo tempo. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
+mesmo tempo. A entrada do motor é uma só, `sync(agora:sessao:forcar:)`;
+quem o chama direto num teste abre a sessão com
+`ControleDeSessao().abrir(userId:)`. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
 
 O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 `pendentesRestantes` na UI. O trabalho pesado roda no `SyncActor`, um
@@ -203,7 +205,7 @@ O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 ```
 SyncManager (@MainActor, ObservableObject)
   └─ configure(container:) → SyncActor (@ModelActor, background)
-       └─ sync(agora:) → até 5 passadas
+       └─ sync(agora:sessao:) → até 5 passadas
             ├─ syncCiclos    (cria/edita ciclos)
             ├─ syncDias      (cria dias em lote por viagem, reconcilia saldo)
             ├─ syncGastos    (cria/edita gastos, respeita dependência dia)
@@ -456,8 +458,9 @@ apagar no `syncDeletions`. `descartarGasto`/
 `descartarDia` releem por `id` num contexto novo (via `gravar`): o gasto sai
 do `dia.ciclo.gasto_total` e é apagado; o dia tira do total os gastos vivos
 dele (`deletadoEm == nil`) e é apagado (a cascata leva os gastos). Versões
-anteriores guardavam esses itens com `syncError = SyncActor.erroApagadoEmOutroAparelho`;
-o começo de `sync(agora:)` os descarta do mesmo jeito
+anteriores guardavam esses itens com
+`syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho`;
+o começo de `sync(agora:sessao:)` os descarta do mesmo jeito
 (`descartarAntigosApagadosEmOutroAparelho`, gastos antes dos dias). A
 constante existe só para isso (e para `EstadoEnvio`/`podeTerSidoCriadoNoServidor`
 tratarem esses itens antigos até o descarte). Testes em
@@ -475,8 +478,9 @@ o `DELETE`. Nunca enviado: nenhuma requisição. Testes em
 `error == "subscription_required"` no `POST` de ciclo (`APIError.assinaturaNecessaria`,
 lido no erro tipado) chama `marcarAguardandoAssinatura`: `.pending`,
 `tentativas` inalterado, `proximaTentativaEm = nil`,
-`syncError = SyncActor.erroAssinaturaNecessaria`, sem `mudouDuranteEnvio`, sem
-descarte e sem logout (`deveRenovarToken` só aceita `401`). A viagem não é
+`syncError = PoliticaDeReenvio.erroAssinaturaNecessaria`,
+sem `mudouDuranteEnvio`, sem descarte e sem logout (`deveRenovarToken` só
+aceita `401`). A viagem não é
 reenviada nas outras passadas do mesmo `sync` (`aguardandoAssinaturaNesteSync`);
 dias e gastos esperam o `backendId` e sobem juntos no `sync(forcar: true)` da
 compra. Outro `403` segue para `marcarFalha`. Com o servidor corrigido (AS2), o
@@ -492,7 +496,7 @@ predicado. Chama `marcarFalha` em falha (backoff) e `marcarSucesso` apenas se
 guardada contam como pendente, abra ela ou não; olhar o campo cifrado basta). `syncGastos` também só marca `.synced` se não
 há comprovante pendente — o gasto permanece `.pending` até o comprovante ser
 processado. Nota guardada que a chave atual não abre (`sincronizarComprovante`,
-ramo sem bytes legíveis): `syncError = SyncActor.erroNotaNaoAbre` +
+ramo sem bytes legíveis): `syncError = PoliticaDeReenvio.erroNotaNaoAbre` +
 `marcarFalha` — a tela mostra o motivo e o backoff impede insistir a cada
 passada, com os bytes preservados. A saída é o "Descartar nota" do
 `DetalheGastoView` (mostrado quando `comprovanteDataCriptografado != nil`, a

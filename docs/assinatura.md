@@ -183,7 +183,7 @@ Com o servidor corrigido, **403 significa "com certeza não está no servidor"**
 Só `SoftexVamo/` (`SyncManager.swift`, `APIError`, `EstadoEnvio`, testes). **Sem `@Model` novo, sem V2** (reusa `syncStatus` e `syncError`).
 
 **Comportamento.** No `catch` do `POST` de ciclo de `syncCiclos`, **antes** do `marcarFalha`:
-- se `error` é `assinaturaNecessaria` (§3.1): chamar um novo `marcarAguardandoAssinatura(atual)`: `syncStatus = .pending`, `tentativas` **inalterado**, `proximaTentativaEm = nil`, `syncError = SyncActor.erroAssinaturaNecessaria` (nova constante, texto "Assinatura necessária para enviar esta viagem"), **sem** `mudouDuranteEnvio` (não é para rodar nova passada), **sem logout, sem descarte**;
+- se `error` é `assinaturaNecessaria` (§3.1): chamar um novo `marcarAguardandoAssinatura(atual)`: `syncStatus = .pending`, `tentativas` **inalterado**, `proximaTentativaEm = nil`, `syncError = PoliticaDeReenvio.erroAssinaturaNecessaria` (nova constante, texto "Assinatura necessária para enviar esta viagem"), **sem** `mudouDuranteEnvio` (não é para rodar nova passada), **sem logout, sem descarte**;
 - qualquer outro erro (inclusive um `403` com **outra** mensagem) segue para `marcarFalha`, como hoje.
 
 **Em cascata**, nada a mudar: `syncDias` e `syncGastos` só enviam itens cujo pai já tem `backendId`, então os dias e gastos da viagem bloqueada **ficam na fila sem serem enviados**, e o loop de passadas para sozinho (`pendentesDepois >= pendentesAntes`). Só um `POST` de ciclo por viagem bloqueada por `sync()`.

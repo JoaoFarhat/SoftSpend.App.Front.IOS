@@ -26,7 +26,7 @@ struct LimiteTituloTests {
 
     func sync(forcar: Bool = true) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     func ciclosLocais() throws -> [CicloSoftex] {

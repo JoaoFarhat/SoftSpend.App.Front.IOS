@@ -355,7 +355,7 @@ struct TokenTrancadoNoSyncTests {
 
     func sync(agora: Date, forcar: Bool = false) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: agora, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: agora, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     func ciclos() throws -> [CicloSoftex] {
