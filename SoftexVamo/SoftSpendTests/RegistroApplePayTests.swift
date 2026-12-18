@@ -55,6 +55,17 @@ struct RegistroApplePayTests {
         return ciclo
     }
 
+    @discardableResult
+    func diaNaViagem(_ ciclo: CicloSoftex, data: Date, backendId: Int? = nil) -> DiaSoftex {
+        let dia = DiaSoftex(data: data, fuso: cal.timeZone, saldo: 100)
+        dia.backendId = backendId
+        dia.syncStatus = backendId == nil ? .pending : .synced
+        dia.ciclo = ciclo
+        ctx.insert(dia)
+        try? ctx.save()
+        return dia
+    }
+
     func diaDeHoje(_ ciclo: CicloSoftex) -> DiaSoftex? {
         (ciclo.dias ?? []).first { $0.diaCivil == DiaCivil(instante: hoje, fuso: cal.timeZone) }
     }
@@ -408,6 +419,47 @@ struct RegistroApplePayTests {
                                                        ciclos: [ciclo], calendario: cal))
         #expect(d.ciclo === ciclo)
         #expect(d.dia.diaCivil == DiaCivil.de("2026-11-11"))
+    }
+
+    @Test func destinoComDiaDuplicadoUsaOQueEstaNoServidor() throws {
+        let ciclo = viagem(dias: [])
+        _ = diaNaViagem(ciclo, data: hoje)
+        let noServidor = diaNaViagem(ciclo, data: hoje, backendId: 42)
+
+        let d = try #require(RegistroApplePay.viagemEDia(para: hoje, userId: userId,
+                                                       ciclos: [ciclo], calendario: cal))
+        #expect(d.dia === noServidor)
+    }
+
+    @Test func destinoComDiaDuplicadoSemServidorUsaOQueTemMaisGastos() throws {
+        let ciclo = viagem(dias: [])
+        let comUmGasto = diaNaViagem(ciclo, data: hoje)
+        let comDoisGastos = diaNaViagem(ciclo, data: hoje)
+        gasto(valor: 10, titulo: "Um", em: comUmGasto, criadoEm: agora)
+        gasto(valor: 20, titulo: "Dois", em: comDoisGastos, criadoEm: agora)
+        gasto(valor: 30, titulo: "Três", em: comDoisGastos, criadoEm: agora)
+
+        let d = try #require(RegistroApplePay.viagemEDia(para: hoje, userId: userId,
+                                                       ciclos: [ciclo], calendario: cal))
+        #expect(d.dia === comDoisGastos)
+    }
+
+    @Test func registroComDiaDuplicadoGravaNoDiaQueEstaNoServidor() throws {
+        let ciclo = viagem(dias: [])
+        let copiaLocal = diaNaViagem(ciclo, data: hoje)
+        let noServidor = diaNaViagem(ciclo, data: hoje, backendId: 42)
+
+        let r = try registrar()
+        guard case .gravado = r else {
+            Issue.record("esperava .gravado, veio \(r)")
+            return
+        }
+
+        let gastos = try gastosNoBanco()
+        try #require(gastos.count == 1)
+        #expect(gastos[0].dia === noServidor)
+        #expect(noServidor.gastos.count == 1)
+        #expect(copiaLocal.gastos.isEmpty)
     }
 
     @Test func destinoNilSemViagemNaData() {
