@@ -627,9 +627,13 @@ divergência. A tela "Comparar viagens" usa esta mesma função.
 - `Scenes/CompararViagensView.swift` usa Swift Charts: uma barra empilhada
   por viagem (máximo 10, da mais recente), segmentos por categoria nas cores
   `cat-*`, rolagem horizontal, tabela com dias/total/média/dias acima e toque
-  na barra ou na linha destacando a viagem (as outras a 40%). A frase única
-  do VoiceOver (`descricaoAcessivel`) tem total e média; o gráfico fica
-  escondido da acessibilidade para não ler segmento por segmento.
+  na barra ou na linha destacando a viagem (as outras a 40%). O índice da
+  barra tocada é a função pura `ModeloComparacaoViagens.indiceDaBarra`; a
+  largura por barra e a altura usam `@ScaledMetric`. As porcentagens dividem
+  pela soma das partes positivas, não pelo total líquido, para um estorno não
+  inflar a pilha. A frase única do VoiceOver (`descricaoAcessivel`) tem total
+  e média; o gráfico fica escondido da acessibilidade para não ler segmento
+  por segmento.
 - A leitura é só local e acontece no `.task` da tela com
   `CiclosLocais.vivosOuErro` — nunca no `body` e nunca `allCiclos` (que é
   paginado). Erro do banco vira a mensagem "Não foi possível ler suas
@@ -716,8 +720,11 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   No `.gravado`, depois do `save`, chama `avisar` — o padrão é
   `AvisoDiaria.verificar(..., podePedirPermissao: false)`, que só notifica
   quando a permissão já foi concedida e nunca abre o pedido do sistema sem
-  tela; se ela ainda não foi perguntada, as chaves gravadas nesta verificação
-  são esquecidas para o próximo lançamento com tela poder perguntar e avisar.
+  tela. A chave do aviso só é gravada quando ele teve caminho para sair
+  (permissão válida e agendamento feito, ou permissão negada por escolha da
+  pessoa); se ela ainda não foi perguntada, a chave não é gravada e o próximo
+  lançamento com tela pode perguntar e avisar. `chavesEmAgendamento` evita
+  duplicar o aviso entre o lançamento e a resposta assíncrona da permissão.
   Fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
@@ -910,13 +917,16 @@ viagem, sair e excluir a conta ficam livres.
 Spec: `docs/exclusao-de-conta.md`.
 
 - `LimpezasDeContaPendentes` (`UserDefaults`) guarda por `userId`
-  `aguardandoServidor` (gravado **antes** do `DELETE /auth/conta`; sem ele o
-  DELETE não sai) ou `confirmada`. Vira `confirmada` só no 2xx do DELETE ou
-  no `AuthService.logoutPorSessaoRecusada` (o servidor recusou o refresh com
+  `aguardandoServidor` (gravado **antes** do `DELETE /auth/conta`, com a
+  hora em `marcadoEmMs`; sem ele o DELETE não sai) ou `confirmada`. Vira
+  `confirmada` só no 2xx do DELETE ou no `AuthService.logoutPorSessaoRecusada`
+  dentro de 24 h da gravação do marcador (o servidor recusou o refresh com
   401/403 — `refreshRecusadoPeloServidor`; o `NetworkManager.shared` liga
   esse caminho em `aoRecusarSessao`, os managers de teste caem no
-  `aoDeslogar`). **Logout comum nunca confirma**: "Sair", refresh por rede e
-  login ilegível tiram o marcador sem apagar. Também sai no 4xx do DELETE
+  `aoDeslogar`). Marcador sem hora ou mais velho que 24 h não confirma: a
+  recusa pode ser de uma conta viva cujo DELETE falhou por rede semanas antes,
+  então ele sai sem apagar. **Logout comum nunca confirma**: "Sair", refresh
+  por rede e login ilegível tiram o marcador sem apagar. Também sai no 4xx do DELETE
   (exceto 404/408), no login da mesma conta, num refresh aceito que começou
   depois do fim do DELETE (`aoRenovarSessao` → `sessaoRenovada`; um 2xx
   comum não prova que a conta existe) e quando a limpeza termina.
@@ -931,9 +941,10 @@ Spec: `docs/exclusao-de-conta.md`.
   `LimpezasDeContaPendentes.emMemoria()`, em `SoftSpendTests/MarcadoresEmMemoria.swift`).
   O armazenamento fica atrás de `ArmazemDeMarcadores` (`UserDefaults` no app).
 - Entrada ilegível no marcador não some: a leitura a ignora (log só com a
-  quantidade, sem o `userId`) e gravar/remover outra conta a mantém como
-  estava. Valor inteiro que não é dicionário vai para
-  `limpezas_de_conta_pendentes.ilegivel`, sem sobrescrever.
+  quantidade, sem o `userId`, uma vez por execução) e gravar/remover outra
+  conta a mantém como estava. Valor inteiro que não é dicionário vai para
+  `limpezas_de_conta_pendentes.ilegivel`, sem sobrescrever; se não dá para
+  guardá-lo à parte, a gravação não acontece e o log registra isso.
 - `AuthService.retomarLimpezasPendentes()` roda em todo `logout` e sempre
   que a cena fica `.active`; nunca apaga a conta logada.
 - `ApagarDadosLocais.apagar` é idempotente e lança em qualquer falha

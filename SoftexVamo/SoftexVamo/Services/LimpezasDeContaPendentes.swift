@@ -89,10 +89,22 @@ final class LimpezasDeContaPendentes {
     private let armazem: ArmazemDeMarcadores
     /// Só para o valor inteiro ilegível (`chaveIlegivel`).
     private let armazemIlegivel: ArmazemDeMarcadores?
+    /// Relógio de parede: o carimbo do `aguardandoServidor` precisa valer
+    /// entre aberturas do app, então o relógio monotônico não serve.
+    private let agora: () -> Date
+    private var jaLogouEntradasIlegiveis = false
+    private var jaLogouValorIlegivelInteiro = false
 
-    init(armazem: ArmazemDeMarcadores, armazemIlegivel: ArmazemDeMarcadores? = nil) {
+    /// Um refresh recusado só confirma a exclusão enquanto o marcador é
+    /// recente. Passado disso, a recusa pode ser de uma conta viva cuja
+    /// tentativa de DELETE falhou por rede semanas antes.
+    static let validadeDoAguardandoServidor: TimeInterval = 24 * 60 * 60
+
+    init(armazem: ArmazemDeMarcadores, armazemIlegivel: ArmazemDeMarcadores? = nil,
+         agora: @escaping () -> Date = { Date() }) {
         self.armazem = armazem
         self.armazemIlegivel = armazemIlegivel
+        self.agora = agora
     }
 
     convenience init(defaults: UserDefaults) {
@@ -117,7 +129,8 @@ final class LimpezasDeContaPendentes {
                 ilegiveis += 1
             }
         }
-        if ilegiveis > 0 {
+        if ilegiveis > 0, !jaLogouEntradasIlegiveis {
+            jaLogouEntradasIlegiveis = true
             Self.logger.error("Marcadores de exclusão ilegíveis mantidos como estavam: \(ilegiveis, privacy: .public)")
         }
         return resultado
@@ -141,6 +154,17 @@ final class LimpezasDeContaPendentes {
         gravar(userId, .confirmada)
     }
 
+    /// O refresh recusado só é prova da exclusão enquanto o marcador é novo.
+    /// Marcador antigo (ou dos app que não gravavam a hora) não confirma:
+    /// apagar ali poderia levar dados ainda não enviados de uma conta viva.
+    func aguardandoServidorDentroDaValidade(_ userId: String) -> Bool {
+        guard let valor = bruto()[userId],
+              Self.estado(de: valor) == .aguardandoServidor,
+              let marcadoEm = Self.marcadoEm(valor) else { return false }
+        let idade = agora().timeIntervalSince1970 - marcadoEm
+        return idade >= 0 && idade < Self.validadeDoAguardandoServidor
+    }
+
     /// Tira só a entrada de `userId`; as outras, legíveis ou não, ficam como
     /// estavam.
     func remover(_ userId: String) {
@@ -150,8 +174,17 @@ final class LimpezasDeContaPendentes {
     }
 
     private static func estado(de valor: Any) -> Estado? {
-        guard let texto = valor as? String else { return nil }
+        if let texto = valor as? String { return Estado(rawValue: texto) }
+        guard let dicionario = valor as? [String: Any],
+              let texto = dicionario["estado"] as? String else { return nil }
         return Estado(rawValue: texto)
+    }
+
+    /// Segundos desde 1970 do carimbo do marcador, quando ele existe.
+    private static func marcadoEm(_ valor: Any) -> TimeInterval? {
+        guard let dicionario = valor as? [String: Any],
+              let milissegundos = dicionario["marcadoEmMs"] as? NSNumber else { return nil }
+        return milissegundos.doubleValue / 1000
     }
 
     /// O dicionário como está guardado, com as entradas ilegíveis. Valor
@@ -160,7 +193,10 @@ final class LimpezasDeContaPendentes {
     private func bruto() -> [String: Any] {
         guard let valor = armazem.ler() else { return [:] }
         if let dicionario = valor as? [String: Any] { return dicionario }
-        Self.logger.error("Marcadores de exclusão ilegíveis por inteiro; guardados à parte")
+        if !jaLogouValorIlegivelInteiro {
+            jaLogouValorIlegivelInteiro = true
+            Self.logger.error("Marcadores de exclusão ilegíveis por inteiro; guardados à parte")
+        }
         if let armazemIlegivel, armazemIlegivel.ler() == nil {
             armazemIlegivel.gravar(valor)
             armazem.gravar(nil)
@@ -170,14 +206,24 @@ final class LimpezasDeContaPendentes {
 
     private func gravar(_ userId: String, _ estado: Estado) {
         var atual = bruto()
-        atual[userId] = estado.rawValue
+        if estado == .aguardandoServidor {
+            atual[userId] = [
+                "estado": estado.rawValue,
+                "marcadoEmMs": Int(agora().timeIntervalSince1970 * 1000),
+            ] as [String: Any]
+        } else {
+            atual[userId] = estado.rawValue
+        }
         salvar(atual)
     }
 
     private func salvar(_ marcadores: [String: Any]) {
         // Sem como guardar o valor ilegível à parte, ele não é sobrescrito: a
         // gravação não acontece e o `marcarAguardandoServidor` lança.
-        if let valor = armazem.ler(), !(valor is [String: Any]) { return }
+        if let valor = armazem.ler(), !(valor is [String: Any]) {
+            Self.logger.error("Marcadores de exclusão não gravados: o valor ilegível não pôde ser guardado à parte")
+            return
+        }
         armazem.gravar(marcadores.isEmpty ? nil : marcadores)
     }
 }

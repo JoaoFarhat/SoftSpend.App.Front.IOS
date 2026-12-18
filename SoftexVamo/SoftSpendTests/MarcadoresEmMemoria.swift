@@ -18,9 +18,10 @@ extension LimpezasDeContaPendentes {
     /// Marcadores novos e vazios, em memória.
     static func emMemoria(
         _ armazem: ArmazemDeMarcadoresEmMemoria = ArmazemDeMarcadoresEmMemoria(),
-        ilegivel: ArmazemDeMarcadoresEmMemoria = ArmazemDeMarcadoresEmMemoria()
+        ilegivel: ArmazemDeMarcadoresEmMemoria = ArmazemDeMarcadoresEmMemoria(),
+        agora: @escaping () -> Date = { Date() }
     ) -> LimpezasDeContaPendentes {
-        LimpezasDeContaPendentes(armazem: armazem, armazemIlegivel: ilegivel)
+        LimpezasDeContaPendentes(armazem: armazem, armazemIlegivel: ilegivel, agora: agora)
     }
 }
 
