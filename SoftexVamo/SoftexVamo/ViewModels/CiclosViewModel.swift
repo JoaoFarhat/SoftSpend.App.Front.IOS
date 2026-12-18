@@ -1115,11 +1115,23 @@ final class CiclosViewModel: ObservableObject {
     /// `moeda`: nova moeda da viagem (ISO 4217); `nil` (padrão) mantém a que
     /// ela já tem — a tela de edição de hoje não conhece moeda e não pode
     /// voltar para reais uma viagem em outra moeda criada em outro aparelho.
-    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil) async throws {
+    /// `participantes`: o grupo novo da viagem (sem o dono); `nil` (padrão)
+    /// mantém o que ela tem, e `[]` tira o grupo (o `PUT` manda a lista
+    /// vazia). Quem ainda está em algum gasto vivo não pode sair: lança
+    /// `ErroGrupoComGasto` antes de mexer no banco (o servidor recusaria com
+    /// 422 e a viagem ficaria falhando).
+    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
+                   participantes: [Participante]? = nil) async throws {
         try garantirGravavel()
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
             return
+        }
+        if let participantes {
+            let ficam = Set(participantes.map(\.id)).union([AcertoDaViagem.idDono])
+            if !GrupoDaViagem.idsEmGasto(cicloLocal).isSubset(of: ficam) {
+                throw ErroGrupoComGasto()
+            }
         }
 
         viewModelLogger.info("editCiclo: atualizando cicloLocal backendId=\(cicloId, privacy: .public) titulo=\(ciclo.titulo, privacy: .private)")
@@ -1128,6 +1140,7 @@ final class CiclosViewModel: ObservableObject {
         cicloLocal.diaria = ciclo.diaria
         cicloLocal.periodo = ciclo.periodo
         if let moeda { cicloLocal.moeda = moeda }
+        if let participantes { cicloLocal.definirParticipantes(participantes) }
         cicloLocal.syncStatus = .pending
         cicloLocal.syncError = nil
 

@@ -612,7 +612,7 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 - Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
   `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
 
-**Divisão da viagem (envio e leitura, V4; sem tela ainda)**: a conta do
+**Divisão da viagem (envio e leitura, V4; telas logo abaixo)**: a conta do
 acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
 `DivisaoDoGasto`, `AcertoDaViagem`); aqui só o dado e o fio.
 
@@ -657,6 +657,46 @@ acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
   `MigracaoV4Tests.swift`; o `FakeSyncAPI` guarda os dois campos (`PUT` da
   viagem sem a chave mantém o grupo; `PUT` do gasto com `null` apaga e sem
   a chave mantém).
+
+**Divisão nas telas** (plano "Dividir a viagem", tarefa das telas). Viagem
+sem grupo fica igual: nenhuma seção nova no gasto, nenhum item novo no menu
+e nada de `participantes` no envio.
+
+- "Grupo" só na edição da viagem (`NewCicloView.secaoGrupo`), com o estado
+  em `ViewModels/GrupoDaViagem.swift` (`EdicaoGrupo`): "Você" fixo + até 20
+  nomes de até 40 letras, sem nome vazio ou repetido (nem "Você"). Nome
+  novo ganha id `"p" + 8 hexadecimais`, que não muda ao renomear. Só sai
+  quem não está em gasto vivo (`GrupoDaViagem.idsEmGasto`, relido na hora
+  de tirar). `paraSalvar` é `nil` sem mudança e `[]` quando todos saem.
+  `editCiclo(participantes:)` grava pelo `definirParticipantes` e lança
+  `ErroGrupoComGasto` antes de mexer no banco se alguém com gasto sairia.
+  Grupo gravado numa forma que esta versão não lê
+  (`GrupoDaViagem.grupoIlegivel`) não é editável.
+- "Pagou" e "Dividir entre" (`ConfirmarGastoView.secaoDivisao`, também na
+  edição) só com `GrupoDaViagem.participantes(ciclo) != nil`. Estado em
+  `ViewModels/DivisaoNoLancamento.swift` (`EdicaoDivisao`), guardado em
+  `RascunhoGasto.divisao`. Gasto novo: você pagou, partes iguais entre
+  todos. Edição: abre a divisão guardada; sem divisão, "só seu". "Só seu"
+  (você pagou e é o único marcado) salva sem divisão. Ir para "Valores"
+  preenche as partes iguais. `podeSalvar` exige `divisaoConfere` (soma exata
+  em reais, alguém marcado); o `salvar` também recusa com
+  `ErroDivisaoNaoFecha`. Na edição, `mudancaNaDivisao` é `.manter` quando a
+  divisão não mudou (o texto guardado não é reescrito), `.remover` ao virar
+  "só seu" e `.definir` no resto. Divisão ilegível ou com alguém de fora do
+  grupo: `divisaoIlegivel`, só um aviso, salva com `.manter`.
+- "Dividir a viagem" (`Scenes/DividirViagemView.swift`, rota
+  `.dividirViagem`) abre pelo menu "Ações da viagem" do
+  `DetalheViagemView`, só em viagem com grupo; não pede assinatura (regra 8).
+  `ModeloDividirViagem` (`ViewModels/DividirViagemViewModel.swift`) lê os
+  gastos vivos de dias vivos no `.onAppear` e monta saldos, transferências e
+  pendências como frases ("Ana recebe R$ 40,00", "Beto paga R$ 40,00 a
+  você"); cada linha é um elemento do VoiceOver com a frase inteira. Gasto
+  com divisão ilegível vira pendência (nunca "só do dono"). Com pendência, o
+  acerto mostra só os outros gastos e o "Compartilhar" some; tocar na
+  pendência abre o gasto.
+- Testes em `SoftSpendTests/DivisaoNasTelasTests.swift` (estado puro) e
+  `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
+  `editCiclo`).
 
 ### Comparar viagens e sugestão de diária
 
