@@ -235,7 +235,18 @@ O preenchimento dos dias antigos roda logo depois de abrir
 coluna antiga `DiaSoftex.data` continua no banco, privada. Testes em
 `SoftSpendTests/MigracaoV3Tests.swift`.
 
-**O V4 repete o passo** (o texto abaixo foi escrito para o V3): congelar o V2 em cópias aninhadas dentro de
+**O V4 existe (18/12/2026).** Motivo: a divisão da viagem. O V3 foi
+congelado em cópias aninhadas em `SoftSpendSchemaV3` (as do V2 mais
+`DiaSoftex.dataLocal`); o `SoftSpendSchemaV4` aponta para as classes vivas e
+acrescenta `CicloSoftex.participantesJSON: String?` e
+`GastosDia.divisaoJSON: String?` (`nil` nos registros antigos, stage
+`.lightweight` V3 → V4). `schemas = [V1, V2, V3, V4]`, três stages leves.
+Testes em `SoftSpendTests/MigracaoV4Tests.swift` (banco gravado com o V3
+congelado abre no V4 intacto; o V3 congelado é fiel às classes vivas fora
+os dois campos). Os testes do V2 e do V3 abrem agora no V4.
+
+**O V5 repete o passo** (o texto abaixo foi escrito para o V3; troque os
+números): congelar o V2 em cópias aninhadas dentro de
 `SoftSpendSchemaV2` (copiando as classes vivas como estão antes da mudança),
 criar `SoftSpendSchemaV3` apontando para as vivas, `schemas = [V1, V2, V3]` e
 um stage V2 → V3 (o stage V1 → V2 fica). O V1 congelado não muda. Copiar e

@@ -30,6 +30,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var diaria: Decimal
         var periodo: String
         var moeda: String = "BRL"
+        /// `ciclos.participantes`; `nil` sem grupo.
+        var participantes: JSONLivre? = nil
     }
 
     nonisolated struct DiaRemoto: Sendable {
@@ -56,6 +58,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var moedaOriginal: String? = nil
         var valorOriginal: Decimal? = nil
         var cotacao: Decimal? = nil
+        /// `gastos.divisao`; `nil` no gasto só do dono.
+        var divisao: JSONLivre? = nil
     }
 
     /// Pedido de gasto recebido (POST ou PUT), na ordem das chamadas.
@@ -205,7 +209,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         let gastoTotal = _gastos.filter { idsDias.contains($0.diaId) }.reduce(Decimal(0)) { $0 + $1.valor }
         return CicloSoftex(from: CicloResponse(
             id: c.id, clientId: c.clientId, valor_total: c.valorTotal, gasto_total: gastoTotal,
-            periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil, moeda: c.moeda
+            periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil, moeda: c.moeda,
+            participantes: c.participantes
         ))
     }
 
@@ -222,7 +227,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         GastosDia(from: GastosDiaResponse(
             id: g.id, clientId: g.clientId, dia_id: g.diaId, valor: g.valor, titulo: g.titulo,
             categoria: g.categoria, comprovante_url: g.comprovanteUrl, openFinanceStatus: nil, openFinanceMatch: nil,
-            moeda_original: g.moedaOriginal, valor_original: g.valorOriginal, cotacao: g.cotacao
+            moeda_original: g.moedaOriginal, valor_original: g.valorOriginal, cotacao: g.cotacao,
+            divisao: g.divisao
         ))
     }
 
@@ -253,7 +259,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             let ciclo = CicloRemoto(
                 id: novoId(), clientId: request.client_id, titulo: request.titulo,
                 valorTotal: request.valor_total, diaria: request.diaria, periodo: request.periodo,
-                moeda: request.moeda
+                moeda: request.moeda, participantes: request.participantes
             )
             _ciclos.append(ciclo)
             return respostaCiclo(ciclo)
@@ -270,6 +276,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             _ciclos[i].diaria = request.diaria
             _ciclos[i].periodo = request.periodo
             _ciclos[i].moeda = request.moeda
+            // Como o servidor: sem a chave, o grupo fica como está.
+            if let participantes = request.participantes { _ciclos[i].participantes = participantes }
             return respostaCiclo(_ciclos[i])
         }
     }
@@ -319,7 +327,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
                 id: novoId(), clientId: request.client_id, diaId: request.dia_id,
                 titulo: request.titulo, valor: request.valor, categoria: request.categoria, comprovanteUrl: nil,
                 moedaOriginal: request.moeda_original, valorOriginal: request.valor_original,
-                cotacao: request.cotacao
+                cotacao: request.cotacao, divisao: request.omitirDivisao ? nil : request.divisao
             )
             _gastos.append(gasto)
             return respostaGasto(gasto)
@@ -339,6 +347,9 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             _gastos[i].moedaOriginal = request.moeda_original
             _gastos[i].valorOriginal = request.valor_original
             _gastos[i].cotacao = request.cotacao
+            // Como o servidor: `null` apaga a divisão; sem a chave
+            // ("divisão a refazer"), fica a que está, sem validar.
+            if !request.omitirDivisao { _gastos[i].divisao = request.divisao }
             if let diaId = request.dia_id { _gastos[i].diaId = diaId }
             return respostaGasto(_gastos[i])
         }

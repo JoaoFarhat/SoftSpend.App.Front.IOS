@@ -44,7 +44,7 @@ struct MigracaoV2Tests {
     }
 
     /// O caminho real de um aparelho ainda no V1: abre com o schema atual
-    /// (V1 → V2 → V3) e a migração do dia, como o `BancoLocal` faz.
+    /// (V1 → V2 → V3 → V4) e a migração do dia, como o `BancoLocal` faz.
     @Test func bancoV1AbreNoAtualSemPerderPendentes() throws {
         let pasta = try pastaTemporaria()
         defer { try? FileManager.default.removeItem(at: pasta) }
@@ -58,7 +58,7 @@ struct MigracaoV2Tests {
         try gravarComV1(em: url, cicloClientId: cicloClientId, diaClientId: diaClientId,
                         gastoClientId: gastoClientId, valor: valor)
 
-        let schema = Schema(versionedSchema: SoftSpendSchemaV3.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV4.self)
         let config = ModelConfiguration("migracao-v2", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
@@ -101,6 +101,7 @@ struct MigracaoV2Tests {
         let relido = try ModelContext(container).fetch(FetchDescriptor<GastosDia>())
         #expect(relido.first?.moedaOriginal == "EUR")
         #expect(relido.first?.cotacao == Decimal(string: "6.0529")!)
+        #expect(relido.first?.divisaoJSON == nil)
     }
 
     @Test func instalacaoNovaAbreDiretoNoAtual() throws {
@@ -108,7 +109,7 @@ struct MigracaoV2Tests {
         defer { try? FileManager.default.removeItem(at: pasta) }
         let url = pasta.appendingPathComponent("softspend_v1.sqlite")
 
-        let schema = Schema(versionedSchema: SoftSpendSchemaV3.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV4.self)
         let config = ModelConfiguration("migracao-nova", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
@@ -121,10 +122,11 @@ struct MigracaoV2Tests {
         #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).first?.moeda == "BRL")
     }
 
-    @Test func planoTemV1V2EV3EmOrdem() {
+    @Test func planoTemV1AV4EmOrdem() {
         let versoes = SoftSpendMigrationPlan.schemas.map { $0.versionIdentifier }
-        #expect(versoes == [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0), Schema.Version(3, 0, 0)])
-        #expect(SoftSpendMigrationPlan.stages.count == 2)
+        #expect(versoes == [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0),
+                            Schema.Version(3, 0, 0), Schema.Version(4, 0, 0)])
+        #expect(SoftSpendMigrationPlan.stages.count == 3)
     }
 
     /// As cópias aninhadas guardam as entidades com o nome curto (o do banco),
