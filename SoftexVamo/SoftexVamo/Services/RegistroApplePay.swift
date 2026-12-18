@@ -296,7 +296,9 @@ enum RegistroApplePay {
     /// Viagem do usuário cujo intervalo contém a data em que o instante `data`
     /// caiu no fuso do `calendario` (o de quem chama, sem padrão) — em
     /// sobreposição, a que começou primeiro, mesma regra de `cicloDoInicio` —
-    /// e o `DiaSoftex` vivo dessa data. `nil` quando não há onde lançar: a
+    /// e o `DiaSoftex` dessa data escolhido como no formulário (`diasValidos`:
+    /// com uma duplicata antiga, o que já está no servidor; sem servidor nos
+    /// dois, o que tem mais gastos). `nil` quando não há onde lançar: a
     /// folha "sem viagem" do Início (§1.5) mostra só "Descartar" nesse caso.
     static func viagemEDia(para data: Date, userId: String, ciclos: [CicloSoftex],
                            calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
@@ -309,9 +311,7 @@ enum RegistroApplePay {
             return (ciclo, intervalo.ini)
         }
         guard let ciclo = contendo.min(by: { comecouAntes($0.0, $0.1, que: $1.0, $1.1) })?.0 else { return nil }
-        guard let dia = (ciclo.dias ?? []).first(where: {
-            $0.deletadoEm == nil && $0.diaCivil == d
-        }) else { return nil }
+        guard let dia = diasValidos(ciclo).first(where: { $0.diaCivil == d }) else { return nil }
         return (ciclo, dia)
     }
 
