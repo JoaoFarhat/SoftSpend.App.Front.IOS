@@ -123,6 +123,32 @@ struct DiaDoCalendarioTests {
         }
     }
 
+    /// Editar a viagem com as mesmas datas depois de trocar de fuso não apaga
+    /// nem cria dia (antes, o dia "saía" do intervalo e ia embora com os gastos).
+    @Test func editarComAsMesmasDatasEmOutroFusoNaoMexeNosDias() async throws {
+        let vm = CiclosViewModel(estaConectado: { false })
+        vm.pedirEnvio = {}
+        vm.modelContext = ModelContext(container)
+        let ida = DiaCivil(instante: try instante("2026-07-21T03:00:00Z"), fuso: saoPaulo)
+        let volta = ida.somando(dias: 2)
+        try await vm.createNewCiclo(inicio: ida, fim: volta, totalValue: 300, titulo: "Paris")
+        let ciclo = try #require(vm.allCiclos.first)
+        ciclo.backendId = 99
+        let antes = Set((ciclo.dias ?? []).map(\.id))
+
+        // Em Paris, a tela converte as mesmas datas com o fuso de lá: são as
+        // mesmas datas de calendário.
+        let idaEmParis = DiaCivil(instante: ida.inicio(no: paris), fuso: paris)
+        let novos = vm.createAllDiasLoteRequest(de: idaEmParis, ate: idaEmParis.somando(dias: 2))
+        let editado = CicloSoftex(userId: ciclo.userId, valor_total: 300, gasto_total: 0,
+                                  periodo: ciclo.periodo, diaria: 100, titulo: "Paris")
+        try await vm.editCiclo(cicloId: 99, ciclo: editado, dias: novos)
+
+        let vivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
+        #expect(Set(vivos.map(\.id)) == antes)
+        #expect(vivos.map(\.diaCivil.texto).sorted() == ["2026-07-21", "2026-07-22", "2026-07-23"])
+    }
+
     // MARK: Ano do período sem dias locais
 
     @Test func viagemDeJaneiroCriadaEmDezembroCaiNoAnoSeguinte() throws {
@@ -172,32 +198,6 @@ struct DiaDoCalendarioTests {
         let hoje = try instante("2027-01-12T15:00:00Z")
         #expect(cicloDoInicio([dezembro, janeiro], hoje: hoje,
                               calendario: Self.calendario("America/Sao_Paulo")) === janeiro)
-    }
-
-    /// Editar a viagem com as mesmas datas depois de trocar de fuso não apaga
-    /// nem cria dia (antes, o dia "saía" do intervalo e ia embora com os gastos).
-    @Test func editarComAsMesmasDatasEmOutroFusoNaoMexeNosDias() async throws {
-        let vm = CiclosViewModel(estaConectado: { false })
-        vm.pedirEnvio = {}
-        vm.modelContext = ModelContext(container)
-        let ida = DiaCivil(instante: try instante("2026-07-21T03:00:00Z"), fuso: saoPaulo)
-        let volta = ida.somando(dias: 2)
-        try await vm.createNewCiclo(inicio: ida, fim: volta, totalValue: 300, titulo: "Paris")
-        let ciclo = try #require(vm.allCiclos.first)
-        ciclo.backendId = 99
-        let antes = Set((ciclo.dias ?? []).map(\.id))
-
-        // Em Paris, a tela converte as mesmas datas com o fuso de lá: são as
-        // mesmas datas de calendário.
-        let idaEmParis = DiaCivil(instante: ida.inicio(no: paris), fuso: paris)
-        let novos = vm.createAllDiasLoteRequest(de: idaEmParis, ate: idaEmParis.somando(dias: 2))
-        let editado = CicloSoftex(userId: ciclo.userId, valor_total: 300, gasto_total: 0,
-                                  periodo: ciclo.periodo, diaria: 100, titulo: "Paris")
-        try await vm.editCiclo(cicloId: 99, ciclo: editado, dias: novos)
-
-        let vivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
-        #expect(Set(vivos.map(\.id)) == antes)
-        #expect(vivos.map(\.diaCivil.texto).sorted() == ["2026-07-21", "2026-07-22", "2026-07-23"])
     }
 
     // MARK: §6 — dia no fio
