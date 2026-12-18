@@ -230,7 +230,7 @@ struct LembreteFimDoDiaAgendaTests {
         let central = CentralDeLembretesFalsa()
         await replanejar([c], central: central)
 
-        for dia in c.dias ?? [] where cal.component(.day, from: dia.data) >= 23 {
+        for dia in c.dias ?? [] where dia.diaCivil.dia >= 23 {
             dia.deletadoEm = d(21)
         }
         await replanejar([c], central: central)
@@ -410,7 +410,8 @@ struct LembreteFimDoDiaAgendaTests {
 
         func dia(_ deslocamento: Int) -> DiaSoftex {
             let data = Calendar.current.date(byAdding: .day, value: deslocamento, to: hoje)!
-            return ciclo.dias!.first { Calendar.current.isDate($0.data, inSameDayAs: data) }!
+            let alvo = DiaCivil(instante: data, fuso: TimeZone.current)
+            return ciclo.dias!.first { $0.diaCivil == alvo }!
         }
 
         func id(_ deslocamento: Int) -> String {
@@ -509,8 +510,8 @@ struct LembreteFimDoDiaAgendaTests {
         let edicao = CicloSoftex(valor_total: 500, gasto_total: 0, periodo: "",
                                  diaria: 250, titulo: "Cuiabá, MT", dias: nil)
         try await cena.vm.editCiclo(cicloId: 7, ciclo: edicao, dias: [
-            DiaLoteRequest(clientId: nil, data: cena.dia(-1).data),
-            DiaLoteRequest(clientId: nil, data: cena.dia(0).data),
+            DiaLoteRequest(clientId: nil, dia: cena.dia(-1).diaCivil),
+            DiaLoteRequest(clientId: nil, dia: cena.dia(0).diaCivil),
         ])
         await cena.tarefas.aguardar()
 
