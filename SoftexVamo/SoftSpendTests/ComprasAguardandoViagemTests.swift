@@ -162,6 +162,35 @@ struct ComprasAguardandoViagemTests {
         #expect(fila.ler(userId: userId).map(\.valor) == [42])
     }
 
+    /// Com uma pasta no lugar do arquivo, a leitura falha: `remover` devolve
+    /// `false` e não regrava nada — restaurado o arquivo, a compra segue na fila.
+    @Test func removerComArquivoIlegivelDevolveFalseEMantemACompra() throws {
+        let item = compra(valor: 42, recebidaEm: Date(timeIntervalSince1970: 1_780_000_000))
+        try fila.adicionar(item)
+        let dados = try Data(contentsOf: arquivo)
+
+        try FileManager.default.removeItem(at: arquivo)
+        try FileManager.default.createDirectory(at: arquivo, withIntermediateDirectories: false)
+
+        #expect(fila.remover(id: item.id) == false)
+
+        try FileManager.default.removeItem(at: arquivo)
+        try dados.write(to: arquivo)
+        #expect(fila.ler(userId: userId) == [item])
+    }
+
+    @Test func removerNormalDevolveTrueETiraACompra() throws {
+        let item = compra()
+        try fila.adicionar(item)
+
+        #expect(fila.remover(id: item.id) == true)
+        #expect(fila.ler(userId: userId).isEmpty)
+    }
+
+    @Test func textoDoAvisoDeDescarte() {
+        #expect(ComprasSemViagemView.textoErroDescartar == "Não foi possível descartar esta compra. Tente de novo.")
+    }
+
     /// Pasta que não existe: a escrita atômica falha e `adicionar` lança — a
     /// ação responde erro em vez de "guardado" com a compra perdida.
     @Test func adicionarEmPastaInexistenteLanca() {

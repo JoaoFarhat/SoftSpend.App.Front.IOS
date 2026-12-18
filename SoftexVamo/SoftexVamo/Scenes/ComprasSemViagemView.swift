@@ -16,6 +16,8 @@ import SwiftUI
 import SwiftData
 
 struct ComprasSemViagemView: View {
+    static let textoErroDescartar = "Não foi possível descartar esta compra. Tente de novo."
+
     /// Itens da fila do usuário (mais recentes primeiro), recarregados pelo Início.
     let compras: [CompraAguardandoViagem]
     /// Só para a demonstração: força o usuário dono da fila.
@@ -216,8 +218,11 @@ struct ComprasSemViagemView: View {
     }
 
     private func descartar(_ compra: CompraAguardandoViagem) {
-        ComprasAguardandoViagem.shared.remover(id: compra.id)
-        aoMudar()
+        if ComprasAguardandoViagem.shared.remover(id: compra.id) {
+            aoMudar()
+        } else {
+            viewModel.errorManager?.show(message: Self.textoErroDescartar)
+        }
     }
 }
 
