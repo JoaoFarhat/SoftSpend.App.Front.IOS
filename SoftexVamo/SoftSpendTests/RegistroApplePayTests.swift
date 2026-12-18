@@ -44,7 +44,7 @@ struct RegistroApplePayTests {
         let ciclo = CicloSoftex(userId: userId ?? self.userId, valor_total: 700,
                                 gasto_total: 0, periodo: periodo, diaria: 100,
                                 titulo: titulo, dias: [])
-        ciclo.criadoEm = agora  // `periodo` é lido no ano em que o ciclo foi criado.
+        ciclo.criadoEm = agora  // O ano do `periodo` é escolhido a partir da criação.
         ctx.insert(ciclo)
         for d in datas {
             let dia = DiaSoftex(data: d, fuso: cal.timeZone, saldo: 100)

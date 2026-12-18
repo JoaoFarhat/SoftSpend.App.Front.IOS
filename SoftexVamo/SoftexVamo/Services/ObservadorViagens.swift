@@ -115,8 +115,8 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
     /// Monta o resumo a partir do modelo. Quem chama precisa estar no mesmo
     /// contexto/ator do objeto (na tela é só o fallback anterior à primeira
     /// leitura do observador; no observador é um contexto próprio de background).
-    /// O `calendario` (fuso de quem chama, sem padrão) só lê o ano do
-    /// `periodo` de viagem sem dias (`intervaloViagem`).
+    /// O `calendario` (fuso de quem chama, sem padrão) só lê o `criadoEm`
+    /// para escolher o ano do `periodo` de viagem sem dias (`intervaloViagem`).
     init(ciclo: CicloSoftex, calendario: Calendar) {
         let intervalo = intervaloViagem(ciclo, calendario: calendario)
         let diasObservados = (ciclo.dias ?? [])
