@@ -575,7 +575,7 @@ cotação; o `RascunhoGasto` sempre manda `.definir` ou `.reais` —, `.reais` l
 conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 `Decimal`, texto "€ 12,50 a 6,21", última cotação por moeda no
 `UserDefaults`); os textos de tela ficam em `Services/MoedaNaTela.swift`
-(`lerCotacao` com até 6 casas, `textoCotacao`, `avisoCotacao`,
+(`lerCotacao` com até 6 casas, `textoCotacao`, `textoApoioCotacao`,
 `textoConversao`).
 
 - Viagem: "Moeda da viagem" no `NewCicloView` (padrão Real,
@@ -596,17 +596,19 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   `NetworkManager` só aceita código de 3 letras maiúsculas no caminho). A
   busca começa em `prepararCotacao()` (o `.task` do `ConfirmarGastoView`,
   nunca no `init`, que roda várias vezes no `State(initialValue:)`) ou em
-  `trocarMoeda`. Cotação digitada (`editarCotacao`) fica fixa: a sugestão
-  que chega depois não a troca. Falha da busca (sem internet, 404, 503):
-  usa a última cotação usada da moeda ou deixa o campo vazio — **nunca**
-  mostra erro nem trava o lançamento.
+  `trocarMoeda`; a falha não dispara outra busca sozinha. Cotação digitada
+  (`editarCotacao`) fica fixa: a sugestão que chega depois não a troca e a
+  marca PTAX sai. Falha da busca (sem internet, 404, 429, 503): usa a última
+  cotação usada da moeda ou deixa o campo vazio — **nunca** mostra erro nem
+  trava o lançamento.
 - Edição (`init(editando:)`): abre com a moeda, o valor original e a
   cotação guardados (`origemCotacao == .guardada`) e não busca de novo
   (regra 4); sem os três juntos, abre em reais. Trocar para Real limpa a
   cotação e o `editGasto(moeda: .reais)` manda `null` nas três chaves.
 - Tela: símbolo da moeda com menu no campo do valor; linha "Cotação 6,21 ·
-  = R$ 77,63" (toque edita) e o texto "Cotação do Banco Central, sem IOF;
-  ajuste se quiser." `LinhaGasto` (início, via
+  = R$ 77,63" (toque edita). Na sugestão do servidor o apoio mostra "PTAX de
+  DD/MM, sem IOF; ajuste se quiser." com o dia da resposta (sem fuso; data
+  ausente ou ilegível sai sem o dia). `LinhaGasto` (início, via
   `GastoObservado.textoConversao`) e `DetalheGastoView` mostram o valor em
   reais e, menor, "€ 12,50 a 6,21".
 - Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
