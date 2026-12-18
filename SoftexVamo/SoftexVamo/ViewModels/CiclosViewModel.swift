@@ -1018,6 +1018,7 @@ final class CiclosViewModel: ObservableObject {
             existente.moedaOriginal = gasto.moedaOriginal
             existente.valorOriginal = gasto.valorOriginal
             existente.cotacao = gasto.cotacao
+            existente.divisaoJSON = gasto.divisaoJSON
             existente.comprovanteUrl = gasto.comprovanteUrl
             existente.openFinanceStatusRaw = gasto.openFinanceStatusRaw
             existente.openFinanceMatchBackendId = gasto.openFinanceMatchBackendId
@@ -1062,6 +1063,7 @@ final class CiclosViewModel: ObservableObject {
             existente.periodo = ciclo.periodo
             existente.diaria = ciclo.diaria
             existente.moeda = ciclo.moeda
+            existente.participantesJSON = ciclo.participantesJSON
             existente.backendId = ciclo.backendId ?? existente.backendId
             existente.userId = userId
             existente.syncStatus = .synced
@@ -1113,11 +1115,23 @@ final class CiclosViewModel: ObservableObject {
     /// `moeda`: nova moeda da viagem (ISO 4217); `nil` (padrão) mantém a que
     /// ela já tem — a tela de edição de hoje não conhece moeda e não pode
     /// voltar para reais uma viagem em outra moeda criada em outro aparelho.
-    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil) async throws {
+    /// `participantes`: o grupo novo da viagem (sem o dono); `nil` (padrão)
+    /// mantém o que ela tem, e `[]` tira o grupo (o `PUT` manda a lista
+    /// vazia). Quem ainda está em algum gasto vivo não pode sair: lança
+    /// `ErroGrupoComGasto` antes de mexer no banco (o servidor recusaria com
+    /// 422 e a viagem ficaria falhando).
+    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
+                   participantes: [Participante]? = nil) async throws {
         try garantirGravavel()
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
             return
+        }
+        if let participantes {
+            let ficam = Set(participantes.map(\.id)).union([AcertoDaViagem.idDono])
+            if !GrupoDaViagem.idsEmGasto(cicloLocal).isSubset(of: ficam) {
+                throw ErroGrupoComGasto()
+            }
         }
 
         viewModelLogger.info("editCiclo: atualizando cicloLocal backendId=\(cicloId, privacy: .public) titulo=\(ciclo.titulo, privacy: .private)")
@@ -1126,6 +1140,7 @@ final class CiclosViewModel: ObservableObject {
         cicloLocal.diaria = ciclo.diaria
         cicloLocal.periodo = ciclo.periodo
         if let moeda { cicloLocal.moeda = moeda }
+        if let participantes { cicloLocal.definirParticipantes(participantes) }
         cicloLocal.syncStatus = .pending
         cicloLocal.syncError = nil
 
@@ -1274,10 +1289,14 @@ final class CiclosViewModel: ObservableObject {
     
     /// `moedaOriginal`/`valorOriginal`/`cotacao`: gasto feito em outra moeda
     /// (`value` é o valor já em reais). `nil` (padrão): gasto em reais.
+    /// `divisao`: quem pagou e entre quem o gasto foi dividido; `nil`
+    /// (padrão): gasto só do dono. Divisão por valores que não soma `value`
+    /// lança `ErroDivisaoNaoFecha` antes de gravar.
     func createNewGasto(
         title: String, value: Decimal, dia: DiaSoftex, categoria: Categoria,
         comprovante: Data? = nil, comprovanteMime: String = "image/jpeg",
-        moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil
+        moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil,
+        divisao: DivisaoDoGasto? = nil
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
@@ -1286,6 +1305,10 @@ final class CiclosViewModel: ObservableObject {
 
         guard self.atualCiclo.dias?.contains(where: { $0.id == dia.id }) == true else {
             throw APIError.serverError(message: "Dia selecionado não encontrado no ciclo atual", requestId: "-", statusCode: 404)
+        }
+
+        if let divisao, !divisao.fecha(com: value) {
+            throw ErroDivisaoNaoFecha()
         }
 
         let novoGasto = GastosDia(
@@ -1300,6 +1323,7 @@ final class CiclosViewModel: ObservableObject {
         novoGasto.moedaOriginal = moedaOriginal
         novoGasto.valorOriginal = valorOriginal
         novoGasto.cotacao = cotacao
+        novoGasto.divisaoJSON = JSONLivre.texto(de: divisao)
 
         if let comprovante {
             // A chave indisponível falha o lançamento inteiro: a tela avisa e o
@@ -1407,9 +1431,15 @@ final class CiclosViewModel: ObservableObject {
     /// que o gasto já tem — a tela de edição de hoje não conhece moeda e não
     /// pode apagar a cotação de um gasto em euros lançado em outro aparelho.
     /// Só `.reais` manda as três chaves com `null` no `PUT`.
+    /// `divisao`: mesmo molde. `.manter` (padrão) deixa a divisão feita em
+    /// outro aparelho e o `PUT` a reenvia; `.remover` manda `divisao: null`.
+    /// Mudar o valor de um gasto dividido por valores com `.manter` deixa a
+    /// divisão "a refazer" (`GastosDia.divisaoARefazer`; o `PUT` não manda a
+    /// chave). `.definir` com partes que não somam `value` lança
+    /// `ErroDivisaoNaoFecha` sem mexer no banco.
     func editGasto(
         gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria,
-        moeda: MoedaDoGasto = .manter
+        moeda: MoedaDoGasto = .manter, divisao: MudancaNaDivisao = .manter
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
@@ -1431,6 +1461,10 @@ final class CiclosViewModel: ObservableObject {
             throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
         }
 
+        if case .definir(let nova) = divisao, !nova.fecha(com: value) {
+            throw ErroDivisaoNaoFecha()
+        }
+
         let gastoAntigoValor = gastoLocal.valor
         let diferenca = value - gastoAntigoValor
 
@@ -1441,6 +1475,7 @@ final class CiclosViewModel: ObservableObject {
         gastoLocal.valor = value
         gastoLocal.categoria = categoria
         moeda.aplicar(em: gastoLocal)
+        divisao.aplicar(em: gastoLocal)
         gastoLocal.syncStatus = .pending
         gastoLocal.syncError = nil
 

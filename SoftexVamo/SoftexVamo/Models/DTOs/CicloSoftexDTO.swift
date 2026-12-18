@@ -15,6 +15,10 @@ nonisolated struct CicloCreateRequest: Codable, Sendable {
     let periodo: String
     /// Moeda da viagem (ISO 4217).
     var moeda: String = "BRL"
+    /// Pessoas da viagem além do dono (`[{"id", "nome"}]`), como o aparelho
+    /// guardou. `nil` não manda a chave (o `Codable` sintetizado só a escreve
+    /// quando há valor): no `POST` a viagem nasce sem grupo.
+    var participantes: JSONLivre? = nil
 }
 
 nonisolated struct CicloUpdateRequest: Codable, Sendable {
@@ -24,6 +28,10 @@ nonisolated struct CicloUpdateRequest: Codable, Sendable {
     let periodo: String
     /// Moeda da viagem (ISO 4217).
     var moeda: String = "BRL"
+    /// Como no `CicloCreateRequest`. No `PUT`, chave ausente faz o servidor
+    /// manter a lista que tem: viagem sem grupo no aparelho (servidor antigo,
+    /// leitura bloqueada por alteração local) nunca apaga o grupo de lá.
+    var participantes: JSONLivre? = nil
 }
 
 nonisolated struct CicloResponse: Codable, Sendable {
@@ -38,6 +46,9 @@ nonisolated struct CicloResponse: Codable, Sendable {
     /// `nil` na resposta de servidor que ainda não conhece o campo (a viagem
     /// fica em `"BRL"`).
     var moeda: String? = nil
+    /// `ciclos.participantes` como veio (qualquer JSON). `nil` sem grupo ou
+    /// na resposta de servidor que ainda não conhece o campo.
+    var participantes: JSONLivre? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -49,5 +60,6 @@ nonisolated struct CicloResponse: Codable, Sendable {
         case titulo
         case dias
         case moeda
+        case participantes
     }
 }
