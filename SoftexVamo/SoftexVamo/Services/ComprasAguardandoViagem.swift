@@ -104,10 +104,12 @@ final class ComprasAguardandoViagem {
         try gravar(lista)
     }
 
-    /// Tira o item da fila. Falha na leitura ou na gravação só sai no log e
-    /// deixa o item — o usuário pode tentar de novo; nunca some compra sem
-    /// querer (nem grava uma lista "vazia" por cima de um arquivo ilegível).
-    func remover(id: UUID) {
+    /// Tira o item da fila e devolve `true` quando o arquivo foi regravado.
+    /// Falha na leitura ou na gravação sai no log, devolve `false` e deixa o
+    /// item — o usuário pode tentar de novo; nunca some compra sem querer (nem
+    /// grava uma lista "vazia" por cima de um arquivo ilegível).
+    @discardableResult
+    func remover(id: UUID) -> Bool {
         trava.lock()
         defer { trava.unlock() }
         var lista: [CompraAguardandoViagem]
@@ -115,13 +117,15 @@ final class ComprasAguardandoViagem {
             lista = try todasTrancado()
         } catch {
             Self.logger.error("Não leu a fila para remover: \(error.localizedDescription, privacy: .public)")
-            return
+            return false
         }
         lista.removeAll { $0.id == id }
         do {
             try gravar(lista)
+            return true
         } catch {
             Self.logger.error("Não gravou a fila depois de remover: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
