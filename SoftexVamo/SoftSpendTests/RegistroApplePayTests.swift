@@ -310,6 +310,35 @@ struct RegistroApplePayTests {
         #expect(try gastosNoBanco().isEmpty)
     }
 
+    /// Fila que existe mas não lê (uma pasta no caminho do arquivo): `lancar`
+    /// recusa com `.filaIlegivel` antes de gravar. Sem a recusa, o `contem`
+    /// viraria `false`, o toque sairia calado e a releitura da folha tiraria a
+    /// compra da tela como se ela tivesse sido lançada.
+    @Test func lancarComFilaIlegivelNaoGravaGasto() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        let item = CompraAguardandoViagem(
+            id: UUID(), userId: userId, valor: 30, estabelecimento: "Padaria",
+            cartao: nil, categoria: .OUTROS, recebidaEm: agora)
+        try fila.adicionar(item)
+        let dadosDaFila = try Data(contentsOf: fila.arquivo)
+
+        try FileManager.default.removeItem(at: fila.arquivo)
+        try FileManager.default.createDirectory(at: fila.arquivo, withIntermediateDirectories: false)
+
+        #expect(throws: ErroRegistro.filaIlegivel) {
+            try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: fila)
+        }
+        #expect(try gastosNoBanco().isEmpty)
+        #expect(diaHoje.gastos.isEmpty)
+        #expect(ciclo.gasto_total == 0)
+
+        // A fila não foi mexida: voltando o arquivo, a compra continua lá.
+        try FileManager.default.removeItem(at: fila.arquivo)
+        try dadosDaFila.write(to: fila.arquivo)
+        #expect(fila.ler(userId: userId) == [item])
+    }
+
     // MARK: Duplicata (janela deslizante de 60 s)
 
     @Test func duplicataEm30sEhBarrada() throws {
