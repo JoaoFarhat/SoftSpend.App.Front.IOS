@@ -25,6 +25,13 @@ nonisolated final class CicloSoftex {
     /// viagens gravadas no V1 viram `"BRL"` na migração leve.
     var moeda: String = "BRL"
 
+    /// Pessoas da viagem além do dono, o JSON de `ciclos.participantes` do
+    /// servidor guardado como texto (`[{"id": "ana", "nome": "Ana"}]`). Campo
+    /// do `SoftSpendSchemaV4`; `nil` nas viagens antigas e nas sem grupo.
+    /// Guardado como veio (`JSONLivre`), mesmo numa forma que esta versão não
+    /// entende: o envio o devolve igual. Leia pelo `participantes`.
+    var participantesJSON: String? = nil
+
     @Relationship(deleteRule: .cascade, inverse: \DiaSoftex.ciclo) var dias: [DiaSoftex]?
 
     var syncStatusRaw: String = SyncStatus.pending.rawValue
@@ -37,7 +44,26 @@ nonisolated final class CicloSoftex {
             get { SyncStatus(rawValue: syncStatusRaw) ?? .pending }
             set { syncStatusRaw = newValue.rawValue }
         }
-    
+
+    /// Os participantes lidos do `participantesJSON`. `nil` sem grupo ou numa
+    /// forma que esta versão não entende (o texto guardado fica intacto).
+    @Transient
+    var participantes: [Participante]? {
+        JSONLivre.ler([Participante].self, de: participantesJSON)
+    }
+
+    /// Grava a lista de participantes (`nil` tira o grupo).
+    func definirParticipantes(_ participantes: [Participante]?) {
+        participantesJSON = JSONLivre.texto(de: participantes)
+    }
+
+    /// O `participantes` do pedido ao servidor. `nil` não manda a chave: o
+    /// servidor mantém a lista que tem (o app nunca apaga o grupo sem querer).
+    @Transient
+    var participantesParaEnvio: JSONLivre? {
+        JSONLivre(textoJSON: participantesJSON)
+    }
+
     var criadoEm: Date = Date.now
     var atualizadoEm: Date = Date.now
     var deletadoEm: Date?
@@ -79,9 +105,10 @@ nonisolated final class CicloSoftex {
         )
         self.backendId = dto.id
         self.moeda = dto.moeda ?? "BRL"
+        self.participantesJSON = dto.participantes?.textoJSON
         self.syncStatus = .synced
     }
-    
+
     func toDTO() -> CicloResponse {
         CicloResponse(
             id: backendId,
@@ -92,7 +119,8 @@ nonisolated final class CicloSoftex {
             diaria: diaria,
             titulo: titulo,
             dias: dias?.map { $0.toDTO() },
-            moeda: moeda
+            moeda: moeda,
+            participantes: participantesParaEnvio
         )
     }
     

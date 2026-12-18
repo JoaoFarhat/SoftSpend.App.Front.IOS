@@ -31,6 +31,37 @@ nonisolated final class GastosDia {
     var valorOriginal: Decimal? = nil
     var cotacao: Decimal? = nil
 
+    /// Quem pagou e entre quem o gasto foi dividido: o JSON de
+    /// `gastos.divisao` do servidor guardado como texto. Campo do
+    /// `SoftSpendSchemaV4`; `nil` nos gastos antigos e nos só do dono.
+    /// Guardado como veio (`JSONLivre`); leia pelo `divisao` e grave pelo
+    /// `MudancaNaDivisao`.
+    var divisaoJSON: String? = nil
+
+    /// A divisão lida do `divisaoJSON`. `nil` sem divisão ou numa forma que
+    /// esta versão não entende (o texto guardado fica intacto).
+    @Transient
+    var divisao: DivisaoDoGasto? {
+        JSONLivre.ler(DivisaoDoGasto.self, de: divisaoJSON)
+    }
+
+    /// O `divisao` do pedido ao servidor; `nil` vai como `null` explícito.
+    @Transient
+    var divisaoParaEnvio: JSONLivre? {
+        JSONLivre(textoJSON: divisaoJSON)
+    }
+
+    /// "Divisão a refazer" (regra 4 do plano da divisão): dividido por
+    /// valores e o valor do gasto mudou depois, então as partes não somam
+    /// mais. O pedido não manda a chave `divisao` — o servidor mantém a que
+    /// tem sem validar (com a chave, recusaria com 422 e o gasto ficaria
+    /// falhando) — e o acerto mostra a pendência (`AcertoDaViagem.aRefazer`).
+    @Transient
+    var divisaoARefazer: Bool {
+        guard let divisao else { return false }
+        return !divisao.fecha(com: valor)
+    }
+
     var titulo: String
     var categoria: Categoria
     var comprovanteUrl: String?
@@ -176,6 +207,7 @@ nonisolated final class GastosDia {
         self.moedaOriginal = dto.moeda_original
         self.valorOriginal = dto.valor_original
         self.cotacao = dto.cotacao
+        self.divisaoJSON = dto.divisao?.textoJSON
         self.syncStatus = .synced
         aplicarOpenFinanceStatus(dto.openFinanceStatus, match: dto.openFinanceMatch)
     }
@@ -241,7 +273,8 @@ nonisolated final class GastosDia {
             },
             moeda_original: moedaOriginal,
             valor_original: valorOriginal,
-            cotacao: cotacao
+            cotacao: cotacao,
+            divisao: divisaoParaEnvio
         )
     }
     
@@ -277,6 +310,57 @@ nonisolated enum MoedaDoGasto: Equatable, Sendable {
             gasto.valorOriginal = valor
             gasto.cotacao = cotacao
         }
+    }
+}
+
+/// O que a criação ou a edição de um gasto faz com a divisão dele
+/// (`CiclosViewModel.editGasto`), no molde do `MoedaDoGasto`.
+nonisolated enum MudancaNaDivisao: Equatable, Sendable {
+    /// Não informado: fica a divisão que o gasto já tem (e o `PUT` a reenvia
+    /// como está). É o padrão — a tela de hoje não conhece divisão e não pode
+    /// apagar a feita em outro aparelho. Se o valor mudar num gasto dividido
+    /// por valores, ele vira "divisão a refazer" (`divisaoARefazer`).
+    case manter
+    /// Gasto só do dono: tira a divisão (o `PUT` manda `divisao: null`).
+    case remover
+    /// Divide o gasto assim.
+    case definir(DivisaoDoGasto)
+
+    func aplicar(em gasto: GastosDia) {
+        switch self {
+        case .manter:
+            return
+        case .remover:
+            gasto.divisaoJSON = nil
+        case .definir(let divisao):
+            gasto.divisaoJSON = JSONLivre.texto(de: divisao)
+        }
+    }
+}
+
+nonisolated extension DivisaoDoGasto {
+    /// Se a divisão vale para um gasto deste `valor` em reais. No modo
+    /// `valores` as partes precisam somar o valor exato (o servidor recusa
+    /// com 422 a chave `divisao` que não fecha); no modo `igual` a conta é
+    /// refeita a cada leitura e vale para qualquer valor.
+    func fecha(com valor: Decimal) -> Bool {
+        switch modo {
+        case .igual:
+            return true
+        case .valores:
+            guard let partes else { return false }
+            return partes.values.reduce(0, +) == valor
+        }
+    }
+}
+
+/// A divisão por valores pedida tem partes que não somam o valor do gasto
+/// (regra 4 do plano: "só salva quando a soma bate"). Lançado pelo
+/// `CiclosViewModel` antes de mexer no banco; a tela mostra o
+/// `localizedDescription` sem fechar o formulário.
+nonisolated struct ErroDivisaoNaoFecha: LocalizedError, Equatable {
+    var errorDescription: String? {
+        "As partes da divisão precisam somar o valor do gasto."
     }
 }
 

@@ -37,20 +37,25 @@ O app usa **SwiftData** como banco local (`CicloSoftex`, `DiaSoftex`, `GastosDia
 Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
-  `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0) e
-  `SoftSpendMigrationPlan` (`schemas = [V1, V2, V3]`, stages `.lightweight`
-  V1 → V2 e V2 → V3), todos `nonisolated`. O `BancoLocal` abre com o V3.
-- O V1 e o V2 estão **congelados** em 7 classes aninhadas cada (só
+  `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0),
+  `SoftSpendSchemaV4` (4.0.0) e `SoftSpendMigrationPlan`
+  (`schemas = [V1, V2, V3, V4]`, stages `.lightweight` V1 → V2, V2 → V3 e
+  V3 → V4), todos `nonisolated`. O `BancoLocal` abre com o V4.
+- O V1, o V2 e o V3 estão **congelados** em 7 classes aninhadas cada (só
   propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
   mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
-  `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`).
-- O V3 aponta para as classes vivas e acrescenta `DiaSoftex.dataLocal`
-  (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem" abaixo). Logo depois de
-  abrir, `BancoLocal.migrarDias` → `DiaSoftex.preencherDataLocal` preenche os
-  dias antigos (idempotente, não mexe em `syncStatus`). **Qualquer mudança em
-  um `@Model` exige, antes, congelar o V3** em cópias aninhadas e criar o V4
-  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift` e
-  `MigracaoV3Tests.swift`.
+  `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`); o V3 acrescenta
+  `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem"
+  abaixo). Logo depois de abrir, `BancoLocal.migrarDias` →
+  `DiaSoftex.preencherDataLocal` preenche os dias antigos (idempotente, não
+  mexe em `syncStatus`).
+- O V4 aponta para as classes vivas e acrescenta a divisão da viagem:
+  `CicloSoftex.participantesJSON` e `GastosDia.divisaoJSON` (texto opcional;
+  ver "Divisão da viagem" abaixo). **Qualquer mudança em um `@Model` exige,
+  antes, congelar o V4** em cópias aninhadas e criar o V5 (seção 5 da
+  spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift`,
+  `MigracaoV3Tests.swift` e `MigracaoV4Tests.swift` (este compara o V3
+  congelado com as classes vivas).
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -606,6 +611,52 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   reais e, menor, "€ 12,50 a 6,21".
 - Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
   `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
+
+**Divisão da viagem (envio e leitura, V4; sem tela ainda)**: a conta do
+acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
+`DivisaoDoGasto`, `AcertoDaViagem`); aqui só o dado e o fio.
+
+- Banco: `CicloSoftex.participantesJSON` (`[{"id","nome"}]`, sem o dono, que
+  é sempre `"eu"`) e `GastosDia.divisaoJSON` (`{pago_por, modo, entre,
+  partes}`), texto opcional. Guardados **como vieram** do servidor
+  (`JSONLivre`, `Models/DTOs/JSONLivre.swift`: qualquer JSON, chaves em
+  ordem), mesmo com campo que esta versão não conhece — reenviar tipado
+  apagaria no servidor o que veio de um aparelho mais novo. Leitura tipada
+  pelos `@Transient` `participantes`/`divisao` (`nil` se a forma não
+  couber); gravação por `definirParticipantes` e `MudancaNaDivisao`.
+- Fio: `GastoCreateRequest`/`GastoUpdateRequest` mandam `divisao` sempre,
+  com `null` explícito no gasto sem divisão (como as chaves de moeda) —
+  exceto na "divisão a refazer" (abaixo), que não manda a chave
+  (`omitirDivisao`).
+  `CicloCreateRequest`/`CicloUpdateRequest` só mandam `participantes` quando
+  há grupo: no `PUT`, chave ausente faz o servidor manter a lista, então
+  viagem sem grupo no aparelho nunca apaga o de lá (para tirar o grupo,
+  mandar `[]`). As respostas leem os dois campos como `JSONLivre` (ausente
+  ou `null` vira `nil`; nunca derruba a leitura). Na resposta do `PUT` da
+  viagem sem mudança no meio, o grupo que voltou entra no aparelho.
+- `FotoCiclo`/`FotoGasto` incluem o texto: trocar a divisão ou o grupo
+  durante o envio é mudança (`.pending`). A leitura do servidor
+  (`salvarOuAtualizarCicloLocal`, `salvarOuAtualizarGastoLocal`) só copia
+  sem alteração local, como o resto.
+- `createNewGasto(divisao:)` recebe `DivisaoDoGasto?` (padrão `nil`, gasto
+  só do dono); `editGasto(divisao:)` recebe `MudancaNaDivisao`
+  (`GastosDiaModel.swift`): `.manter` (padrão; a tela de hoje não conhece
+  divisão e o `PUT` reenvia a guardada), `.remover` (`null`) e
+  `.definir(_:)`. Divisão nova por `valores` cujas partes não somam o valor
+  (`DivisaoDoGasto.fecha(com:)`) lança `ErroDivisaoNaoFecha` antes de mexer
+  no banco (regra 4 do plano: só salva quando a soma bate).
+- "Divisão a refazer" (regra 4): mudar o valor de um gasto dividido por
+  valores com `.manter` é aceito; a divisão guardada fica como está e
+  `GastosDia.divisaoARefazer` liga. O `POST`/`PUT` sobe sem a chave
+  `divisao` — o servidor só valida a divisão quando a chave vem, então
+  aceita o valor novo e mantém as partes antigas (a refazer também lá); com
+  a chave, recusaria com 422 e o gasto ficaria falhando. O acerto mostra a
+  pendência (`AcertoDaViagem.aRefazer`). No modo `igual` o valor pode mudar
+  à vontade.
+- Testes em `SoftSpendTests/DivisaoSyncTests.swift` e
+  `MigracaoV4Tests.swift`; o `FakeSyncAPI` guarda os dois campos (`PUT` da
+  viagem sem a chave mantém o grupo; `PUT` do gasto com `null` apaga e sem
+  a chave mantém).
 
 ### Comparar viagens e sugestão de diária
 
