@@ -17,6 +17,7 @@ import SwiftData
 
 struct ComprasSemViagemView: View {
     static let textoErroDescartar = "Não foi possível descartar esta compra. Tente de novo."
+    static let textoErroFilaIlegivel = "Não foi possível ler esta compra agora. Tente de novo."
 
     /// Itens da fila do usuário (mais recentes primeiro), recarregados pelo Início.
     let compras: [CompraAguardandoViagem]
@@ -205,11 +206,15 @@ struct ComprasSemViagemView: View {
     /// do `save`, dentro de `RegistroApplePay.lancar`) e sobe para o servidor
     /// como qualquer gasto. Com o iPhone sem espaço (`ErroRegistro.semEspaco`)
     /// a compra fica na fila e o aviso pede para liberar espaço e tentar de novo.
+    /// Fila ilegível (`ErroRegistro.filaIlegivel`) também não tira a compra da
+    /// tela: a pessoa vê o aviso e pode tentar de novo.
     private func lancar(_ compra: CompraAguardandoViagem, em dia: DiaSoftex) {
         do {
             try RegistroApplePay.lancar(compra, em: dia, contexto: contexto)
             Task { await SyncManager.shared.sync(forcar: true) }
             aoMudar()
+        } catch ErroRegistro.filaIlegivel {
+            viewModel.errorManager?.show(message: Self.textoErroFilaIlegivel)
         } catch ErroRegistro.semEspaco {
             viewModel.errorManager?.show(message: "Sem espaço no iPhone; libere espaço e lance de novo.")
         } catch {
