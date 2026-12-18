@@ -655,6 +655,20 @@ struct ConfirmarGastoView: View {
                     AvisoDiaria.verificar(ciclo: ciclo, hoje: hoje,
                                           calendario: DiaDoCalendario.calendarioDoAparelho())
                 }
+                // Lembrete de fim do dia (regra 7): o primeiro gasto salvo
+                // numa viagem em andamento pede a permissão, se ainda não foi
+                // perguntada; com a resposta, os lembretes são refeitos.
+                // Lidos antes do `aoSalvar` (que fecha a tela): a tarefa não
+                // toca no ambiente da view depois do dismiss.
+                let cicloSalvo = ciclo
+                let instante = hoje
+                let vm = viewModel
+                Task {
+                    if await LembreteFimDoDiaApp.pedirPermissaoDepoisDoGasto(ciclo: cicloSalvo,
+                                                                            hoje: instante) {
+                        vm.replanejarLembretesAgora()
+                    }
+                }
                 aoSalvar()
             } catch is FalhaComprovante {
                 rascunho.aviso = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."

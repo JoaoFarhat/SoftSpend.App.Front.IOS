@@ -148,6 +148,11 @@ struct MainView: View {
             viewModel.configurarObservadorViagens(modelContainer: modelContext.container)
             if !caminhoInicial.isEmpty, caminhos.isEmpty { abrirInicial(caminhoInicial) }
             guard sincronizar else { return }
+            // Partida a frio também é "a cena ficou ativa" (o `onChange` do
+            // `scenePhase` não roda na primeira fase): os lembretes de fim
+            // do dia são refeitos mesmo sem internet para ler o servidor.
+            LembreteFimDoDiaApp.replanejar(contexto: modelContext,
+                                           userId: authService.currentUser?.id ?? "")
             syncManager.configure(container: modelContext.container)
             syncManager.limparDadosMortos(context: modelContext)
         }
@@ -162,6 +167,13 @@ struct MainView: View {
                                         userId: authService.currentUser?.id ?? "",
                                         hoje: hoje,
                                         calendario: DiaDoCalendario.calendarioDoAparelho())
+            }
+            // Lembretes de fim do dia: refeitos ao voltar (gasto que entrou
+            // pelo atalho com o app fechado, permissão mudada nos Ajustes,
+            // dia novo) e ao sair, sempre lendo as viagens do banco.
+            if sincronizar, fase == .active || fase == .background {
+                LembreteFimDoDiaApp.replanejar(contexto: modelContext,
+                                               userId: authService.currentUser?.id ?? "")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
