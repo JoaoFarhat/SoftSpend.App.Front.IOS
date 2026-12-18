@@ -45,7 +45,7 @@ struct ApagarDadosLocaisTests {
     private func apagar(removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
         try ApagarDadosLocais.apagar(userId: userId, contexto: ctx,
                                      fila: fila, cartoes: cartoes,
-                                     pastaTemporaria: pasta, pastaDoBanco: pasta,
+                                     pastaTemporaria: pastaVazia, pastaDoBanco: pasta,
                                      removerItem: removerItem)
     }
 

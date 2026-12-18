@@ -79,8 +79,18 @@ nonisolated enum InterpretadorComprovante {
         ["documento"], ["auxiliar"], ["consumidor"], ["via"],
         ["eletronica"], ["eletronico"], ["cupom"], ["fiscal"], ["sat"],
         ["cnpj"], ["cpf"], ["ie"], ["im"],
-        ["nota"], ["extrato"], ["rua"], ["avenida"], ["inscricao"]
+        ["nota"], ["extrato"], ["rua"], ["avenida"], ["inscricao"],
+        ["alameda"], ["travessa"], ["praca"], ["rodovia"], ["estrada"], ["cep"]
     ]
+
+    private static let regexDatasCandidatas: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?<!\d)(\d{2})([/.-])(\d{2})([/.-])(\d{4}|\d{2})(?!\d)"#
+    )
+
+    private static let regexSufixoSocietario: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\s+(?:ltda|s\s*[/.]\s*a|sa|me|epp|eireli|ss)[\s\.,;:/–—-]*$"#,
+        options: [.caseInsensitive]
+    )
 
     private static let ruidosDePedacoDeTitulo = ["www", "http", "av."]
 
@@ -370,10 +380,15 @@ nonisolated enum InterpretadorComprovante {
         hoje: Date = .now
     ) -> DiaMesAno? {
         var primeiraValida: DiaMesAno?
+        // O ano impresso na nota é gregoriano: conferir no calendário do
+        // aparelho (budista, japonês) recusava toda data como fora da janela.
+        // O calendário recebido só empresta o fuso.
+        var gregoriano = Calendar(identifier: .gregorian)
+        gregoriano.timeZone = calendario.timeZone
 
         for linha in linhas {
             guard !linhaDescartadaDeData(linha) else { continue }
-            guard let data = primeiraDataValida(em: linha, calendario: calendario, hoje: hoje)
+            guard let data = primeiraDataValida(em: linha, calendario: gregoriano, hoje: hoje)
             else { continue }
 
             if linhaPreferidaDeData(linha) {
@@ -398,9 +413,7 @@ nonisolated enum InterpretadorComprovante {
     }
 
     private static func datasCandidatas(em linha: String) -> [DiaMesAno] {
-        let padrao = #"(?<!\d)(\d{2})([/.-])(\d{2})([/.-])(\d{4}|\d{2})(?!\d)"#
-
-        guard let regex = try? NSRegularExpression(pattern: padrao) else { return [] }
+        guard let regex = regexDatasCandidatas else { return [] }
 
         let range = NSRange(linha.startIndex..., in: linha)
         return regex.matches(in: linha, range: range).compactMap { match in
@@ -497,6 +510,9 @@ nonisolated enum InterpretadorComprovante {
         guard datasCandidatas(em: limpa).isEmpty,
               ruidosDePedacoDeTitulo.allSatisfy({ !normalizada.contains($0) }),
               ruidosDeTitulo.allSatisfy({ !contemSequencia($0, em: palavras) }),
+              // "BAIRRO CENTRO" é endereço, mas "Utilidades do Bairro" é nome de loja:
+              // só a palavra no começo da linha derruba.
+              palavras.first != "bairro",
               semSufixo.count >= 4,
               semSufixo.contains(where: { $0.isLetter }),
               // Ignora linhas majoritariamente numericas (data, CNPJ, cupom).
@@ -507,11 +523,15 @@ nonisolated enum InterpretadorComprovante {
     }
 
     private static func removerSufixoSocietario(_ texto: String) -> String {
-        let padrao = #"\s+(?:ltda|s\s*[/.]\s*a|sa|me|epp|eireli|ss)[\s\.,;:/–—-]*$"#
-        let opcoes: String.CompareOptions = [.regularExpression, .caseInsensitive]
         var resultado = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = regexSufixoSocietario else { return resultado }
 
-        while let faixa = resultado.range(of: padrao, options: opcoes) {
+        while true {
+            let range = NSRange(resultado.startIndex..., in: resultado)
+            guard let achado = regex.firstMatch(in: resultado, options: [], range: range),
+                  let faixa = Range(achado.range, in: resultado)
+            else { break }
+
             resultado = String(resultado[..<faixa.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             while let ultimo = resultado.last, "-–—:/.,;".contains(ultimo) {

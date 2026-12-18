@@ -35,7 +35,8 @@ struct LancarGastoView: View {
             inicial = Consentimento.leituraAutomatica == nil ? .consentimento : .camera
         }
         _etapa = State(initialValue: inicial)
-        _rascunho = State(initialValue: rascunho ?? RascunhoGasto(dia: diaDeHoje(ciclo, hoje: hoje),
+        let hojeDia = DiaCivil(instante: hoje, fuso: DiaDoCalendario.fusoDoAparelho())
+        _rascunho = State(initialValue: rascunho ?? RascunhoGasto(dia: diaDeHoje(ciclo, hoje: hojeDia),
                                                                   moeda: ciclo.moeda))
     }
 
@@ -103,30 +104,21 @@ struct LancarGastoView: View {
     }
 }
 
-/// Dia do ciclo que cai em `hoje`; senão o primeiro dia.
-func diaDeHoje(_ ciclo: CicloSoftex, hoje: Date) -> DiaSoftex? {
+/// Dia do ciclo que é a data `hoje`; senão o primeiro dia.
+func diaDeHoje(_ ciclo: CicloSoftex, hoje: DiaCivil) -> DiaSoftex? {
     let dias = diasValidos(ciclo)
-    return dias.first { Calendar.current.isDate($0.data, inSameDayAs: hoje) } ?? dias.first
+    return dias.first { $0.diaCivil == hoje } ?? dias.first
 }
 
-func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
-    // Um dia por data: com duplicata antiga ainda no aparelho, fica o que já está no servidor
-    // (ou o que tem gastos), para o gasto não ir para a cópia (10/11).
-    let cal = Calendar.current
-    let vivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
-    let porData = Dictionary(grouping: vivos) { cal.startOfDay(for: $0.data) }
-    return porData.values.compactMap { mesmos in
-        mesmos.max { a, b in
-            ((a.backendId != nil ? 1 : 0), a.gastos.count) < ((b.backendId != nil ? 1 : 0), b.gastos.count)
-        }
-    }
-    .sorted { $0.data < $1.data }
+/// "23/07" da data em que o instante `data` cai no `fuso` (de quem chama,
+/// sem padrão), independente do idioma do aparelho.
+nonisolated func dataCurta(_ data: Date, fuso: TimeZone) -> String {
+    dataCurta(DiaCivil(instante: data, fuso: fuso))
 }
 
-/// "23/07", independente do idioma do aparelho.
-func dataCurta(_ data: Date) -> String {
-    let c = Calendar.current.dateComponents([.day, .month], from: data)
-    return String(format: "%02d/%02d", c.day ?? 0, c.month ?? 0)
+/// "23/07" de uma data de calendário.
+nonisolated func dataCurta(_ dia: DiaCivil) -> String {
+    String(format: "%02d/%02d", dia.dia, dia.mes)
 }
 
 // MARK: - Tela 10
@@ -140,6 +132,9 @@ struct ConfirmarGastoView: View {
     let rotuloVoltar: String
     let aoVoltar: () -> Void
     let aoSalvar: () -> Void
+
+    /// A data de hoje no fuso do aparelho, lido na hora da conta.
+    private var hojeDia: DiaCivil { DiaCivil(instante: hoje, fuso: DiaDoCalendario.fusoDoAparelho()) }
 
     @EnvironmentObject private var viewModel: CiclosViewModel
     @FocusState private var foco: Campo?
@@ -470,9 +465,9 @@ struct ConfirmarGastoView: View {
                     rascunho.dia = dia
                 } label: {
                     if dia.id == rascunho.dia?.id {
-                        Label(diaComSemana(dia.data), systemImage: "checkmark")
+                        Label(diaComSemana(dia.diaCivil), systemImage: "checkmark")
                     } else {
-                        Text(diaComSemana(dia.data))
+                        Text(diaComSemana(dia.diaCivil))
                     }
                 }
             }
@@ -481,7 +476,7 @@ struct ConfirmarGastoView: View {
                 Text("Data")
                     .foregroundStyle(Tema.textoFraco)
                 Spacer(minLength: Espaco.p)
-                Text(rascunho.dia.map { diaComSemana($0.data) } ?? "Escolher")
+                Text(rascunho.dia.map { diaComSemana($0.diaCivil) } ?? "Escolher")
                     .foregroundStyle(Tema.texto)
                     .monospacedDigit()
                 Image(systemName: "chevron.up.chevron.down")
@@ -496,14 +491,12 @@ struct ConfirmarGastoView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Data, \(rascunho.dia.map { diaPorExtenso($0.data) } ?? "não escolhida")")
+        .accessibilityLabel("Data, \(rascunho.dia.map { diaPorExtenso($0.diaCivil) } ?? "não escolhida")")
     }
 
     /// "Quarta, 23/07".
-    private func diaComSemana(_ data: Date) -> String {
-        let semana = data.formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "pt_BR")))
-        let nome = semana.replacingOccurrences(of: "-feira", with: "")
-        return "\(nome.prefix(1).uppercased())\(nome.dropFirst()), \(dataCurta(data))"
+    private func diaComSemana(_ dia: DiaCivil) -> String {
+        "\(diaDaSemana(dia)), \(dataCurta(dia))"
     }
 
     private var categorias: some View {
@@ -549,12 +542,13 @@ struct ConfirmarGastoView: View {
     /// dias não têm "hoje ainda sobra".
     @ViewBuilder
     private var faixaSobra: some View {
-        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje)
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: DiaDoCalendario.calendarioDoAparelho())
+        let hojeDia = self.hojeDia
         if case .durante = resumo.estado,
-           let dia = rascunho.dia, Calendar.current.isDate(dia.data, inSameDayAs: hoje) {
+           let dia = rascunho.dia, dia.diaCivil == hojeDia {
             // Na edição, o valor antigo já está no total de hoje. Tudo em
             // reais: `valor` já é o convertido quando o gasto é em outra moeda.
-            let jaContado = rascunho.diaOriginal.map { Calendar.current.isDate($0.data, inSameDayAs: hoje) } == true
+            let jaContado = rascunho.diaOriginal.map { $0.diaCivil == hojeDia } == true
                 ? rascunho.valorAntesDaEdicao : 0
             let sobra = sobraDepois(de: rascunho.valor - jaContado, resumo: resumo)
             let passou = sobra < 0
@@ -625,24 +619,18 @@ struct ConfirmarGastoView: View {
                 return
             }
 
-            // O valor impresso na nota, na moeda dela (não o convertido).
-            let valorGabarito = rascunho.valorDigitado > 0 ? rascunho.valorDigitado : leitura.extraido.valor
-            let lojaGabarito = leitura.extraido.titulo ?? rascunho.titulo
-
             do {
                 let nome = LeituraNotaJSON.nomeSugerido()
                 let json = try LeituraNotaJSON.json(
                     nome: nome,
                     trechos: leitura.trechos,
                     linhas: leitura.linhas,
-                    valor: valorGabarito,
-                    data: leitura.extraido.data,
-                    lojaContem: lojaGabarito
+                    valor: nil,
+                    data: nil,
+                    lojaContem: nil
                 )
                 UIPasteboard.general.string = json
-                avisoCopiaLeitura = valorGabarito == nil
-                    ? "JSON copiado sem valor no gabarito; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e complete o gabarito."
-                    : "JSON copiado; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e revise o gabarito."
+                avisoCopiaLeitura = "JSON copiado sem valor, data nem loja no gabarito; contém o texto da nota. Salve como \(nome).nota-real.json fora do repositório e complete o gabarito revisando a nota."
             } catch {
                 avisoCopiaLeitura = "Não foi possível montar o JSON da leitura."
             }
@@ -663,8 +651,9 @@ struct ConfirmarGastoView: View {
                 // `salvando` volta a false dentro do `salvar` antes do dismiss.
                 try await rascunho.salvar(em: viewModel)
                 // Aviso de diária (tela 13): só quando o gasto é de hoje.
-                if let dia = rascunho.dia, Calendar.current.isDate(dia.data, inSameDayAs: hoje) {
-                    AvisoDiaria.verificar(ciclo: ciclo, hoje: hoje)
+                if let dia = rascunho.dia, dia.diaCivil == hojeDia {
+                    AvisoDiaria.verificar(ciclo: ciclo, hoje: hoje,
+                                          calendario: DiaDoCalendario.calendarioDoAparelho())
                 }
                 // Lembrete de fim do dia (regra 7): o primeiro gasto salvo
                 // numa viagem em andamento pede a permissão, se ainda não foi

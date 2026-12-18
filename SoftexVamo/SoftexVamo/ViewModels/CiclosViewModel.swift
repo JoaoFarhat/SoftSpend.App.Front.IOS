@@ -82,7 +82,8 @@ final class CiclosViewModel: ObservableObject {
     /// banco e o `userId` logado; injetável para os testes usarem a central
     /// falsa. Só é chamado quando a leitura do banco deu certo.
     var replanejarLembretes: @MainActor ([CicloSoftex], String) -> Void = { ciclos, userId in
-        _ = LembreteFimDoDiaApp.replanejar(ciclos: ciclos, userId: userId)
+        _ = LembreteFimDoDiaApp.replanejar(ciclos: ciclos, userId: userId,
+                                           calendario: DiaDoCalendario.calendarioDoAparelho())
     }
 
     private var diasSkip = 0
@@ -178,6 +179,10 @@ final class CiclosViewModel: ObservableObject {
 
     private func showError(_ error: Error) {
         viewModelLogger.error("CiclosViewModel error: \(error.localizedDescription, privacy: .public)")
+        // Leituras em segundo plano (abrir o app, trocar de viagem): sem
+        // conexão o app segue com o que está no iPhone, e a faixa da
+        // `MainView` já diz que está sem internet. Nada de alerta.
+        guard !ErroDeConexao.eh(error) else { return }
         errorManager?.show(error: error)
     }
 
@@ -224,7 +229,8 @@ final class CiclosViewModel: ObservableObject {
         guard modelContext != nil else { return }
         let userId = currentUser?.id ?? ""
         let ciclos = try? executarFetch(CiclosLocais.descritorVivos(userId: userId))
-        PainelHojeApp.atualizar(ciclos: ciclos ?? [], userId: userId, hoje: .now)
+        PainelHojeApp.atualizar(ciclos: ciclos ?? [], userId: userId, hoje: .now,
+                                calendario: DiaDoCalendario.calendarioDoAparelho())
         if let ciclos {
             replanejarLembretes(ciclos, userId)
         }
@@ -311,7 +317,8 @@ final class CiclosViewModel: ObservableObject {
 
             if !ciclosLocais.isEmpty {
                 self.allCiclos = ciclosLocais
-                let inicio = cicloDoInicio(ciclosLocais, hoje: .now) ?? ciclosLocais[0]
+                let inicio = cicloDoInicio(ciclosLocais, hoje: .now,
+                                           calendario: DiaDoCalendario.calendarioDoAparelho()) ?? ciclosLocais[0]
                 self.atualCiclo = inicio
                 self.index = ciclosLocais.firstIndex(where: { $0.id == inicio.id }) ?? 0
                 self.isLoading = false
@@ -714,7 +721,7 @@ final class CiclosViewModel: ObservableObject {
 
     /// Viagem mostrada no início: a que contém hoje, senão a próxima, senão a última encerrada.
     var cicloInicio: CicloSoftex? {
-        cicloDoInicio(allCiclos, hoje: .now)
+        cicloDoInicio(allCiclos, hoje: .now, calendario: DiaDoCalendario.calendarioDoAparelho())
     }
 
     /// Carrega a viagem escolhida em Viagens sem mudar `cicloInicio`.
@@ -740,7 +747,7 @@ final class CiclosViewModel: ObservableObject {
         // por `dia.ciclo?.userId`) nunca o enviava (T1). As telas já filtram `deletadoEm == nil`.
         var descriptor = FetchDescriptor<DiaSoftex>(
             predicate: #Predicate { $0.ciclo?.id == cicloLocalId },
-            sortBy: [SortDescriptor(\.data)]
+            sortBy: [SortDescriptor(\.dataLocal)]
         )
         descriptor.relationshipKeyPathsForPrefetching = [\.ciclo]
         var diasAtualizados: [DiaSoftex]
@@ -780,24 +787,24 @@ final class CiclosViewModel: ObservableObject {
 
         guard partes.count == 2 else { return [] }
 
-        let formatter = DateFormatter()
-        formatter.dateFormat = "dd/MM"
-        formatter.locale = Locale(identifier: "pt_BR")
-        let anoAtual = Calendar.current.component(.year, from: Date())
-        formatter.defaultDate = Calendar.current.date(from: DateComponents(year: anoAtual))
+        // O ano é o de hoje no fuso do aparelho (o `periodo` não guarda ano).
+        let anoAtual = DiaCivil(instante: Date(), fuso: DiaDoCalendario.fusoDoAparelho()).ano
+        func diaDoPeriodo(_ texto: String) -> DiaCivil? {
+            let p = texto.split(separator: "/").compactMap { Int($0) }
+            guard p.count == 2 else { return nil }
+            return DiaCivil(ano: anoAtual, mes: p[1], dia: p[0])
+        }
 
-        guard let dataInicio = formatter.date(from: partes[0]),
-              let dataFim = formatter.date(from: partes[1]) else {
+        guard let inicio = diaDoPeriodo(partes[0]),
+              let fim = diaDoPeriodo(partes[1]) else {
             return []
         }
 
-        let dayCount = Calendar.current.datesBetween(dataInicio, and: dataFim)
-        let safeDayCount = max(dayCount, 1)
+        let safeDayCount = max(inicio.dias(ate: fim) + 1, 1)
         var dias: [DiaSoftex] = []
 
         for i in 0..<safeDayCount {
-            guard let data = Calendar.current.date(byAdding: .day, value: i, to: dataInicio) else { continue }
-            let dia = DiaSoftex(clientId: UUID().uuidString, data: data, saldo: atualCiclo.diaria)
+            let dia = DiaSoftex(clientId: UUID().uuidString, dia: inicio.somando(dias: i), saldo: atualCiclo.diaria)
             dia.ciclo = atualCiclo
             modelContext?.insert(dia)
             dias.append(dia)
@@ -954,7 +961,8 @@ final class CiclosViewModel: ObservableObject {
             }
             existente.backendId = dia.backendId ?? existente.backendId
             indice.adicionarDia(existente)
-            existente.data = dia.data
+            // Compara como data de calendário: só grava quando o dia mudou.
+            if existente.diaCivil != dia.diaCivil { existente.diaCivil = dia.diaCivil }
             existente.saldo = dia.saldo
             existente.ciclo = ciclo
             for gasto in dia.gastos {
@@ -1114,22 +1122,22 @@ final class CiclosViewModel: ObservableObject {
         return (try? executarFetch(descriptor))?.first
     }
     
+    /// Cria a viagem de `inicio` a `fim` (datas de calendário, inclusive; no
+    /// mínimo um dia). A tela converte as datas escolhidas com o fuso do
+    /// aparelho antes de chamar (`docs/fuso-horario.md`).
     /// `moeda`: código ISO 4217 da viagem (padrão `"BRL"`).
-    func createNewCiclo(startDate: Date, endDate: Date, totalValue: Decimal, titulo: String, moeda: String = "BRL") async throws {
+    func createNewCiclo(inicio: DiaCivil, fim: DiaCivil, totalValue: Decimal, titulo: String, moeda: String = "BRL") async throws {
         try garantirGravavel()
-        let dayCount = Calendar.current.datesBetween(startDate, and: endDate)
-        let safeDayCount = max(dayCount, 1)
+        let dias: [DiaLoteRequest] = createAllDiasLoteRequest(de: inicio, ate: fim)
 
         // Mesma diária que o servidor grava (arredondada a 2 casas): a crua
         // (33,3333…) ficava diferente do que voltava na leitura — e vira o
         // saldo de cada dia em `salvarNovoCicloLocal`.
-        let saldo = ValoresViagem.diaria(total: totalValue, dias: safeDayCount)
-        let periodo = createPeriodoString(from: startDate, to: endDate)
+        let saldo = ValoresViagem.diaria(total: totalValue, dias: dias.count)
+        let periodo = createPeriodoString(from: inicio, to: fim)
 
         let newCiclo = CicloSoftex(userId: currentUser?.id ?? "", valor_total: totalValue, gasto_total: Decimal(0), periodo: periodo, diaria: saldo, titulo: LimiteTexto.titulo(titulo), dias: nil)
         newCiclo.moeda = moeda
-        let dias: [DiaLoteRequest] = createAllDiasLoteRequest(dayCount: dayCount, startDate: startDate)
-        
         try await postToNetwork(newCiclo: newCiclo, dias: dias)
     }
     
@@ -1153,12 +1161,14 @@ final class CiclosViewModel: ObservableObject {
         cicloLocal.syncError = nil
 
         if let novasDatas = dias, !novasDatas.isEmpty {
-            let cal = Calendar.current
-            let datasNovas = novasDatas.map { $0.data }
+            // Datas de calendário: o mesmo dia é o mesmo dia em qualquer fuso
+            // (antes, trocar de fuso fazia um dia existente "sair" do
+            // intervalo e ser apagado com os gastos).
+            let datasNovas = Set(novasDatas.map(\.diaCivil))
 
             if let diasExistentes = cicloLocal.dias {
                 for dia in diasExistentes where dia.deletadoEm == nil {
-                    if !datasNovas.contains(where: { cal.isDate($0, inSameDayAs: dia.data) }) {
+                    if !datasNovas.contains(dia.diaCivil) {
                         // Marca mesmo sem backendId: o syncDeletions recupera o id
                         // de um dia cujo POST se perdeu (T7) e não envia nada
                         // para o que nunca subiu.
@@ -1173,12 +1183,12 @@ final class CiclosViewModel: ObservableObject {
                 }
             }
 
-            let diasVivos = cicloLocal.dias?.filter { $0.deletadoEm == nil } ?? []
+            let diasVivos = Set((cicloLocal.dias ?? []).filter { $0.deletadoEm == nil }.map(\.diaCivil))
             for novo in novasDatas {
-                if !diasVivos.contains(where: { cal.isDate($0.data, inSameDayAs: novo.data) }) {
+                if !diasVivos.contains(novo.diaCivil) {
                     let dia = DiaSoftex(
                         clientId: novo.clientId ?? UUID().uuidString,
-                        data: novo.data,
+                        dia: novo.diaCivil,
                         saldo: cicloLocal.diaria,
                         gastos: []
                     )
@@ -1248,38 +1258,26 @@ final class CiclosViewModel: ObservableObject {
         salvarLocal()
     }
     
-    func createAllDiasLoteRequest(dayCount: Int, startDate: Date) -> [DiaLoteRequest] {
-        var dias: [DiaLoteRequest] = []
-        let calendar = Calendar.current
-        let count = max(dayCount, 1)
-
-        for i in 0..<count {
-            if let date = calendar.date(byAdding: .day, value: i, to: startDate) {
-                dias.append(DiaLoteRequest(clientId: UUID().uuidString, data: date))
-            }
+    /// Um pedido por data de `inicio` a `fim`, inclusive; `fim` antes de
+    /// `inicio` dá só o dia de `inicio` (no mínimo um dia, como antes).
+    func createAllDiasLoteRequest(de inicio: DiaCivil, ate fim: DiaCivil) -> [DiaLoteRequest] {
+        let datas = inicio.ate(fim)
+        return (datas.isEmpty ? [inicio] : datas).map {
+            DiaLoteRequest(clientId: UUID().uuidString, dia: $0)
         }
-        return dias
     }
-    
-    private static let shortDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "dd/MM"
-        return formatter
-    }()
 
-    private func createPeriodoString(from: Date, to: Date) -> String {
-        let start = Self.shortDateFormatter.string(from: from)
-        let end = Self.shortDateFormatter.string(from: to)
-        return "\(start) - \(end)"
+    private func createPeriodoString(from: DiaCivil, to: DiaCivil) -> String {
+        String(format: "%02d/%02d - %02d/%02d", from.dia, from.mes, to.dia, to.mes)
     }
-    
+
     private func salvarNovoCicloLocal(_ ciclo: CicloSoftex, comDias diasRequests: [DiaLoteRequest]) {
         viewModelLogger.info("salvarNovoCicloLocal: inserindo ciclo id=\(ciclo.id, privacy: .public) clientId=\(ciclo.clientId, privacy: .private) userId=\(ciclo.userId, privacy: .private)")
         ciclo.syncStatus = .pending
         modelContext?.insert(ciclo)
 
         let dias: [DiaSoftex] = diasRequests.compactMap { req in
-            let dia = DiaSoftex(clientId: req.clientId ?? UUID().uuidString, data: req.data, saldo: ciclo.diaria)
+            let dia = DiaSoftex(clientId: req.clientId ?? UUID().uuidString, dia: req.diaCivil, saldo: ciclo.diaria)
             dia.ciclo = ciclo
             dia.syncStatus = .pending
             modelContext?.insert(dia)
@@ -1550,7 +1548,7 @@ final class CiclosViewModel: ObservableObject {
     }
 
     /// Começo do nome de todo relatório exportado na pasta temporária. A
-    /// exclusão de conta apaga por ele (`ApagarDadosLocais.apagarRelatoriosExportados`).
+    /// exclusão de conta apaga por ele (`ApagarDadosLocais.apagar`, etapa `relatoriosExportados`).
     nonisolated static let prefixoArquivoExportacao = "relatorio_"
 
     /// `.bloqueado` quando a assinatura barra a exportação (§3.5): a tela

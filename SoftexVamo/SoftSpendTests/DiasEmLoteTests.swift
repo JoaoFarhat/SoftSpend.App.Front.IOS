@@ -43,7 +43,7 @@ struct DiasEmLoteTests {
     /// Lê os dias locais num contexto novo, por data.
     func diasLocais() throws -> [DiaSoftex] {
         let ctx = ModelContext(container)
-        return try ctx.fetch(FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.data)]))
+        return try ctx.fetch(FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.dataLocal)]))
     }
 
     func gastosLocais() throws -> [GastosDia] {
@@ -92,48 +92,41 @@ struct DiasEmLoteTests {
         }
     }
 
-    /// Cada pedido do lote leva `data_local` — a data de calendário do dia no
-    /// `Calendar.current` (`docs/data-do-dia.md`) — e o servidor a grava e a
-    /// devolve na resposta.
+    /// Cada pedido do lote leva `data_local` — a data de calendário do dia —
+    /// e `data` = `…T00:00:00Z` da mesma data (`docs/fuso-horario.md` §3,
+    /// item 4); o servidor grava o `data_local` e o devolve na resposta.
     @Test func loteEnviaDataLocalDeCadaDia() async throws {
         try criarViagemOffline(dias: 3)
+        let esperadas = Set(try diasLocais().map(\.diaCivil.texto))
 
         #expect(await sync() == 0)
 
         let lote = try #require(api.lotesDias.first)
         #expect(lote.count == 3)
         for pedido in lote {
-            #expect(pedido.dataLocal == DiaDoCalendario.texto(de: pedido.data))
+            #expect(pedido.data == DiaCivil.de(pedido.dataLocal).meiaNoiteUTC)
         }
-        #expect(Set(api.dias.map(\.dataLocal)) == Set(lote.map(\.dataLocal)))
+        #expect(Set(lote.map(\.dataLocal)) == esperadas)
+        #expect(Set(api.dias.compactMap(\.dataLocal)) == esperadas)
     }
 
-    /// Dia criado com hora fora da meia-noite (15h): a resposta traz
-    /// `data_local` e o app normaliza `data` para o início do dia — essa
-    /// troca não é mudança do usuário. Um único `postDiasLote` e o dia fica
-    /// `.synced` (antes, a foto comparada depois da troca marcava "mudou
-    /// durante o envio" e o lote subia uma segunda vez).
-    @Test func diaComHoraForaDaMeiaNoiteSobeNumEnvioSo() async throws {
+    /// Servidor antigo: a resposta vem sem `data_local` e com outra meia-noite
+    /// do mesmo dia (03:00Z). O dia é comparado como data de calendário: não
+    /// muda, não conta como "mudou durante o envio" e sobe num envio só.
+    @Test func servidorAntigoComOutraMeiaNoiteNaoMarcaMudanca() async throws {
         try criarViagemOffline(dias: 3)
-        let cal = Calendar.current
-        let ctx = ModelContext(container)
-        let dia15h = try #require(try ctx.fetch(
-            FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.data)])).first)
-        let meiaNoiteDaData = cal.startOfDay(for: dia15h.data)
-        dia15h.data = try #require(cal.date(bySettingHour: 15, minute: 0, second: 0, of: dia15h.data))
-        try ctx.save()
+        let antes = Dictionary(uniqueKeysWithValues: try diasLocais().map { ($0.id, $0.diaCivil) })
+        api.responderComoServidorAntigo()
 
         #expect(await sync() == 0)
 
         #expect(api.chamadas == [.postCiclo, .postDiasLote])
         #expect(api.lotesDias.map(\.count) == [3])
-        let dias = try diasLocais()
-        for dia in dias {
+        for dia in try diasLocais() {
             #expect(dia.syncStatus == .synced)
             #expect(dia.backendId != nil)
+            #expect(dia.diaCivil == antes[dia.id])
         }
-        // A resposta normalizou a data para o início daquele dia no fuso.
-        #expect(dias.first?.data == meiaNoiteDaData)
     }
 
     /// Saldo mexido durante o envio (um gasto entrou no meio): conta como
@@ -148,7 +141,7 @@ struct DiasEmLoteTests {
         // Como a tela faria: muda o saldo do dia num contexto próprio e salva.
         let edicao = ModelContext(container)
         let emVoo = try #require(try edicao.fetch(
-            FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.data)])).first)
+            FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.dataLocal)])).first)
         emVoo.saldo = 42
         let editadoId = emVoo.id
         try edicao.save()
@@ -212,8 +205,8 @@ struct DiasEmLoteTests {
         // Como a tela faria: muda o dia num contexto próprio e salva.
         let edicao = ModelContext(container)
         let emVoo = try #require(try edicao.fetch(
-            FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.data)])).first)
-        emVoo.data = emVoo.data.addingTimeInterval(86400 * 100)
+            FetchDescriptor<DiaSoftex>(sortBy: [SortDescriptor(\.dataLocal)])).first)
+        emVoo.diaCivil = emVoo.diaCivil.somando(dias: 100)
         let editadoId = emVoo.id
         try edicao.save()
 

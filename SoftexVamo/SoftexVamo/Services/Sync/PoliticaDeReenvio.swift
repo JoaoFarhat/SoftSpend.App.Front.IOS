@@ -84,6 +84,49 @@ nonisolated enum PoliticaDeReenvio {
     /// `syncError` da nota guardada que a chave atual não abre.
     static let erroNotaNaoAbre = "Nota não abre com a chave atual"
 
+    /// Quantas falhas seguidas de transporte/`5xx`, em itens diferentes,
+    /// caracterizam servidor ou rede fora nesta rodada.
+    static let falhasSeguidasParaServidorFora = 3
+
+    /// O alvo de um pedido para a contagem do freio "servidor fora". O lote
+    /// de dias é um alvo só: quando o pedido inteiro falha, conta 1, não uma
+    /// falha por dia.
+    nonisolated enum AlvoDoEnvio: Hashable, Sendable {
+        case item(UUID)
+        case loteDias(cicloId: Int, ids: [UUID])
+    }
+
+    /// Conta as falhas seguidas de transporte/`5xx` de uma rodada.
+    ///
+    /// A sequência é de itens diferentes: a mesma viagem/dia/gasto falhando de
+    /// novo (numa passada forçada, ou no POST de recuperação seguido do DELETE)
+    /// não aumenta a conta. Qualquer sucesso zera; erro que não é transporte
+    /// nem `5xx` não conta nem zera.
+    nonisolated struct ContadorDeServidorFora: Equatable, Sendable {
+        private(set) var seguidas = 0
+        private var alvosNaSequencia: Set<AlvoDoEnvio> = []
+
+        var servidorFora: Bool {
+            seguidas >= PoliticaDeReenvio.falhasSeguidasParaServidorFora
+        }
+
+        mutating func registrarSucesso() {
+            seguidas = 0
+            alvosNaSequencia.removeAll()
+        }
+
+        /// Registra uma falha de transporte/`5xx` e devolve `true` quando ela
+        /// completa a 3ª seguida. Outros erros não alteram a sequência.
+        @discardableResult
+        mutating func registrarFalha(_ error: Error, no alvo: AlvoDoEnvio) -> Bool {
+            guard PoliticaDeReenvio.ehFalhaDeServidorOuTransporte(error) else { return false }
+            guard !alvosNaSequencia.contains(alvo) else { return false }
+            alvosNaSequencia.insert(alvo)
+            seguidas += 1
+            return servidorFora
+        }
+    }
+
     // MARK: - Classificar o erro
 
     static func classificar(_ error: Error) -> ClasseDoErro {
@@ -96,6 +139,17 @@ nonisolated enum PoliticaDeReenvio {
             }
         }
         return .falha(error.localizedDescription)
+    }
+
+    /// Falha que indica servidor ou rede fora: erro de transporte (`URLError`,
+    /// inclusive timeout) ou resposta `5xx`. Erros `4xx` — inclusive 404 e 429 —
+    /// não contam para o freio da rodada, mas também não zera a sequência.
+    static func ehFalhaDeServidorOuTransporte(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case APIError.serverError(_, _, let statusCode) = error {
+            return (500...599).contains(statusCode)
+        }
+        return false
     }
 
     // MARK: - Espera

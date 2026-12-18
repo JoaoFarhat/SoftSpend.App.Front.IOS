@@ -91,7 +91,7 @@ struct ComprasSemViagemDestinosTests {
         }
         let destino = try #require(destinos[dentro.id])
         #expect(destino.ciclo === ciclo)
-        #expect(cal.isDate(destino.dia.data, inSameDayAs: data(11)))
+        #expect(destino.dia.diaCivil == DiaCivil(instante: data(11), fuso: cal.timeZone))
         #expect(destinos[fora.id] == nil)
         #expect(destinos.count == 1)
     }

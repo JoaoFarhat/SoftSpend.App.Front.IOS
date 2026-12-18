@@ -39,7 +39,7 @@ struct LembreteFimDoDiaTests {
                             titulo: titulo, dias: [])
         ctx.insert(c)
         for n in ini...fim {
-            let dia = DiaSoftex(data: d(n, mes, hora: 0), saldo: 200)
+            let dia = DiaSoftex(dia: DiaCivil(ano: 2026, mes: mes, dia: n)!, saldo: 200)
             ctx.insert(dia)
             dia.ciclo = c
         }
@@ -47,7 +47,7 @@ struct LembreteFimDoDiaTests {
     }
 
     func dia(_ c: CicloSoftex, _ n: Int) -> DiaSoftex {
-        c.dias!.first { cal.component(.day, from: $0.data) == n }!
+        c.dias!.first { $0.diaCivil.dia == n }!
     }
 
     @discardableResult

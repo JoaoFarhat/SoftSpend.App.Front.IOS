@@ -23,15 +23,16 @@ nonisolated enum ComparacaoViagens {
         let porCategoria: [Categoria: Decimal]
         /// Dias que passaram da diária (o `diasEstourados` do `ResumoViagem`).
         let diasAcimaDaDiaria: Int
-        /// Início do último dia da viagem, no calendário do cálculo.
-        let fim: Date
+        /// A data de calendário do último dia da viagem.
+        let fim: DiaCivil
     }
 
     /// Viagens encerradas para comparar: sem `deletadoEm`, com estado
     /// `.encerrada` no `ResumoViagem` e com ao menos um gasto vivo. Ordenadas
-    /// da que terminou por último para a mais antiga, no máximo 10.
+    /// da que terminou por último para a mais antiga, no máximo 10. O
+    /// `calendario` (fuso de quem chama, sem padrão) só acha a data de `hoje`.
     static func comparar(_ ciclos: [CicloSoftex], hoje: Date,
-                         calendario: Calendar = .current) -> [ViagemComparada] {
+                         calendario: Calendar) -> [ViagemComparada] {
         let viagens = ciclos.compactMap { ciclo -> ViagemComparada? in
             guard ciclo.deletadoEm == nil else { return nil }
             let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
@@ -76,5 +77,29 @@ nonisolated enum ComparacaoViagens {
         var multiplos = Decimal()
         NSDecimalRound(&multiplos, &quociente, 0, .up)
         return multiplos * 5
+    }
+
+    /// Sugestão a partir dos ciclos locais, com a mesma leitura da tela
+    /// "Comparar viagens": antes de comparar, saem as viagens encerradas
+    /// incompletas no aparelho (`viagemIncompletaParaComparacao`).
+    static func sugestaoDiaria(ciclos: [CicloSoftex], hoje: Date,
+                               calendario: Calendar) -> Decimal? {
+        let completas = ciclos.filter {
+            !viagemIncompletaParaComparacao($0, hoje: hoje, calendario: calendario)
+        }
+        return sugestaoDiaria(comparar(completas, hoje: hoje, calendario: calendario))
+    }
+
+    /// Viagem encerrada cuja soma dos gastos vivos no aparelho não bate com
+    /// o `gasto_total` gravado fica fora da comparação: a leitura local está
+    /// incompleta e a média calculada com ela não é a da viagem. A soma é a do
+    /// `ResumoViagem` — gastos não apagados de dias não apagados. Gasto local
+    /// ainda não enviado já entrou no `gasto_total`, então não vira divergência.
+    static func viagemIncompletaParaComparacao(_ ciclo: CicloSoftex, hoje: Date,
+                                               calendario: Calendar) -> Bool {
+        guard ciclo.deletadoEm == nil else { return false }
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
+        guard resumo.estado == .encerrada else { return false }
+        return resumo.gastoTotal != ciclo.gasto_total
     }
 }

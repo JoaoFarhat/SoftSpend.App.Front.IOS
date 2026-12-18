@@ -351,7 +351,7 @@ final class RascunhoGasto {
 
     /// Abre com a moeda, o valor original e a cotação guardados no gasto,
     /// sem buscar a cotação de novo (regra 4). Sem os três juntos, em reais.
-    init(editando gasto: GastosDia,
+    init(editando gasto: GastosDia, imagemComprovante: UIImage? = nil,
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
@@ -383,10 +383,40 @@ final class RascunhoGasto {
         // Remoção pendente de sync (feita offline): o comprovante já não conta.
         comprovanteSalvo = temComprovanteValido(gasto)
         urlSalva = comprovanteSalvo ? gasto.comprovanteUrl : nil
-        if comprovanteSalvo, let dados = gasto.comprovanteData {
-            // Comprovante local ainda não enviado: mostra a miniatura.
-            imagem = UIImage(data: dados)
+        if comprovanteSalvo {
+            if let imagemComprovante {
+                // O detalhe já decifrou/decodificou a nota: reutiliza em vez de
+                // repetir AES-GCM e JPEG na thread principal ao abrir a edição.
+                imagem = imagemComprovante
+            } else if let dados = gasto.comprovanteData {
+                // Comprovante local ainda não enviado: mostra a miniatura.
+                imagem = UIImage(data: dados)
+            }
         }
+    }
+
+    /// Abre o formulário de gasto novo com o que se repete do `gasto`
+    /// ("Lançar de novo"): descrição, categoria e valor. Comprovante, data,
+    /// hora, id e estado de envio ficam de fora; em outra moeda vêm a moeda e
+    /// o valor nela, e a cotação é pedida de novo pelo `prepararCotacao()`.
+    /// Os campos copiados não entram em `camposEditados`: a leitura da nota
+    /// de hoje pode trocá-los, como em qualquer gasto novo.
+    init(copiando gasto: GastosDia, dia: DiaSoftex?,
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+        self.cotacaoAPI = cotacaoAPI
+        self.defaults = defaults
+        self.dia = dia
+        let original: (moeda: String, valor: Decimal)?
+        if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
+           let valorOriginal = gasto.valorOriginal {
+            original = (codigo, valorOriginal)
+        } else {
+            original = nil
+        }
+        self.moeda = original?.moeda ?? MoedaNaTela.real
+        titulo = gasto.titulo
+        categoria = gasto.categoria
+        valorTexto = textoValorBRL(original?.valor ?? gasto.valor)
     }
 
     /// Edição feita pelo usuário: a leitura não sobrescreve mais esse campo.
@@ -628,4 +658,41 @@ struct CotacaoFaltando: LocalizedError {
 /// remoção pendente (`comprovanteParaRemover`, feita offline).
 nonisolated func temComprovanteValido(_ gasto: GastosDia) -> Bool {
     !gasto.comprovanteParaRemover && (gasto.comprovanteUrl != nil || gasto.comprovanteDataCriptografado != nil)
+}
+
+func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
+    // Um dia por data: com duplicata antiga ainda no aparelho, fica o que já está no servidor
+    // (ou o que tem gastos), para o gasto não ir para a cópia (10/11).
+    let vivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
+    let porData = Dictionary(grouping: vivos) { $0.diaCivil }
+    return porData.values.compactMap { mesmos in
+        mesmos.max { a, b in
+            ((a.backendId != nil ? 1 : 0), a.gastos.count) < ((b.backendId != nil ? 1 : 0), b.gastos.count)
+        }
+    }
+    .sorted { $0.diaCivil < $1.diaCivil }
+}
+
+/// Destino do "Lançar de novo": sempre um dia de data igual a hoje — nunca o
+/// primeiro dia da viagem por falta de hoje. Se a viagem do gasto não tem
+/// hoje, vale a mesma escolha do registro rápido (`RegistroApplePay.viagemEDia`).
+@MainActor
+enum LancarDeNovo {
+    static let avisoSemViagemHoje =
+        "Hoje não está em nenhuma viagem. Crie a viagem para lançar este gasto de novo."
+    static let avisoErroLeituraViagens =
+        "Não foi possível ler suas viagens agora. Tente de novo."
+
+    static func destino(gasto: GastosDia, ciclos: [CicloSoftex], hoje: Date,
+                        calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
+        let diaHoje = DiaCivil(instante: hoje, fuso: calendario.timeZone)
+        if let cicloDoGasto = gasto.dia?.ciclo,
+           cicloDoGasto.deletadoEm == nil,
+           let dia = diasValidos(cicloDoGasto).first(where: { $0.diaCivil == diaHoje }) {
+            return (cicloDoGasto, dia)
+        }
+        guard let userId = gasto.dia?.ciclo?.userId, !userId.isEmpty else { return nil }
+        return RegistroApplePay.viagemEDia(para: hoje, userId: userId, ciclos: ciclos,
+                                           calendario: calendario)
+    }
 }

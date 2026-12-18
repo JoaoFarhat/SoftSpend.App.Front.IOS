@@ -2,9 +2,9 @@ import Foundation
 
 /// Um dia da viagem, já com os valores derivados para as barras.
 nonisolated struct DiaResumo: Identifiable {
-    /// Início do dia no calendário usado no cálculo.
-    let id: Date
-    let data: Date
+    /// A data de calendário do dia (`docs/fuso-horario.md`).
+    let id: DiaCivil
+    let data: DiaCivil
     let gasto: Decimal
     let diaria: Decimal
     let ehHoje: Bool
@@ -29,11 +29,94 @@ nonisolated enum EstadoViagem: Equatable {
     case encerrada
 }
 
-/// Intervalo (início de dia) do primeiro ao último dia do ciclo.
-private nonisolated func intervalo(_ ciclo: CicloSoftex, _ cal: Calendar) -> (ini: Date, fim: Date)? {
-    let datas = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }.map { cal.startOfDay(for: $0.data) }
+/// Primeira e última data de calendário dos dias vivos do ciclo. Não depende
+/// de fuso: o dia é data pura (`docs/fuso-horario.md`).
+private nonisolated func intervalo(_ ciclo: CicloSoftex) -> (ini: DiaCivil, fim: DiaCivil)? {
+    let datas = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }.map(\.diaCivil)
     guard let ini = datas.min(), let fim = datas.max() else { return nil }
     return (ini, fim)
+}
+
+/// Os dias de `ini` a `fim` com o gasto de cada um, e o estado da viagem em
+/// relação a `hoje`. Conta comum aos dois `init` do `ResumoViagem`.
+private nonisolated func diasEEstado(ini: DiaCivil, fim: DiaCivil, hoje: DiaCivil, diaria: Decimal,
+                                     gastoDoDia: (DiaCivil) -> Decimal) -> ([DiaResumo], EstadoViagem) {
+    let lista = ini.ate(fim).map { dia in
+        DiaResumo(id: dia, data: dia, gasto: gastoDoDia(dia), diaria: diaria,
+                  ehHoje: dia == hoje, futuro: dia > hoje)
+    }
+    let estado: EstadoViagem
+    if hoje < ini {
+        estado = .antes(diasFaltando: hoje.dias(ate: ini))
+    } else if hoje > fim {
+        estado = .encerrada
+    } else {
+        estado = .durante(dia: ini.dias(ate: hoje) + 1, de: lista.count)
+    }
+    return (lista, estado)
+}
+
+/// O saldo previsto no fim da viagem, já arredondado para o real inteiro
+/// (`.plain`); `nil` fora das regras: sem dias, hoje fora do intervalo,
+/// primeiro dia ou total não positivo.
+///
+/// A média é a dos dias fechados (antes de hoje; ausente vale zero). Hoje e os
+/// dias que faltam entram pelo maior entre essa média e o que já está lançado
+/// neles. Os dias são contínuos do primeiro ao último.
+nonisolated func previsaoDoFim(dias: [(DiaCivil, Decimal)], total: Decimal, hoje: DiaCivil) -> Decimal? {
+    guard total > 0 else { return nil }
+
+    var porDia: [DiaCivil: Decimal] = [:]
+    for (data, gasto) in dias { porDia[data, default: 0] += gasto }
+
+    guard let primeiro = porDia.keys.min(), let ultimo = porDia.keys.max(),
+          hoje > primeiro, hoje <= ultimo else { return nil }
+
+    let diasFechados = primeiro.dias(ate: hoje)
+    var gastoFechado = Decimal(0)
+    var cursor = primeiro
+    for _ in 0..<diasFechados {
+        gastoFechado += porDia[cursor] ?? 0
+        cursor = cursor.somando(dias: 1)
+    }
+
+    // A conta exata evita arredondar a média antes do saldo final: x > média
+    // equivale a x * diasFechados > gastoFechado, e o denominador entra só na
+    // divisão já arredondada para o real inteiro.
+    var gastoAcimaDaMedia = Decimal(0)
+    var diasPelaMedia = 0
+    let fechadosDecimal = Decimal(diasFechados)
+    cursor = hoje
+    while cursor <= ultimo {
+        let gasto = porDia[cursor] ?? 0
+        if gasto * fechadosDecimal > gastoFechado {
+            gastoAcimaDaMedia += gasto
+        } else {
+            diasPelaMedia += 1
+        }
+        cursor = cursor.somando(dias: 1)
+    }
+
+    let saldoVezesDiasFechados = (total - gastoFechado - gastoAcimaDaMedia) * fechadosDecimal
+        - gastoFechado * Decimal(diasPelaMedia)
+    var bruto = saldoVezesDiasFechados / fechadosDecimal
+    var inteiro = Decimal()
+    NSDecimalRound(&inteiro, &bruto, 0, .plain)
+    return inteiro
+}
+
+/// A frase da previsão no Início: sobra, falta ou o total certinho.
+nonisolated func frasePrevisao(_ saldo: Decimal) -> String {
+    var bruto = saldo
+    var inteiro = Decimal()
+    NSDecimalRound(&inteiro, &bruto, 0, .plain)
+    if inteiro > 0 {
+        return "No ritmo atual, você termina com \(formatarBRLCurto(inteiro)) sobrando."
+    }
+    if inteiro < 0 {
+        return "No ritmo atual, você passa \(formatarBRLCurto(-inteiro)) do total."
+    }
+    return "No ritmo atual, você gasta o total certinho."
 }
 
 nonisolated struct ResumoViagem {
@@ -42,6 +125,8 @@ nonisolated struct ResumoViagem {
     let diaria: Decimal
     let total: Decimal
     let gastoTotal: Decimal
+    /// Saldo previsto no fim pela `previsaoDoFim`; `nil` fora das regras dela.
+    let saldoPrevisto: Decimal?
     let gastoHoje: Decimal
     /// IDs dos gastos vivos sem comprovante. As telas só precisam da contagem;
     /// guardar o ID em vez do `@Model` deixa o resumo pronto para virar valor.
@@ -50,51 +135,34 @@ nonisolated struct ResumoViagem {
 
     var livreHoje: Decimal { diaria - gastoHoje }
 
-    init(ciclo: CicloSoftex?, hoje: Date, calendario: Calendar = .current) {
-        guard let ciclo, let (ini, fim) = intervalo(ciclo, calendario) else {
+    /// `hoje` é o instante de agora; o `calendario` (o fuso de quem chama,
+    /// sem padrão) só serve para achar a data de hoje. Os dias da viagem são
+    /// datas de calendário e não passam por fuso nenhum.
+    init(ciclo: CicloSoftex?, hoje: Date, calendario: Calendar) {
+        guard let ciclo, let (ini, fim) = intervalo(ciclo) else {
             estado = .semViagem; dias = []; diaria = 0; total = 0
-            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            gastoTotal = 0; saldoPrevisto = nil; gastoHoje = 0; semComprovante = []; diasEstourados = 0
             return
         }
-        let hojeInicio = calendario.startOfDay(for: hoje)
+        let hojeDia = DiaCivil(instante: hoje, fuso: calendario.timeZone)
         let diariaCiclo = ciclo.diaria
 
         // Gastos válidos agrupados pelo dia do DiaSoftex a que pertencem.
-        var porDia: [Date: [GastosDia]] = [:]
+        var porDia: [DiaCivil: [GastosDia]] = [:]
         for dia in ciclo.dias ?? [] where dia.deletadoEm == nil {
             let validos = dia.gastos.filter { $0.deletadoEm == nil }
-            porDia[calendario.startOfDay(for: dia.data), default: []] += validos
+            porDia[dia.diaCivil, default: []] += validos
         }
 
-        var lista: [DiaResumo] = []
-        var cursor = ini
-        while cursor <= fim {
-            let gastos = porDia[cursor] ?? []
-            lista.append(DiaResumo(
-                id: cursor, data: cursor,
-                gasto: gastos.reduce(0) { $0 + $1.valor },
-                diaria: diariaCiclo,
-                ehHoje: cursor == hojeInicio,
-                futuro: cursor > hojeInicio
-            ))
-            guard let prox = calendario.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = calendario.startOfDay(for: prox)
+        let (lista, estadoCalculado) = diasEEstado(ini: ini, fim: fim, hoje: hojeDia, diaria: diariaCiclo) { dia in
+            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in soma + gasto.valor }
         }
-
-        if hojeInicio < ini {
-            let faltam = calendario.dateComponents([.day], from: hojeInicio, to: ini).day ?? 0
-            estado = .antes(diasFaltando: faltam)
-        } else if hojeInicio > fim {
-            estado = .encerrada
-        } else {
-            let n = calendario.dateComponents([.day], from: ini, to: hojeInicio).day ?? 0
-            estado = .durante(dia: n + 1, de: lista.count)
-        }
-
+        estado = estadoCalculado
         dias = lista
         diaria = diariaCiclo
         total = ciclo.valor_total
         gastoTotal = lista.reduce(0) { $0 + $1.gasto }
+        saldoPrevisto = previsaoDoFim(dias: lista.map { ($0.data, $0.gasto) }, total: ciclo.valor_total, hoje: hojeDia)
         gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
         diasEstourados = lista.filter(\.estourou).count
         // Mesma regra de Todos os gastos e Fechar viagem (remoção pendente conta).
@@ -106,54 +174,34 @@ nonisolated struct ResumoViagem {
     /// O mesmo resumo montado do valor imutável do observador. Nenhuma linha
     /// aqui toca no SwiftData: é o cálculo barato que a tela pode repetir quando
     /// o relógio muda, sem reabrir os relacionamentos da viagem.
-    init(observada viagem: ViagemObservada?, hoje: Date, calendario: Calendar = .current) {
+    init(observada viagem: ViagemObservada?, hoje: Date, calendario: Calendar) {
         guard let viagem, !viagem.dias.isEmpty else {
             estado = .semViagem; dias = []; diaria = 0; total = 0
-            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            gastoTotal = 0; saldoPrevisto = nil; gastoHoje = 0; semComprovante = []; diasEstourados = 0
             return
         }
-        let datas = viagem.dias.map { calendario.startOfDay(for: $0.data) }
+        let datas = viagem.dias.map(\.data)
         guard let ini = datas.min(), let fim = datas.max() else {
             estado = .semViagem; dias = []; diaria = 0; total = 0
-            gastoTotal = 0; gastoHoje = 0; semComprovante = []; diasEstourados = 0
+            gastoTotal = 0; saldoPrevisto = nil; gastoHoje = 0; semComprovante = []; diasEstourados = 0
             return
         }
 
-        let hojeInicio = calendario.startOfDay(for: hoje)
-        var porDia: [Date: [GastoObservado]] = [:]
+        let hojeDia = DiaCivil(instante: hoje, fuso: calendario.timeZone)
+        var porDia: [DiaCivil: [GastoObservado]] = [:]
         for dia in viagem.dias {
-            porDia[calendario.startOfDay(for: dia.data), default: []] += dia.gastos
+            porDia[dia.data, default: []] += dia.gastos
         }
 
-        var lista: [DiaResumo] = []
-        var cursor = ini
-        while cursor <= fim {
-            let gastos = porDia[cursor] ?? []
-            lista.append(DiaResumo(
-                id: cursor, data: cursor,
-                gasto: gastos.reduce(0) { $0 + $1.valor },
-                diaria: viagem.diaria,
-                ehHoje: cursor == hojeInicio,
-                futuro: cursor > hojeInicio
-            ))
-            guard let prox = calendario.date(byAdding: .day, value: 1, to: cursor) else { break }
-            cursor = calendario.startOfDay(for: prox)
+        let (lista, estadoCalculado) = diasEEstado(ini: ini, fim: fim, hoje: hojeDia, diaria: viagem.diaria) { dia in
+            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in soma + gasto.valor }
         }
-
-        if hojeInicio < ini {
-            let faltam = calendario.dateComponents([.day], from: hojeInicio, to: ini).day ?? 0
-            estado = .antes(diasFaltando: faltam)
-        } else if hojeInicio > fim {
-            estado = .encerrada
-        } else {
-            let n = calendario.dateComponents([.day], from: ini, to: hojeInicio).day ?? 0
-            estado = .durante(dia: n + 1, de: lista.count)
-        }
-
+        estado = estadoCalculado
         dias = lista
         diaria = viagem.diaria
         total = viagem.valorTotal
         gastoTotal = lista.reduce(0) { $0 + $1.gasto }
+        saldoPrevisto = previsaoDoFim(dias: lista.map { ($0.data, $0.gasto) }, total: viagem.valorTotal, hoje: hojeDia)
         gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
         diasEstourados = lista.filter(\.estourou).count
         semComprovante = viagem.dias.flatMap(\.gastos)
@@ -163,17 +211,19 @@ nonisolated struct ResumoViagem {
 }
 
 /// Primeiro e último dia da viagem: pelos dias do ciclo; sem dias carregados,
-/// pelo `periodo` ("dd/MM - dd/MM"), no ano em que o ciclo foi criado.
-nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar = .current) -> (ini: Date, fim: Date)? {
-    if let dias = intervalo(ciclo, calendario) { return dias }
+/// pelo `periodo` ("dd/MM - dd/MM"), no ano em que o ciclo foi criado. O
+/// `calendario` (fuso de quem chama, sem padrão) só lê o ano do `criadoEm`,
+/// que é um instante; os dias não passam por fuso.
+nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar) -> (ini: DiaCivil, fim: DiaCivil)? {
+    if let dias = intervalo(ciclo) { return dias }
 
     let partes = ciclo.periodo.components(separatedBy: "-").map { $0.trimmingCharacters(in: .whitespaces) }
     guard partes.count == 2 else { return nil }
-    let ano = calendario.component(.year, from: ciclo.criadoEm)
-    func data(_ texto: String, ano: Int) -> Date? {
+    let ano = DiaCivil(instante: ciclo.criadoEm, fuso: calendario.timeZone).ano
+    func data(_ texto: String, ano: Int) -> DiaCivil? {
         let p = texto.split(separator: "/").compactMap { Int($0) }
         guard p.count == 2 else { return nil }
-        return calendario.date(from: DateComponents(year: ano, month: p[1], day: p[0]))
+        return DiaCivil(ano: ano, mes: p[1], dia: p[0])
     }
     guard let ini = data(partes[0], ano: ano), var fim = data(partes[1], ano: ano) else { return nil }
     if fim < ini, let virada = data(partes[1], ano: ano + 1) { fim = virada }
@@ -184,8 +234,8 @@ nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar = .c
 /// começou primeiro, para a viagem em andamento não perder o lugar para uma
 /// criada depois); senão o próximo futuro; senão o último encerrado.
 /// Ciclo ainda sem dias locais (instalação nova) conta pelo `periodo`.
-nonisolated func cicloDoInicio(_ ciclos: [CicloSoftex], hoje: Date, calendario: Calendar = .current) -> CicloSoftex? {
-    let h = calendario.startOfDay(for: hoje)
+nonisolated func cicloDoInicio(_ ciclos: [CicloSoftex], hoje: Date, calendario: Calendar) -> CicloSoftex? {
+    let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
     let comIntervalo = ciclos.compactMap { c in intervaloViagem(c, calendario: calendario).map { (c, $0.ini, $0.fim) } }
 
     if let atual = comIntervalo.filter({ $0.1 <= h && h <= $0.2 })
@@ -199,7 +249,7 @@ nonisolated func cicloDoInicio(_ ciclos: [CicloSoftex], hoje: Date, calendario: 
 }
 
 /// Ordem da sobreposição: primeiro dia mais antigo; no empate, a criada antes.
-nonisolated func comecouAntes(_ a: CicloSoftex, _ iniA: Date, que b: CicloSoftex, _ iniB: Date) -> Bool {
+nonisolated func comecouAntes(_ a: CicloSoftex, _ iniA: DiaCivil, que b: CicloSoftex, _ iniB: DiaCivil) -> Bool {
     iniA != iniB ? iniA < iniB : a.criadoEm < b.criadoEm
 }
 

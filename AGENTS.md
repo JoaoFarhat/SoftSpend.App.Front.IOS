@@ -37,16 +37,20 @@ O app usa **SwiftData** como banco local (`CicloSoftex`, `DiaSoftex`, `GastosDia
 Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
-  `SoftSpendSchemaV2` (2.0.0) e `SoftSpendMigrationPlan` (`schemas = [V1, V2]`,
-  um stage `.lightweight` V1 → V2), todos `nonisolated`. O `BancoLocal` abre
-  com o V2.
-- O V1 está **congelado** em 7 classes aninhadas (só propriedades armazenadas,
-  nome de entidade curto, igual ao do banco). Não mexer nelas.
-- O V2 aponta para as classes vivas e acrescenta a moeda:
-  `CicloSoftex.moeda` (`"BRL"`) e `GastosDia.moedaOriginal`/`valorOriginal`/
-  `cotacao` (opcionais). **Qualquer mudança em um `@Model` exige, antes,
-  congelar o V2** em cópias aninhadas e criar o V3 (seção 5 da spec).
-  Testes em `SoftSpendTests/MigracaoV2Tests.swift`.
+  `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0) e
+  `SoftSpendMigrationPlan` (`schemas = [V1, V2, V3]`, stages `.lightweight`
+  V1 → V2 e V2 → V3), todos `nonisolated`. O `BancoLocal` abre com o V3.
+- O V1 e o V2 estão **congelados** em 7 classes aninhadas cada (só
+  propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
+  mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
+  `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`).
+- O V3 aponta para as classes vivas e acrescenta `DiaSoftex.dataLocal`
+  (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem" abaixo). Logo depois de
+  abrir, `BancoLocal.migrarDias` → `DiaSoftex.preencherDataLocal` preenche os
+  dias antigos (idempotente, não mexe em `syncStatus`). **Qualquer mudança em
+  um `@Model` exige, antes, congelar o V3** em cópias aninhadas e criar o V4
+  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift` e
+  `MigracaoV3Tests.swift`.
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -55,6 +59,18 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
   novo é criado. Nunca `removeItem` — a única exceção é a exclusão de conta
   confirmada, que apaga todas as `softspend-backup-*` (ver "Exclusão de
   conta" abaixo). Abertura normal não loga "backup" nem "quarentena".
+- **Exclusão de conta apaga as quarentenas** (`ApagarDadosLocais.apagar`):
+  além dos dados do `userId`, saem **todas** as pastas `softspend-backup-*`
+  (`BancoLocal.apagarBackups`) e todas as `.corrompido-*` da fila e dos
+  cartões (`QuarentenaArquivo.apagarTodas`, depois do `removerTodos`, que
+  pode criar mais uma). Não dá para separar por usuário. Cada etapa roda
+  mesmo se outra falhar; dentro de cada etapa de quarentena, uma cópia ou
+  backup que não sai não impede os próximos — todas são tentadas e o primeiro
+  erro delas é lançado ao terminar a etapa. Qualquer falha (inclusive
+  leitura/gravação da fila ou dos cartões, e sobra no banco depois do `save`)
+  vira `FalhaNaLimpeza` com as `etapas`; o marcador de limpeza pendente fica
+  e a próxima abertura tenta de novo. Testes em
+  `SoftSpendTests/ApagarDadosLocaisTests.swift`.
 - **Exceção à quarentena — falta de espaço no iPhone**: se o erro for
   `NSCocoaErrorDomain` 640 (`NSFileWriteOutOfSpaceError`),
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
@@ -280,21 +296,47 @@ resposta recebe `marcarFalha` sozinho ("Falha ao sincronizar dia"). 404
 descarta os dias do lote; 429 marca o lote aguardando o limite e para o sync.
 Testes em `SoftSpendTests/DiasEmLoteTests.swift`.
 
-**Data do dia (`data_local`, spec `docs/data-do-dia.md`)**: o dia da viagem é
-uma data de calendário, não o instante. `DiaLoteRequest.dataLocal` sai dos
-componentes `ano/mês/dia` de `dia.data` no `Calendar.current` do aparelho
-(`DiaDoCalendario.texto`, em `Services/DiaDoCalendario.swift`), e o servidor a
-grava em `dias.data_dia` (lê-la em UTC errava um dia em todo fuso a leste de
-Greenwich). Na resposta, `DiaSoftexResponse.dataLocal` (opcional — servidor
-antigo não devolve) reconstrói `DiaSoftex.data` como o início daquele dia no
-fuso do aparelho (`DiaDoCalendario.inicioDoDia`), então dois aparelhos em
-fusos diferentes concordam sobre qual é o dia. No `enviarDiasEmLote`, a data
-da resposta só substitui a local se o usuário não a mexeu durante o envio
-(`atual.data == envio.foto.data`); quando difere, a foto marca mudança e a
-passada seguinte converge. O `calendario` entra por parâmetro no helper e no
-`init(from:)` para os testes não dependerem do fuso do CI. Sem `@Model`
-alterado — o `Date` do `DiaSoftex` continua, sem V2 do `SoftSpendSchemaV1`.
-Testes em `SoftSpendTests/DiaDoCalendarioTests.swift`.
+**Dia da viagem (spec `docs/fuso-horario.md`, igual ao Android)**: o dia é
+uma data de calendário pura em todo o app — `DiaCivil`
+(`Compartilhado/DiaCivil.swift`), nunca um instante.
+
+- Banco: `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, `SoftSpendSchemaV3`), lido e
+  gravado pelo `@Transient diaCivil`. A coluna antiga `data` é `private` e só
+  a migração a lê. Ordenar por `SortDescriptor(\.dataLocal)`.
+- Fuso só para converter instante (agora, hora do gasto, `criadoEm`,
+  `recebidaEm`, `DatePicker`): `DiaCivil(instante:fuso:)`. **Nenhuma função de
+  domínio tem fuso padrão**: `ResumoViagem`, `cicloDoInicio`,
+  `intervaloViagem`, `viagemDoInicio`, `gruposViagens`, `PainelHoje.situacao`,
+  `PainelHojeApp`, `RegistroApplePay.registrar`/`viagemEDia`,
+  `AvisoDiaria.verificar`, `ComparacaoViagens.comparar`, `FormularioViagem`,
+  `horaCurta`, `diaPorExtenso(Date)`, `dataCurta(Date)` pedem o
+  `calendario`/`fuso`. As telas passam `DiaDoCalendario.calendarioDoAparelho()`
+  / `fusoDoAparelho()` (`Services/DiaDoCalendario.swift`), lido na hora e
+  nunca guardado.
+- Fio: `DiaLoteRequest(clientId:dia:)` manda `data_local` e `data` =
+  `…T00:00:00Z` da mesma data. Resposta: `DiaSoftexResponse.diaCivil` usa
+  `data_local`; sem ele (servidor antigo), `DiaCivil.doInstanteDoServidor`
+  (hora UTC ≥ 11 → dia seguinte). No `enviarDiasEmLote`, a foto (`FotoDia.dia`)
+  compara datas de calendário: outra meia-noite do mesmo dia não é mudança.
+- Criar/editar viagem recebe datas de calendário
+  (`createNewCiclo(inicio:fim:…)`, `createAllDiasLoteRequest(de:ate:)`); o
+  `editCiclo` compara `diaCivil`, então trocar de fuso não apaga dia nem gasto.
+- Datas da fatura (`CompraLida.data`, `fechamento`, `vencimento`) continuam
+  `Date` (início do dia no fuso do aparelho, por causa do `DatePicker`), mas o
+  texto `"yyyy-MM-dd"` passa pelo `DiaCivil` (`DiaFatura.data(de:fuso:)`/
+  `texto(de:fuso:)`): uma regra só, gregoriana. A data impressa no comprovante
+  (`InterpretadorComprovante.encontrarData`) também é conferida no gregoriano.
+- `DiaCivil.inicio(no:)` parte do meio-dia: no dia sem meia-noite (horário de
+  verão começando à 00:00) o dia começa à 01:00.
+- Testes em `SoftSpendTests/DiaDoCalendarioTests.swift`, `MigracaoV3Tests.swift`
+  e `CalendarioGregorianoTests.swift`. A paridade com o Android é conferida em
+  `VetoresFusoHorarioTests.swift`, que lê
+  `Fixtures/FusoHorario/vetores-fuso-horario.json` — cópia fiel da tabela da
+  §6 do `docs/fuso-horario.md` do Android (mudou lá, muda aqui). Nos testes,
+  `SoftSpendTests/DiaDeTeste.swift` tem ajudantes `DiaSoftex(data:saldo:)`/
+  `DiaLoteRequest(clientId:data:)`/`createNewCiclo(startDate:…)` que convertem
+  com o fuso do aparelho de teste (só testes; teste com calendário de fuso
+  fixo usa `DiaSoftex(data:fuso:saldo:)`).
 
 **Backoff exponencial com sorteio**: base 60 s, teto 3600 s (1 h) aplicado
 depois do acréscimo. `marcarFalha` incrementa `tentativas`, sorteia `s` entre
@@ -476,10 +518,17 @@ nota por `GastosDia.lerComprovante(crypto:)`. Ordem dos ramos de
 5. bytes que a chave atual não abre: `erroNotaNaoAbre` + `marcarFalha`.
 
 O `DetalheGastoView` separa do mesmo jeito: com `keyNotAvailable` não mostra
-"não abre" nem "Descartar nota". Testes em `SoftSpendTests/ChaveInacessivelTests.swift`
-(espera, desbloqueio e a remoção com bytes guardados e a chave fora) e
-`ChaveIndisponivelSyncTests.swift` (gasto já enviado e chave inválida), com
-`ArmazemDeChaveFalso`.
+"não abre" nem "Descartar nota". A tela nunca decifra nem decodifica a nota no
+`body`: a leitura acontece uma vez por abertura em `.task(id: gasto.id)`, pelo
+`CarregadorComprovante` (actor fora do MainActor, com cache da abertura e sem
+cachear `keyNotAvailable`, que é passageiro), e o resultado fica em `@State`.
+O trabalho usa `GastosDia.lerComprovante(dadosCriptografados:crypto:)`, que
+recebe só os bytes cifrados em vez de atravessar actors com o `@Model`.
+Testes em `SoftSpendTests/ChaveInacessivelTests.swift`
+(espera, desbloqueio e a remoção com bytes guardados e a chave fora),
+`ChaveIndisponivelSyncTests.swift` (gasto já enviado e chave inválida) e
+`CarregadorComprovanteTests.swift` (uma decifragem em várias renderizações),
+com `ArmazemDeChaveFalso`.
 
 **Exclusão vinda do servidor (T5)**: no `CiclosViewModel`, com a lista completa
 de dias (`listaCompleta`), `removerSumidos` apaga gasto `.synced` com `backendId`
@@ -557,6 +606,56 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   reais e, menor, "€ 12,50 a 6,21".
 - Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
   `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
+
+### Comparar viagens e sugestão de diária
+
+`Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas
+e com gasto vivo (máx. 10, da que terminou por último; desempate pelo
+`cicloId`). `sugestaoDiaria` é a mediana da média por dia das até 5 mais
+recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens. Antes da
+conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a viagem
+encerrada cuja soma dos gastos vivos no aparelho não bate com o `gasto_total`
+gravado — a leitura está incompleta e distorceria a média. A soma é a
+mesma do `ResumoViagem` (gastos não apagados de dias não apagados); gasto
+local ainda não enviado já entrou no `gasto_total`, então não vira
+divergência. A tela "Comparar viagens" usa esta mesma função.
+
+- Rota `.compararViagens` em `SubViews/Rota.swift`, montada no
+  `DestinoRota` do `MainView`. O botão "Comparar" fica no topo de
+  `ViagensView`. A ação é de assinante: o toque passa por `exigirAcesso()` e a rota também
+  é barrada em `permiteAbrir` — sem acesso a tela não abre e os planos abrem.
+- `Scenes/CompararViagensView.swift` usa Swift Charts: uma barra empilhada
+  por viagem (máximo 10, da mais recente), segmentos por categoria nas cores
+  `cat-*`, rolagem horizontal, tabela com dias/total/média/dias acima e toque
+  na barra ou na linha destacando a viagem (as outras a 40%). A frase única
+  do VoiceOver (`descricaoAcessivel`) tem total e média; o gráfico fica
+  escondido da acessibilidade para não ler segmento por segmento.
+- A leitura é só local e acontece no `.task` da tela com
+  `CiclosLocais.vivosOuErro` — nunca no `body` e nunca `allCiclos` (que é
+  paginado). Erro do banco vira a mensagem "Não foi possível ler suas
+  viagens agora. Tente de novo." com retry, não uma lista vazia.
+- O modelo testável está em `ViewModels/ComparacaoViagensViewModel.swift`.
+  `ModeloComparacaoViagens.montar` aplica a regra de gastos completos acima
+  antes de `ComparacaoViagens.comparar` e mostra a contagem das viagens que
+  ficaram de fora no topo.
+- As porcentagens por categoria usam maior resto em inteiros
+  (`ModeloComparacaoViagens.porcentagens`) e somam 100; o desempate é
+  determinístico. Estado vazio: "Compare suas viagens" + "Encerre pelo
+  menos 2 viagens com gastos para ver uma ao lado da outra." + "Ver viagens".
+- Testes da tela em `SoftSpendTests/ComparacaoViagensTelaTests.swift`; o
+  bloqueio entra em `BloqueiosAssinaturaTests.swift`.
+
+Na Nova viagem (só criar), `ViewModels/SugestaoDiariaNovaViagem.swift` guarda
+o estado da linha "Nas suas últimas viagens: R$ 175 por dia" + "Usar",
+calculada uma vez no `.task` do `NewCicloView` com `CiclosLocais.vivosOuErro`
+(sem recair no `vivos`, que engole erro). Erro de leitura ou menos de 2
+viagens só escondem a linha. Ela também some com a diária preenchida e, depois
+do "Usar", não volta. Nada é preenchido sozinho; "Usar" passa pela
+`editarDiaria` (por isso mudar as datas refaz o total) e nunca sobrescreve
+diária digitada. O botão tem alvo de 44 pt
+(`SugestaoDiariaNovaViagem.alvoToqueBotaoUsar`). Testes em
+`SoftSpendTests/SugestaoDiariaNovaViagemTests.swift`.
+
 
 ### ComprovanteCrypto
 
@@ -676,8 +775,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   compila também no widget): resumo `Codable` gravado no `UserDefaults` do
   App Group `group.br.com.softspend.app` (chave `painelHoje`) — o banco
   SwiftData fica fora do grupo, por isso o resumo vai por defaults.
-  `gravar` devolve `true` só na mudança; `situacao(em:)` acha hoje pelo
-  texto `"yyyy-MM-dd"` gregoriano no fuso do aparelho.
+  `gravar` devolve `true` só na mudança; `situacao(em:calendario:)` acha hoje
+  pela data em que o instante cai no fuso do `calendario` (sem padrão;
+  `DiaCivil`, que também compila no widget).
 - `Services/PainelHojeApp.swift` (só app): `montar` usa `cicloDoInicio` +
   `ResumoViagem`; `atualizar` grava (ou apaga, sem viagem) e chama
   `WidgetCenter.reloadTimelines(ofKind: "SoftSpendHoje")` só na mudança.
@@ -815,15 +915,15 @@ libera recurso.
 
 ### Bloqueios da assinatura (I2b, §3.5)
 
-Quatro ações pedem acesso: nova viagem, ler comprovante com IA, exportar e
-importar fatura. Ver/editar gastos, lançar manual, editar viagem, sair e
-excluir a conta ficam livres.
+Cinco ações pedem acesso: nova viagem, comparar viagens, ler comprovante com
+IA, exportar e importar fatura. Ver/editar gastos, lançar manual, editar
+viagem, sair e excluir a conta ficam livres.
 
 - A porta é `AssinaturaViewModel.exigirAcesso()`: `false` só com
   `tem_acesso == false` conhecido — abre os planos (`planosAbertos`) e a ação
   não roda. Estado desconhecido (sem internet, rota ainda fora) deixa passar:
   quem decide no envio é o servidor. `permiteAbrir(_ rota:)` aplica isso a
-  `.novaViagem` no `MainView.abrir`; `tratarErroDeAcesso(_)` reconhece o 403
+  `.novaViagem` e `.compararViagens` no `MainView.abrir`; `tratarErroDeAcesso(_)` reconhece o 403
   `subscription_required` direto (`APIError.assinaturaNecessaria`) e abre os
   planos em vez de "Erro no servidor" — sem logout nem retry de token.
 - Cada gatilho recebe o `AssinaturaViewModel` por parâmetro (padrão

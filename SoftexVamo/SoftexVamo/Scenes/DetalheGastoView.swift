@@ -10,9 +10,11 @@ struct DetalheGastoView: View {
 
     @EnvironmentObject private var viewModel: CiclosViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @Query private var gastos: [GastosDia]
 
     @State private var editando: RascunhoGasto?
+    @State private var copiando: CopiaDeGasto?
     @State private var ampliada = false
     @State private var confirmandoApagar = false
     @State private var confirmandoDescarte = false
@@ -20,6 +22,9 @@ struct DetalheGastoView: View {
     @State private var apagando = false
     /// Falha ao apagar ou anexar. A tela não tem o alerta do ErrorManager, então avisa aqui.
     @State private var erro: String?
+    /// Leitura da nota feita uma vez em segundo plano; `nil` enquanto não chegou.
+    @State private var leituraDaNota: LeituraComprovanteLocal?
+    @State private var carregadorDaNota = CarregadorComprovante()
 
     init(gastoId: UUID, hoje: Date = .now) {
         self.gastoId = gastoId
@@ -48,26 +53,21 @@ struct DetalheGastoView: View {
         // guardados que a chave atual não abre (cifrados por outra chave ou
         // corrompidos; `lerComprovante` devolve `nil`) ou chave inválida: não
         // há foto para mostrar nem bytes para enviar — a saída é descartar.
-        let dadosNota: Data?
-        let chaveIndisponivel: Bool
-        do {
-            dadosNota = try gasto.lerComprovante()
-            chaveIndisponivel = false
-        } catch ComprovanteCryptoError.keyNotAvailable {
-            dadosNota = nil
-            chaveIndisponivel = true
-        } catch {
-            dadosNota = nil
-            chaveIndisponivel = false
-        }
-        let imagemLocal = dadosNota.flatMap(UIImage.init(data:))
+        // A leitura em si já veio pronta do `CarregadorComprovante`; repetir aqui
+        // faria AES-GCM e a decodificação do JPEG na thread principal a cada render.
+        let imagemLocal = leituraDaNota?.imagem
         // Remoção feita offline (pendente de sync) não conta como anexado.
         let temComprovante = temComprovanteValido(gasto)
-        let notaIlegivel = gasto.comprovanteDataCriptografado != nil && dadosNota == nil && !chaveIndisponivel
+        let carregandoNota = leituraDaNota == nil && gasto.comprovanteDataCriptografado != nil
+        let notaIlegivel = gasto.comprovanteDataCriptografado != nil && leituraDaNota?.situacao == .ilegivel
+        let idDoGasto = gasto.id
+        let dadosCriptografados = gasto.comprovanteDataCriptografado
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if notaIlegivel {
+                if carregandoNota {
+                    carregandoFoto
+                } else if notaIlegivel {
                     notaIlegivelView
                 } else if temComprovante {
                     foto(gasto, imagemLocal: imagemLocal)
@@ -97,19 +97,29 @@ struct DetalheGastoView: View {
                 lista(gasto, temComprovante: temComprovante, notaIlegivel: notaIlegivel)
                     .padding(.top, Espaco.g)
 
+                Button("Lançar de novo") { lancarDeNovo(gasto) }
+                    .font(.body)
+                    .foregroundStyle(Tema.marcaTexto)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.top, Espaco.g)
+                    .disabled(apagando)
+
                 Button("Apagar gasto", role: .destructive) { confirmandoApagar = true }
                     .font(.body)
                     .foregroundStyle(Tema.estouro)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.top, Espaco.g)
+                    .padding(.top, Espaco.p)
                     .disabled(apagando)
             }
             .padding(.bottom, Espaco.g)
             .larguraLegivel()
         }
+        .task(id: gasto.id) {
+            await carregarNota(gastoId: idDoGasto, dadosCriptografados: dadosCriptografados)
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Editar") { editando = RascunhoGasto(editando: gasto) }
+                Button("Editar") { editando = RascunhoGasto(editando: gasto, imagemComprovante: imagemLocal) }
                     .foregroundStyle(Tema.marcaTexto)
             }
         }
@@ -132,8 +142,24 @@ struct DetalheGastoView: View {
             ConfirmarGastoView(rascunho: rascunho, ciclo: ciclo, hoje: hoje,
                                rotuloVoltar: "Cancelar",
                                aoVoltar: { editando = nil },
-                               aoSalvar: { editando = nil })
+                               aoSalvar: {
+                                   editando = nil
+                                   if let leitura = leituraDepoisDaEdicao(rascunho) {
+                                       Task { await guardarLeituraDaNota(leitura, gastoId: gasto.id) }
+                                   }
+                               })
                 .environmentObject(viewModel)
+        }
+        .fullScreenCover(item: $copiando) { copia in
+            ConfirmarGastoView(rascunho: copia.rascunho, ciclo: copia.ciclo, hoje: hoje,
+                               rotuloVoltar: "Cancelar",
+                               aoVoltar: {
+                                   copia.rascunho.cancelarLeitura()
+                                   copiando = nil
+                               },
+                               aoSalvar: { copiando = nil })
+                .environmentObject(viewModel)
+                .onDisappear { copia.rascunho.cancelarLeitura() }
         }
         .alert("Não deu certo", isPresented: Binding(get: { erro != nil }, set: { if !$0 { erro = nil } })) {
             Button("OK", role: .cancel) {}
@@ -148,6 +174,29 @@ struct DetalheGastoView: View {
     // MARK: Foto
 
     @ScaledMetric(relativeTo: .body) private var alturaFoto: CGFloat = 230
+
+    private func carregarNota(gastoId: UUID, dadosCriptografados: Data?) async {
+        leituraDaNota = nil
+        let leitura = await carregadorDaNota.carregar(id: gastoId, dadosCriptografados: dadosCriptografados)
+        guard !Task.isCancelled else { return }
+        leituraDaNota = leitura
+    }
+
+    private func guardarLeituraDaNota(_ leitura: LeituraComprovanteLocal, gastoId: UUID) async {
+        await carregadorDaNota.guardar(leitura, id: gastoId)
+        leituraDaNota = leitura
+    }
+
+    private var carregandoFoto: some View {
+        Tema.superficie
+            .overlay { ProgressView() }
+            .frame(maxWidth: .infinity)
+            .frame(height: alturaFoto)
+            .clipShape(RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+            .padding(.horizontal, Espaco.g + 2)
+            .padding(.top, Espaco.p)
+            .accessibilityLabel("Abrindo nota")
+    }
 
     private func foto(_ gasto: GastosDia, imagemLocal: UIImage?) -> some View {
         let forma = RoundedRectangle(cornerRadius: Raio.lista, style: .continuous)
@@ -248,7 +297,9 @@ struct DetalheGastoView: View {
     // MARK: Lista
 
     private func lista(_ gasto: GastosDia, temComprovante: Bool, notaIlegivel: Bool) -> some View {
-        let data = gasto.dia.map { "\(dataCurta($0.data)), \(horaCurta(gasto.criadoEm))" } ?? horaCurta(gasto.criadoEm)
+        let fuso = DiaDoCalendario.fusoDoAparelho()
+        let data = gasto.dia.map { "\(dataCurta($0.diaCivil)), \(horaCurta(gasto.criadoEm, fuso: fuso))" }
+            ?? horaCurta(gasto.criadoEm, fuso: fuso)
         return VStack(spacing: 0) {
             linha("Data") {
                 Text(data).monospacedDigit().foregroundStyle(Tema.texto)
@@ -322,6 +373,46 @@ struct DetalheGastoView: View {
 
     // MARK: Ações
 
+    /// Abre o formulário de gasto novo preenchido a partir deste gasto. Nada
+    /// grava aqui: a cópia só existe se a pessoa salvar no formulário.
+    private func lancarDeNovo(_ gasto: GastosDia) {
+        guard let cicloDoGasto = gasto.dia?.ciclo else {
+            erro = LancarDeNovo.avisoSemViagemHoje
+            return
+        }
+        do {
+            // A lista paginada do ViewModel não basta: a viagem que contém
+            // hoje pode estar fora dela. A leitura é feita no banco local na
+            // hora do toque, como nas outras telas que escolhem viagem.
+            let ciclos = try CiclosLocais.vivosOuErro(userId: cicloDoGasto.userId, em: modelContext)
+            guard let destino = LancarDeNovo.destino(
+                gasto: gasto, ciclos: ciclos, hoje: hoje,
+                calendario: DiaDoCalendario.calendarioDoAparelho()
+            ) else {
+                erro = LancarDeNovo.avisoSemViagemHoje
+                return
+            }
+            copiando = CopiaDeGasto(
+                rascunho: RascunhoGasto(copiando: gasto, dia: destino.dia),
+                ciclo: destino.ciclo
+            )
+        } catch {
+            erro = LancarDeNovo.avisoErroLeituraViagens
+        }
+    }
+
+    /// Comprovante mexido na edição: troca tem os dados/imagem no rascunho;
+    /// remoção vira `semNota`. Sem mexer no comprovante, o cache continua valendo.
+    private func leituraDepoisDaEdicao(_ rascunho: RascunhoGasto) -> LeituraComprovanteLocal? {
+        if rascunho.dadosComprovante != nil {
+            return LeituraComprovanteLocal(situacao: .legivel, imagem: rascunho.imagem)
+        }
+        if rascunho.removerSalvo {
+            return LeituraComprovanteLocal(situacao: .semNota, imagem: nil)
+        }
+        return nil
+    }
+
     private func apagar(_ gasto: GastosDia, ciclo: CicloSoftex) {
         viewModel.garantirAtual(ciclo)
         let id = gasto.id
@@ -348,6 +439,10 @@ struct DetalheGastoView: View {
         Task {
             do {
                 try await viewModel.removerComprovante(gastoId: id)
+                await guardarLeituraDaNota(
+                    LeituraComprovanteLocal(situacao: .semNota, imagem: nil),
+                    gastoId: id
+                )
             } catch {
                 erro = "Não foi possível descartar a nota. Tente novamente."
             }
@@ -357,13 +452,22 @@ struct DetalheGastoView: View {
     private func anexar(_ resultado: ResultadoComprovante, gasto: GastosDia) {
         let dados: Data?
         let mime: String
+        let imagemAnexada: UIImage?
         switch resultado {
         case .foto(let imagem):
-            dados = NotaFiscal.codificar(imagem); mime = "image/jpeg"
+            dados = NotaFiscal.codificar(imagem)
+            mime = "image/jpeg"
+            imagemAnexada = imagem
         case .arquivo(let url):
             switch NotaFiscal.abrir(url) {
-            case .imagem(let imagem): dados = NotaFiscal.codificar(imagem); mime = "image/jpeg"
-            case .pdf(let pdf): dados = pdf; mime = "application/pdf"
+            case .imagem(let imagem):
+                dados = NotaFiscal.codificar(imagem)
+                mime = "image/jpeg"
+                imagemAnexada = imagem
+            case .pdf(let pdf):
+                dados = pdf
+                mime = "application/pdf"
+                imagemAnexada = nil
             case .erro(let mensagem):
                 erro = mensagem
                 return
@@ -379,6 +483,10 @@ struct DetalheGastoView: View {
         Task {
             do {
                 try await viewModel.anexarComprovante(gastoId: id, imageData: dados, mime: mime)
+                await guardarLeituraDaNota(
+                    LeituraComprovanteLocal(situacao: .legivel, imagem: imagemAnexada),
+                    gastoId: id
+                )
             } catch {
                 // ErroSemEspaco (sem espaço + sem internet) já traz a frase
                 // exata do motivo; os outros erros seguem com o texto de hoje.
@@ -388,6 +496,14 @@ struct DetalheGastoView: View {
             }
         }
     }
+}
+
+/// A cópia aberta pelo "Lançar de novo": o rascunho novo e a viagem de hoje
+/// em que ele será salvo.
+private struct CopiaDeGasto: Identifiable {
+    let id = UUID()
+    let rascunho: RascunhoGasto
+    let ciclo: CicloSoftex
 }
 
 extension RascunhoGasto: Identifiable {

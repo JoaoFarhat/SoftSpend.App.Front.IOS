@@ -43,6 +43,7 @@ struct MainView: View {
     @StateObject private var syncManager = SyncManager.shared
     @ObservedObject private var authService = AuthService.shared
     @ObservedObject private var assinatura = AssinaturaViewModel.shared
+    @ObservedObject private var rede = NetworkMonitor.shared
 
     /// "Hoje" fixo (modo de demonstração, DEBUG). `nil` = data atual, que
     /// acompanha a virada do dia e a volta do app para o primeiro plano.
@@ -97,8 +98,9 @@ struct MainView: View {
                 if let texto = assinatura.textoFaixa {
                     faixaAssinatura(texto)
                 }
-                if syncManager.pendentesRestantes > 0 {
-                    avisoPendentes
+                if let texto = textoAvisoDeEnvio(semInternet: !rede.isConnected,
+                                                 pendentes: syncManager.pendentesRestantes) {
+                    avisoDeEnvio(texto)
                 }
 
                 Divider()
@@ -163,7 +165,8 @@ struct MainView: View {
             if fase == .background {
                 PainelHojeApp.atualizar(contexto: modelContext,
                                         userId: authService.currentUser?.id ?? "",
-                                        hoje: hoje)
+                                        hoje: hoje,
+                                        calendario: DiaDoCalendario.calendarioDoAparelho())
             }
             // Lembretes de fim do dia: refeitos ao voltar (gasto que entrou
             // pelo atalho com o app fechado, permissão mudada nos Ajustes,
@@ -208,13 +211,14 @@ struct MainView: View {
         .accessibilityHint("Abre os planos")
     }
 
-    /// "N alterações aguardando envio": faixa discreta sobre a barra de abas,
-    /// enquanto o sync ainda tem itens na fila.
-    private var avisoPendentes: some View {
+    /// Faixa discreta sobre a barra de abas: "Sem internet" (o app segue
+    /// funcionando com o que está no iPhone) e/ou "N alterações aguardando
+    /// envio" enquanto o sync ainda tem itens na fila (`textoAvisoDeEnvio`).
+    private func avisoDeEnvio(_ texto: String) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: "icloud.slash")
+            Image(systemName: rede.isConnected ? "icloud.slash" : "wifi.slash")
                 .accessibilityHidden(true)
-            Text(textoAlteracoesAguardando(syncManager.pendentesRestantes))
+            Text(texto)
         }
         .font(.caption)
         .foregroundStyle(Tema.textoFraco)
@@ -336,6 +340,8 @@ private struct DestinoRota: View {
         case .viagem(let id):
             // Os gastos da viagem aberta, sem trocar o ciclo do início.
             DetalheViagemView(cicloId: id, hoje: hoje)
+        case .compararViagens:
+            CompararViagensView(hoje: hoje)
         case .todosGastos(let filtro, let cicloId):
             // Sem viagem indicada, a do início (a que o usuário está vendo).
             TodosGastosView(cicloId: cicloId ?? viewModel.cicloInicioEm(hoje)?.id, filtro: filtro)
@@ -355,11 +361,14 @@ extension CiclosViewModel {
     /// `observarViagemDoInicio` do Android, uma alteração de gasto não faz a
     /// seleção reler os dias do histórico inteiro.
     func cicloInicioEm(_ hoje: Date) -> CicloSoftex? {
+        // O fuso do aparelho lido agora, a cada escolha: quem viaja e muda de
+        // fuso vê o "hoje" novo (`docs/fuso-horario.md` §3, item 3).
+        let calendario = DiaDoCalendario.calendarioDoAparelho()
         if viagensObservadasProntas {
-            guard let escolhida = viagemDoInicio(viagensObservadas, hoje: hoje) else { return nil }
-            return ciclo(id: escolhida.id) ?? cicloDoInicio(allCiclos, hoje: hoje)
+            guard let escolhida = viagemDoInicio(viagensObservadas, hoje: hoje, calendario: calendario) else { return nil }
+            return ciclo(id: escolhida.id) ?? cicloDoInicio(allCiclos, hoje: hoje, calendario: calendario)
         }
-        return cicloDoInicio(allCiclos, hoje: hoje)
+        return cicloDoInicio(allCiclos, hoje: hoje, calendario: calendario)
     }
 
     /// As ações de gasto do ViewModel trabalham sobre `atualCiclo`; antes de

@@ -2,10 +2,11 @@ import Foundation
 import UserNotifications
 import os
 
-/// "Segunda", "Terça", ..., sempre em português.
-nonisolated func diaDaSemana(_ data: Date, calendario: Calendar = .current) -> String {
+/// "Segunda", "Terça", ..., sempre em português. Data de calendário: não
+/// depende de fuso.
+nonisolated func diaDaSemana(_ dia: DiaCivil) -> String {
     let nomes = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"]
-    let indice = calendario.component(.weekday, from: data) - 1
+    let indice = dia.diaDaSemana - 1
     return nomes.indices.contains(indice) ? nomes[indice] : ""
 }
 
@@ -15,8 +16,9 @@ nonisolated func diaDaSemana(_ data: Date, calendario: Calendar = .current) -> S
 /// aparelho não dividem a chave — sem o `cicloId`, o aviso da segunda viagem do
 /// dia nunca sairia. O `cicloId` é opcional para os usos sem viagem (demo).
 enum AvisoDiaria: Equatable {
-    case oitentaPorCento(livre: Decimal, cicloId: UUID? = nil, data: Date)
-    case passou(valor: Decimal, cicloId: UUID? = nil, data: Date)
+    /// `data` é a data de calendário de hoje (`docs/fuso-horario.md`).
+    case oitentaPorCento(livre: Decimal, cicloId: UUID? = nil, data: DiaCivil)
+    case passou(valor: Decimal, cicloId: UUID? = nil, data: DiaCivil)
 
     /// Preferência "Avisos de diária" (Ajustes, Tarefa 9). Ausente = ligada.
     static let chaveAtivos = "avisosDiariaAtivos"
@@ -69,7 +71,7 @@ enum AvisoDiaria: Equatable {
     /// Avisos que o gasto de hoje pede e que ainda não foram dados hoje nesta
     /// viagem (`cicloId` entra na chave).
     /// Passar da diária também conta como ter chegado a 80% (as duas chaves são gravadas).
-    static func avaliar(gastoHoje: Decimal, diaria: Decimal, jaAvisados: Set<String>, cicloId: UUID, hoje: Date) -> [AvisoDiaria] {
+    static func avaliar(gastoHoje: Decimal, diaria: Decimal, jaAvisados: Set<String>, cicloId: UUID, hoje: DiaCivil) -> [AvisoDiaria] {
         guard diaria > 0 else { return [] }
         var avisos: [AvisoDiaria] = []
         let oitenta = AvisoDiaria.oitentaPorCento(livre: max(0, diaria - gastoHoje), cicloId: cicloId, data: hoje)
@@ -83,7 +85,7 @@ enum AvisoDiaria: Equatable {
         return avisos
     }
 
-    var data: Date {
+    var data: DiaCivil {
         switch self {
         case .oitentaPorCento(_, _, let data), .passou(_, _, let data): return data
         }
@@ -95,23 +97,12 @@ enum AvisoDiaria: Equatable {
         }
     }
 
-    /// "yyyy-MM-dd" no calendário gregoriano e no fuso atual, qualquer que seja
-    /// o calendário ou o idioma do aparelho (budista, árabe...).
-    private static let formatoChave: DateFormatter = {
-        let f = DateFormatter()
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = .autoupdatingCurrent
-        f.calendar = cal
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .autoupdatingCurrent
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
     /// "80-<id>-yyyy-MM-dd" / "passou-<id>-yyyy-MM-dd"; sem `cicloId`,
-    /// "80-yyyy-MM-dd" / "passou-yyyy-MM-dd" como antes.
+    /// "80-yyyy-MM-dd" / "passou-yyyy-MM-dd" como antes. A data é o texto
+    /// gregoriano da data de calendário, qualquer que seja o calendário ou o
+    /// idioma do aparelho (budista, árabe...).
     var chave: String {
-        let dia = Self.formatoChave.string(from: data)
+        let dia = data.texto
         let id = cicloId.map { "\($0.uuidString)-" } ?? ""
         switch self {
         case .oitentaPorCento: return "80-\(id)\(dia)"
@@ -173,17 +164,21 @@ enum AvisoDiaria: Equatable {
 
     /// Confere o dia de hoje do ciclo depois de salvar ou editar um gasto de hoje
     /// e agenda os avisos que faltam. Não faz nada com a preferência desligada.
+    /// `hoje` é o instante de agora; o `calendario` (fuso de quem chama, sem
+    /// padrão) acha a data de hoje.
     /// `podePedirPermissao == false` nunca abre o pedido do sistema (automação
     /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai e as
     /// chaves gravadas aqui são esquecidas para uma próxima verificação com tela.
     @MainActor
-    static func verificar(ciclo: CicloSoftex, hoje: Date, defaults: UserDefaults = .standard,
+    static func verificar(ciclo: CicloSoftex, hoje: Date, calendario: Calendar,
+                          defaults: UserDefaults = .standard,
                           podePedirPermissao: Bool = true) {
         guard ativos(em: defaults) else { return }
-        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje)
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
         guard case .durante = resumo.estado else { return }
         let avisos = avaliar(gastoHoje: resumo.gastoHoje, diaria: resumo.diaria,
-                             jaAvisados: avisados(em: defaults), cicloId: ciclo.id, hoje: hoje)
+                             jaAvisados: avisados(em: defaults), cicloId: ciclo.id,
+                             hoje: DiaCivil(instante: hoje, fuso: calendario.timeZone))
         guard !avisos.isEmpty else { return }
         let chavesRegistradas = Set(avisos.map(\.chave))
         registrar(chavesRegistradas, em: defaults)
@@ -232,7 +227,7 @@ enum AvisoDiaria: Equatable {
         }
 
         // A chave do bloqueio mora no App Group (`BloqueioSalvo`).
-        let grupo = UserDefaults(suiteName: PainelHoje.suite) ?? .standard
+        let grupo = PainelHojeApp.userDefaults
         let (titulo, corpo) = aviso.conteudo(cidade: cidade, diaria: diaria,
                                              bloqueado: PainelHoje.bloqueioAtivo(em: grupo))
         let conteudo = UNMutableNotificationContent()
