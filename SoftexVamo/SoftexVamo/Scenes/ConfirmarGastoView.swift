@@ -386,10 +386,12 @@ struct ConfirmarGastoView: View {
                 }
                 .font(.body)
                 .monospacedDigit()
-                Text(textoApoioCotacao)
-                    .font(.footnote)
-                    .foregroundStyle(Tema.textoFraco)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !textoApoioCotacao.isEmpty {
+                    Text(textoApoioCotacao)
+                        .font(.footnote)
+                        .foregroundStyle(Tema.textoFraco)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Espaco.g)
@@ -401,16 +403,12 @@ struct ConfirmarGastoView: View {
     }
 
     private var textoApoioCotacao: String {
-        if rascunho.buscandoCotacao && rascunho.cotacaoTexto.isEmpty {
-            return "Buscando a cotação do dia. \(MoedaNaTela.avisoCotacao)"
-        }
-        if rascunho.faltaCotacao {
-            return "Digite a cotação (reais por 1 \(moedaAtual?.simbolo ?? "")) para salvar."
-        }
-        if rascunho.origemCotacao == .ultimaUsada {
-            return "Última cotação que você usou nesta moeda; ajuste se quiser."
-        }
-        return MoedaNaTela.avisoCotacao
+        MoedaNaTela.textoApoioCotacao(
+            origem: rascunho.origemCotacao,
+            buscando: rascunho.buscandoCotacao,
+            cotacaoTexto: rascunho.cotacaoTexto,
+            simbolo: moedaAtual?.simbolo ?? ""
+        )
     }
 
     // MARK: Campos

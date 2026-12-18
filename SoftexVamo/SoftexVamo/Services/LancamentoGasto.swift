@@ -279,8 +279,9 @@ final class RascunhoGasto {
     private let cotacaoAPI: any CotacaoAPI
     private let defaults: UserDefaults
 
-    /// De onde veio a cotação que está no campo.
-    enum OrigemCotacao: Equatable {
+    /// De onde veio a cotação que está no campo. `nonisolated` para a função
+    /// pura de texto em `MoedaNaTela` poder lê-la de qualquer actor.
+    nonisolated enum OrigemCotacao: Equatable, Sendable {
         /// Sugestão do servidor (Banco Central), com o dia dela.
         case bancoCentral(data: String?)
         /// A busca falhou: a última usada nesta moeda.
@@ -450,7 +451,8 @@ final class RascunhoGasto {
     }
 
     /// Em outra moeda, sem cotação fixada nem busca em andamento e com o campo
-    /// vazio, pede a sugestão ao servidor. A tela chama ao aparecer.
+    /// vazio, pede a sugestão ao servidor. A tela chama uma vez ao aparecer e
+    /// depois de cada troca de moeda; falha não dispara outra busca sozinha.
     func prepararCotacao() {
         guard !emReais, !cotacaoFixada, !buscandoCotacao, cotacaoTexto.isEmpty else { return }
         buscarCotacao()

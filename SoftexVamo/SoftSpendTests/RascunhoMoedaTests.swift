@@ -28,13 +28,23 @@ struct RascunhoMoedaTests {
         return r
     }
 
+    /// O mesmo texto que o `ConfirmarGastoView` mostra para este rascunho.
+    func textoApoio(_ r: RascunhoGasto, simbolo: String = "€") -> String {
+        MoedaNaTela.textoApoioCotacao(
+            origem: r.origemCotacao,
+            buscando: r.buscandoCotacao,
+            cotacaoTexto: r.cotacaoTexto,
+            simbolo: simbolo
+        )
+    }
+
     // MARK: Sugestão
 
     @Test func sugestaoDoServidorPreencheACotacaoEOValorEmReais() async throws {
         let (defaults, limpar) = try defaultsDeTeste()
         defer { limpar() }
         let api = FakeCotacaoAPI()
-        api.responder("EUR", cotacao: dec("6.21"))
+        api.responder("EUR", cotacao: dec("6.21"), data: "2026-12-14")
         let r = rascunhoEmEuro(api, defaults)
 
         // Antes da sugestão: sem cotação, nada em reais e Salvar desligado.
@@ -44,18 +54,89 @@ struct RascunhoMoedaTests {
 
         r.prepararCotacao()
         #expect(r.buscandoCotacao)
+        #expect(textoApoio(r) == "Buscando a cotação do dia.")
         await r.tarefaCotacao?.value
 
         #expect(api.chamadas == ["EUR"])
         #expect(r.buscandoCotacao == false)
         #expect(r.cotacaoTexto == "6,21")
         #expect(r.cotacao == dec("6.21"))
-        #expect(r.origemCotacao == .bancoCentral(data: "2026-12-11"))
+        #expect(r.origemCotacao == .bancoCentral(data: "2026-12-14"))
+        #expect(textoApoio(r) == "PTAX de 14/12, sem IOF; ajuste se quiser.")
         // 12,50 × 6,21 = 77,625 → R$ 77,63 (meio centavo para cima).
         #expect(r.valorDigitado == dec("12.50"))
         #expect(r.valor == dec("77.63"))
         #expect(r.podeSalvar)
         #expect(r.aviso == nil)
+    }
+
+    @Test func sextaDaRespostaApareceQuandoOFormularioAbreNoSabado() async throws {
+        let (defaults, limpar) = try defaultsDeTeste()
+        defer { limpar() }
+        let api = FakeCotacaoAPI()
+        // 18/12/2026 é sexta; no sábado 19 a PTAX disponível é a desse dia.
+        api.responder("EUR", cotacao: dec("6.21"), data: "2026-12-18")
+        let r = rascunhoEmEuro(api, defaults)
+
+        r.prepararCotacao()
+        await r.tarefaCotacao?.value
+
+        let sexta = try #require(DiaCivil(texto: "2026-12-18"))
+        let sabado = try #require(DiaCivil(texto: "2026-12-19"))
+        #expect(sexta.diaDaSemana == 6)
+        #expect(sabado.diaDaSemana == 7)
+        #expect(r.origemCotacao == .bancoCentral(data: "2026-12-18"))
+        #expect(textoApoio(r) == "PTAX de 18/12, sem IOF; ajuste se quiser.")
+    }
+
+    @Test func dataAusenteUsaOTextoSemDia() async throws {
+        let (defaults, limpar) = try defaultsDeTeste()
+        defer { limpar() }
+        let api = FakeCotacaoAPI()
+        api.responder("EUR", cotacao: dec("6.21"), data: nil)
+        let r = rascunhoEmEuro(api, defaults)
+
+        r.prepararCotacao()
+        await r.tarefaCotacao?.value
+
+        #expect(r.origemCotacao == .bancoCentral(data: nil))
+        #expect(r.cotacao == dec("6.21"))
+        #expect(r.podeSalvar)
+        #expect(textoApoio(r) == "PTAX, sem IOF; ajuste se quiser.")
+    }
+
+    @Test(arguments: ["2026-02-30", "2026-12-14T00:00:00Z", "14/12/2026"])
+    func dataIlegivelUsaOTextoSemDia(data: String) async throws {
+        let (defaults, limpar) = try defaultsDeTeste()
+        defer { limpar() }
+        let api = FakeCotacaoAPI()
+        api.responder("EUR", cotacao: dec("6.21"), data: data)
+        let r = rascunhoEmEuro(api, defaults)
+
+        r.prepararCotacao()
+        await r.tarefaCotacao?.value
+
+        #expect(r.origemCotacao == .bancoCentral(data: data))
+        #expect(r.cotacao == dec("6.21"))
+        #expect(r.podeSalvar)
+        #expect(textoApoio(r) == "PTAX, sem IOF; ajuste se quiser.")
+    }
+
+    @Test func editarASugestaoRecebidaTiraAMarcaPTAX() async throws {
+        let (defaults, limpar) = try defaultsDeTeste()
+        defer { limpar() }
+        let api = FakeCotacaoAPI()
+        api.responder("EUR", cotacao: dec("6.21"), data: "2026-12-14")
+        let r = rascunhoEmEuro(api, defaults)
+
+        r.prepararCotacao()
+        await r.tarefaCotacao?.value
+        #expect(textoApoio(r) == "PTAX de 14/12, sem IOF; ajuste se quiser.")
+
+        r.editarCotacao("6,30")
+
+        #expect(r.origemCotacao == .digitada)
+        #expect(textoApoio(r).isEmpty)
     }
 
     @Test func cotacaoDigitadaNaoETrocadaPelaSugestaoQueChegaDepois() async throws {
@@ -75,6 +156,7 @@ struct RascunhoMoedaTests {
 
         #expect(r.cotacaoTexto == "6,30")
         #expect(r.origemCotacao == .digitada)
+        #expect(textoApoio(r).isEmpty)
         #expect(r.valor == dec("78.75"))
         // E não busca de novo ao reaparecer a tela.
         r.prepararCotacao()
@@ -83,46 +165,92 @@ struct RascunhoMoedaTests {
 
     // MARK: Falha da busca
 
-    @Test func falhaDaBuscaUsaAUltimaCotacaoUsadaSemMensagemDeErro() async throws {
-        let (defaults, limpar) = try defaultsDeTeste()
-        defer { limpar() }
-        GastoEmMoeda.gravarUltimaCotacao(dec("6.05"), moeda: "EUR", em: defaults)
-        let api = FakeCotacaoAPI()
-        api.falhar("EUR")
-        let r = rascunhoEmEuro(api, defaults)
-
-        r.prepararCotacao()
-        await r.tarefaCotacao?.value
-
-        #expect(r.cotacaoTexto == "6,05")
-        #expect(r.origemCotacao == .ultimaUsada)
-        #expect(r.valor == dec("75.63"))
-        #expect(r.podeSalvar)
-        #expect(r.aviso == nil)
-        #expect(r.buscandoCotacao == false)
+    /// Os caminhos de falha do enunciado: moeda sem PTAX (404), limite do
+    /// servidor (429), Banco Central fora (503), sem internet e outro erro.
+    func errosDeBusca() -> [(String, any Error)] {
+        [
+            ("404", APIError.serverError(message: "cotacao_indisponivel", requestId: "req-teste", statusCode: 404)),
+            ("429", APIError.serverError(message: "muitos_pedidos", requestId: "req-teste", statusCode: 429)),
+            ("503", APIError.serverError(message: "servico_indisponivel", requestId: "req-teste", statusCode: 503)),
+            ("sem internet", URLError(.notConnectedToInternet)),
+            ("outro erro", APIError.unknown),
+        ]
     }
 
-    @Test func falhaDaBuscaSemUltimaCotacaoDeixaOCampoVazio() async throws {
+    @Test func falhasDaBuscaUsamAUltimaCotacaoSemMensagemDeErro() async throws {
+        for (nome, erro) in errosDeBusca() {
+            let (defaults, limpar) = try defaultsDeTeste()
+            GastoEmMoeda.gravarUltimaCotacao(dec("6.05"), moeda: "EUR", em: defaults)
+            let api = FakeCotacaoAPI()
+            api.falhar("EUR", erro: erro)
+            let r = rascunhoEmEuro(api, defaults)
+
+            r.prepararCotacao()
+            await r.tarefaCotacao?.value
+
+            #expect(api.chamadas == ["EUR"], "\(nome): a busca se repetiu")
+            #expect(r.cotacaoTexto == "6,05", "\(nome): cotação no campo")
+            #expect(r.origemCotacao == .ultimaUsada, "\(nome): origem")
+            #expect(textoApoio(r) == "Última cotação que você usou nesta moeda; ajuste se quiser.", "\(nome): apoio")
+            #expect(r.valor == dec("75.63"), "\(nome): valor em reais")
+            #expect(r.podeSalvar, "\(nome): Salvar")
+            #expect(r.aviso == nil, "\(nome): aviso")
+            #expect(r.buscandoCotacao == false, "\(nome): busca parada")
+            limpar()
+        }
+    }
+
+    @Test func falhasDaBuscaSemUltimaCotacaoDeixamOCampoVazioEOFormularioUsavel() async throws {
+        for (nome, erro) in errosDeBusca() {
+            let (defaults, limpar) = try defaultsDeTeste()
+            let api = FakeCotacaoAPI()
+            api.falhar("EUR", erro: erro)
+            // A última cotação é por moeda: a do dólar não serve para o euro.
+            GastoEmMoeda.gravarUltimaCotacao(dec("5.40"), moeda: "USD", em: defaults)
+            let r = rascunhoEmEuro(api, defaults)
+
+            r.prepararCotacao()
+            await r.tarefaCotacao?.value
+
+            #expect(api.chamadas == ["EUR"], "\(nome): a busca se repetiu")
+            #expect(r.cotacaoTexto.isEmpty, "\(nome): campo")
+            #expect(r.origemCotacao == nil, "\(nome): origem")
+            #expect(r.faltaCotacao, "\(nome): falta cotação")
+            #expect(textoApoio(r) == "Digite a cotação (reais por 1 €) para salvar.", "\(nome): apoio")
+            #expect(r.podeSalvar == false, "\(nome): Salvar sem cotação")
+            #expect(r.aviso == nil, "\(nome): aviso")
+            #expect(r.buscandoCotacao == false, "\(nome): busca parada")
+
+            // Digitada à mão, o lançamento segue.
+            r.editarCotacao("6,21")
+            #expect(r.podeSalvar, "\(nome): Salvar depois de digitar")
+            #expect(textoApoio(r).isEmpty, "\(nome): apoio depois de digitar")
+            limpar()
+        }
+    }
+
+    @Test func moedaSemPTAXDeixaOCampoVazioSemMensagemDeErro() async throws {
         let (defaults, limpar) = try defaultsDeTeste()
         defer { limpar() }
         let api = FakeCotacaoAPI()
-        api.falhar("EUR")
-        // A última cotação é por moeda: a do dólar não serve para o euro.
-        GastoEmMoeda.gravarUltimaCotacao(dec("5.40"), moeda: "USD", em: defaults)
-        let r = rascunhoEmEuro(api, defaults)
+        // Moeda sem resposta configurada recebe o 404 `cotacao_indisponivel`
+        // da `FakeCotacaoAPI`, como ARS, UYU, PYG, CLP, COP, MXN e CNY.
+        let r = RascunhoGasto(dia: DiaSoftex(data: .now, saldo: 500), moeda: "ARS",
+                              cotacaoAPI: api, defaults: defaults)
+        r.titulo = "Táxi"
+        r.valorTexto = "12,50"
 
         r.prepararCotacao()
         await r.tarefaCotacao?.value
 
+        #expect(api.chamadas == ["ARS"])
         #expect(r.cotacaoTexto.isEmpty)
         #expect(r.origemCotacao == nil)
-        #expect(r.faltaCotacao)
+        #expect(textoApoio(r, simbolo: "$") == "Digite a cotação (reais por 1 $) para salvar.")
         #expect(r.podeSalvar == false)
         #expect(r.aviso == nil)
-        #expect(r.buscandoCotacao == false)
 
-        // Digitada à mão, o lançamento segue.
-        r.editarCotacao("6,21")
+        r.editarCotacao("0,006")
         #expect(r.podeSalvar)
     }
 
@@ -203,6 +331,7 @@ struct RascunhoMoedaTests {
         #expect(r.valorTexto == "12,50")
         #expect(r.cotacaoTexto == "6,21")
         #expect(r.origemCotacao == .guardada)
+        #expect(textoApoio(r).isEmpty)
         #expect(r.valor == dec("77.63"))
         #expect(r.valorAntesDaEdicao == dec("77.63"))
         #expect(r.tarefaCotacao == nil)
