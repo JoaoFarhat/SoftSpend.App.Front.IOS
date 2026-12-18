@@ -84,11 +84,28 @@ struct ComparacaoViagensTelaTests {
 
     @Test func porcentagensSomam100ComRestosDiferentes() {
         let porcentagens = ModeloComparacaoViagens.porcentagens(
-            [.ALIMENTACAO: dec("42.34"), .TRANSPORTE: dec("31.33"), .LAZER: dec("26.33")],
-            total: dec("100")
+            [.ALIMENTACAO: dec("42.34"), .TRANSPORTE: dec("31.33"), .LAZER: dec("26.33")]
         )
         #expect(porcentagens.map(\.porcentagem).reduce(0, +) == 100)
         #expect(porcentagens.map(\.categoria) == [.ALIMENTACAO, .TRANSPORTE, .LAZER])
+    }
+
+    /// Um estorno negativo não entra no divisor: as partes positivas são
+    /// percentuais do que foi gasto de fato e continuam somando 100.
+    @Test func porcentagensIgnoramEstornoNoDivisor() {
+        let porcentagens = ModeloComparacaoViagens.porcentagens(
+            [.ALIMENTACAO: dec("100"), .TRANSPORTE: dec("100"), .LAZER: dec("-50")]
+        )
+        #expect(porcentagens.count == 2)
+        #expect(porcentagens.map(\.porcentagem).reduce(0, +) == 100)
+    }
+
+    @Test func indiceDaBarraNasBordasEComUmaBarra() {
+        #expect(ModeloComparacaoViagens.indiceDaBarra(x: 0, largura: 300, quantidade: 3) == 0)
+        #expect(ModeloComparacaoViagens.indiceDaBarra(x: 299, largura: 300, quantidade: 3) == 2)
+        #expect(ModeloComparacaoViagens.indiceDaBarra(x: 299, largura: 300, quantidade: 1) == 0)
+        #expect(ModeloComparacaoViagens.indiceDaBarra(x: 300, largura: 300, quantidade: 3) == nil)
+        #expect(ModeloComparacaoViagens.indiceDaBarra(x: -1, largura: 300, quantidade: 3) == nil)
     }
 
     @Test func viagemComGastosFaltandoFicaForaComAviso() {

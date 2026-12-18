@@ -71,12 +71,15 @@ nonisolated struct ViagemNaComparacao: Identifiable, Equatable, Sendable {
             .joined(separator: " · ")
     }
 
+    /// O mesmo texto dos dias acima já na forma usada no meio da frase.
+    var textoDiasAcimaEmMinuscula: String {
+        textoDiasAcima.lowercased()
+    }
+
     /// A frase única lida pelo VoiceOver: total e média sempre entram, como na
     /// especificação da tela.
     var descricaoAcessivel: String {
-        let acima = diasAcimaDaDiaria == 0
-            ? "n" + String(textoDiasAcima.dropFirst())
-            : textoDiasAcima
+        let acima = textoDiasAcimaEmMinuscula
         var texto = "\(tituloCurto), \(textoDias), total \(formatarBRL(gastoTotal)), média \(formatarBRL(mediaPorDia)) por dia, \(acima)."
         if let maior = categorias.first {
             texto += " Maior categoria: \(maior.categoria.localizedName), \(maior.porcentagem)%."
@@ -125,6 +128,13 @@ nonisolated struct ModeloComparacaoViagens: Equatable, Sendable {
         viagens.first { $0.chaveGrafico == chave }?.id
     }
 
+    /// Índice da barra tocada no gráfico. `x` já está dentro da área do
+    /// gráfico; fora dela (ou com largura inválida) não há seleção.
+    static func indiceDaBarra(x: CGFloat, largura: CGFloat, quantidade: Int) -> Int? {
+        guard x >= 0, x < largura, largura > 0, quantidade > 0 else { return nil }
+        return min(Int(x / largura * CGFloat(quantidade)), quantidade - 1)
+    }
+
     /// Aplica primeiro a regra de dados completos e só depois o
     /// `ComparacaoViagens.comparar`: uma viagem encerrada cuja soma dos gastos
     /// vivos não bate com o `gasto_total` fica fora, com aviso, em vez de
@@ -160,7 +170,7 @@ nonisolated struct ModeloComparacaoViagens: Equatable, Sendable {
                 mediaPorDia: comparada.mediaPorDia,
                 diasAcimaDaDiaria: comparada.diasAcimaDaDiaria,
                 segmentos: segmentos,
-                categorias: porcentagens(comparada.porCategoria, total: comparada.gastoTotal)
+                categorias: porcentagens(comparada.porCategoria)
             )
         }
         return ModeloComparacaoViagens(viagens: viagens, incompletas: incompletas)
@@ -169,9 +179,10 @@ nonisolated struct ModeloComparacaoViagens: Equatable, Sendable {
     /// Percentuais inteiros pelo método do maior resto: primeiro o chão de
     /// cada parte; os pontos que faltam vão para os maiores restos, com
     /// desempate determinístico pelo valor e pela ordem das categorias. Só
-    /// categorias com valor positivo entram; a soma final é 100.
-    static func porcentagens(_ porCategoria: [Categoria: Decimal],
-                             total: Decimal) -> [CategoriaDaComparacao] {
+    /// categorias com valor positivo entram e o divisor é a soma delas — um
+    /// estorno negativo não infla as partes além de 100. A soma final é 100.
+    static func porcentagens(_ porCategoria: [Categoria: Decimal]) -> [CategoriaDaComparacao] {
+        let total = porCategoria.values.filter { $0 > 0 }.reduce(0, +)
         guard total > 0 else { return [] }
         var brutas: [(categoria: Categoria, valor: Decimal, base: Int, resto: Decimal)] = []
         for categoria in Categoria.allCases {
