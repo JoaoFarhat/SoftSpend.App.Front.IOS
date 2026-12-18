@@ -25,10 +25,12 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
     let estadoEnvio: EstadoEnvio
     /// "€ 12,50 a 6,21" do gasto em outra moeda; `nil` em reais.
     let textoConversao: String?
+    /// A divisão lida do gasto; `nil` sem divisão ou numa forma que esta versão não entende.
+    let divisao: DivisaoDoGasto?
 
     init(id: UUID, titulo: String, valor: Decimal, categoria: Categoria, criadoEm: Date,
          comprovantePresente: Bool, comprovanteValido: Bool, estadoEnvio: EstadoEnvio,
-         textoConversao: String? = nil) {
+         textoConversao: String? = nil, divisao: DivisaoDoGasto? = nil) {
         self.id = id
         self.titulo = titulo
         self.valor = valor
@@ -38,6 +40,7 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
         self.comprovanteValido = comprovanteValido
         self.estadoEnvio = estadoEnvio
         self.textoConversao = textoConversao
+        self.divisao = divisao
     }
 
     init(gasto: GastosDia) {
@@ -50,7 +53,8 @@ nonisolated struct GastoObservado: Identifiable, Equatable, Sendable {
             comprovantePresente: gasto.comprovanteUrl != nil || gasto.comprovanteDataCriptografado != nil,
             comprovanteValido: temComprovanteValido(gasto),
             estadoEnvio: EstadoEnvio.de(gasto),
-            textoConversao: MoedaNaTela.textoConversao(gasto)
+            textoConversao: MoedaNaTela.textoConversao(gasto),
+            divisao: gasto.divisao
         )
     }
 }
@@ -92,6 +96,8 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
     /// Dias vivos com gastos vivos, já em ordem estável. É a parte que o
     /// início usa; a lista de Viagens não abre esse detalhe.
     let dias: [DiaObservado]
+    /// Participantes lidos do grupo da viagem; `nil` sem grupo ou numa forma ilegível.
+    let participantes: [Participante]?
     let criadoEm: Date
     /// Primeira e última data da viagem, já resolvidas pelos dias ou pelo `periodo`.
     let inicio: DiaCivil?
@@ -99,7 +105,7 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
 
     init(id: UUID, titulo: String, valorTotal: Decimal, gastoTotalGravado: Decimal,
          gastoTotal: Decimal, criadoEm: Date, inicio: DiaCivil?, fim: DiaCivil?,
-         diaria: Decimal = 0, dias: [DiaObservado] = []) {
+         diaria: Decimal = 0, dias: [DiaObservado] = [], participantes: [Participante]? = nil) {
         self.id = id
         self.titulo = titulo
         self.valorTotal = valorTotal
@@ -107,6 +113,7 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
         self.gastoTotal = gastoTotal
         self.diaria = diaria
         self.dias = dias
+        self.participantes = participantes
         self.criadoEm = criadoEm
         self.inicio = inicio
         self.fim = fim
@@ -139,7 +146,8 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
             inicio: intervalo?.ini,
             fim: intervalo?.fim,
             diaria: ciclo.diaria,
-            dias: diasObservados
+            dias: diasObservados,
+            participantes: ciclo.participantes
         )
     }
 }

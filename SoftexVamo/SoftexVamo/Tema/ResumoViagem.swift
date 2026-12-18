@@ -5,6 +5,8 @@ nonisolated struct DiaResumo: Identifiable {
     /// A data de calendário do dia (`docs/fuso-horario.md`).
     let id: DiaCivil
     let data: DiaCivil
+    /// Valor que conta contra a diária: a parte de "eu" nos gastos quando a
+    /// viagem tem grupo; o valor inteiro quando não tem.
     let gasto: Decimal
     let diaria: Decimal
     let ehHoje: Bool
@@ -54,6 +56,29 @@ private nonisolated func diasEEstado(ini: DiaCivil, fim: DiaCivil, hoje: DiaCivi
         estado = .durante(dia: ini.dias(ate: hoje) + 1, de: lista.count)
     }
     return (lista, estado)
+}
+
+/// A viagem tem grupo quando há ao menos um participante válido além do dono.
+/// `"eu"` é reservado e nunca entra na lista gravada; ids vazios são ignorados,
+/// como no acerto.
+private nonisolated func viagemTemGrupo(_ participantes: [Participante]?) -> Bool {
+    (participantes ?? []).contains { !$0.id.isEmpty && $0.id != AcertoDaViagem.idDono }
+}
+
+/// A parte de "eu" em cada gasto da viagem com grupo, calculada pela mesma
+/// validação do acerto. Gasto sem divisão continua inteiro para o dono. Gasto
+/// cuja divisão não fecha fica de fora do dicionário e o chamador conta o
+/// valor inteiro: é a leitura conservadora enquanto a divisão está a refazer.
+private nonisolated func partesDoDono(participantes: [Participante]?, gastos: [AcertoDaViagem.Gasto]) -> [UUID: Decimal]? {
+    guard let participantes, viagemTemGrupo(participantes), !gastos.isEmpty else { return nil }
+    return AcertoDaViagem.montar(participantes: participantes, gastos: gastos).suaPartePorGasto
+}
+
+/// O valor que entra na diária: a parte do dono quando há grupo; o valor
+/// inteiro fora dela (ou quando a divisão está a refazer).
+private nonisolated func valorNaDiaria(id: UUID, valor: Decimal, partes: [UUID: Decimal]?) -> Decimal {
+    guard let partes else { return valor }
+    return partes[id] ?? valor
 }
 
 /// O saldo previsto no fim da viagem, já arredondado para o real inteiro
@@ -124,9 +149,12 @@ nonisolated struct ResumoViagem {
     let dias: [DiaResumo]
     let diaria: Decimal
     let total: Decimal
+    /// Soma integral dos gastos vivos. Também em viagem com grupo: o total da
+    /// viagem e o relatório seguem com o valor inteiro (regra 7 da divisão).
     let gastoTotal: Decimal
     /// Saldo previsto no fim pela `previsaoDoFim`; `nil` fora das regras dela.
     let saldoPrevisto: Decimal?
+    /// O que hoje conta contra a diária (a parte de "eu" quando há grupo).
     let gastoHoje: Decimal
     /// IDs dos gastos vivos sem comprovante. As telas só precisam da contagem;
     /// guardar o ID em vez do `@Model` deixa o resumo pronto para virar valor.
@@ -153,20 +181,30 @@ nonisolated struct ResumoViagem {
             let validos = dia.gastos.filter { $0.deletadoEm == nil }
             porDia[dia.diaCivil, default: []] += validos
         }
+        let gastosEmOrdem = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }
+        let partes = partesDoDono(participantes: ciclo.participantes, gastos: gastosEmOrdem.map {
+            AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
+        })
+        var integralPorDia: [DiaCivil: Decimal] = [:]
+        for (data, gastos) in porDia {
+            integralPorDia[data] = gastos.reduce(Decimal(0)) { $0 + $1.valor }
+        }
 
         let (lista, estadoCalculado) = diasEEstado(ini: ini, fim: fim, hoje: hojeDia, diaria: diariaCiclo) { dia in
-            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in soma + gasto.valor }
+            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in
+                soma + valorNaDiaria(id: gasto.id, valor: gasto.valor, partes: partes)
+            }
         }
         estado = estadoCalculado
         dias = lista
         diaria = diariaCiclo
         total = ciclo.valor_total
-        gastoTotal = lista.reduce(0) { $0 + $1.gasto }
+        gastoTotal = lista.reduce(0) { $0 + (integralPorDia[$1.data] ?? 0) }
         saldoPrevisto = previsaoDoFim(dias: lista.map { ($0.data, $0.gasto) }, total: ciclo.valor_total, hoje: hojeDia)
         gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
         diasEstourados = lista.filter(\.estourou).count
         // Mesma regra de Todos os gastos e Fechar viagem (remoção pendente conta).
-        semComprovante = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }
+        semComprovante = gastosEmOrdem
             .filter { !temComprovanteValido($0) }
             .map(\.id)
     }
@@ -192,19 +230,29 @@ nonisolated struct ResumoViagem {
         for dia in viagem.dias {
             porDia[dia.data, default: []] += dia.gastos
         }
+        let gastosEmOrdem = viagem.dias.flatMap(\.gastos)
+        let partes = partesDoDono(participantes: viagem.participantes, gastos: gastosEmOrdem.map {
+            AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
+        })
+        var integralPorDia: [DiaCivil: Decimal] = [:]
+        for (data, gastos) in porDia {
+            integralPorDia[data] = gastos.reduce(Decimal(0)) { $0 + $1.valor }
+        }
 
         let (lista, estadoCalculado) = diasEEstado(ini: ini, fim: fim, hoje: hojeDia, diaria: viagem.diaria) { dia in
-            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in soma + gasto.valor }
+            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in
+                soma + valorNaDiaria(id: gasto.id, valor: gasto.valor, partes: partes)
+            }
         }
         estado = estadoCalculado
         dias = lista
         diaria = viagem.diaria
         total = viagem.valorTotal
-        gastoTotal = lista.reduce(0) { $0 + $1.gasto }
+        gastoTotal = lista.reduce(0) { $0 + (integralPorDia[$1.data] ?? 0) }
         saldoPrevisto = previsaoDoFim(dias: lista.map { ($0.data, $0.gasto) }, total: viagem.valorTotal, hoje: hojeDia)
         gastoHoje = lista.first(where: \.ehHoje)?.gasto ?? 0
         diasEstourados = lista.filter(\.estourou).count
-        semComprovante = viagem.dias.flatMap(\.gastos)
+        semComprovante = gastosEmOrdem
             .filter { !$0.comprovanteValido }
             .map(\.id)
     }
