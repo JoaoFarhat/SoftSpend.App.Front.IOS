@@ -25,7 +25,8 @@ struct DivisaoNasTelasTests {
 
         g.novoNome = "  Carla  "
         #expect(g.podeAdicionar)
-        #expect(g.adicionar())
+        let adicionou = g.adicionar()
+        #expect(adicionou)
         #expect(g.novoNome.isEmpty)
         let carla = try #require(g.participantes.last)
         #expect(carla.nome == "Carla")
@@ -43,11 +44,13 @@ struct DivisaoNasTelasTests {
     @Test func soSaiDoGrupoQuemNaoEstaEmGasto() {
         var g = EdicaoGrupo(participantes: Self.grupo, idsEmGasto: ["eu", "ana"])
         #expect(g.podeTirar("ana") == false)
-        #expect(g.tirar("ana") == false)
+        let anaSaiu = g.tirar("ana")
+        #expect(anaSaiu == false)
         #expect(g.participantes == Self.grupo)
 
         #expect(g.podeTirar("beto"))
-        #expect(g.tirar("beto"))
+        let betoSaiu = g.tirar("beto")
+        #expect(betoSaiu)
         #expect(g.participantes == [Self.ana])
         #expect(g.paraSalvar == [Self.ana])
     }
@@ -79,7 +82,8 @@ struct DivisaoNasTelasTests {
         g.novoNome = "   "
         #expect(g.podeAdicionar == false)
         #expect(g.motivoNaoAdiciona == nil)
-        #expect(g.adicionar() == false)
+        let vazioEntrou = g.adicionar()
+        #expect(vazioEntrou == false)
         #expect(g.participantes == Self.grupo)
 
         // Renomear para vazio ou para um nome repetido barra o salvar.
@@ -95,13 +99,15 @@ struct DivisaoNasTelasTests {
         var g = EdicaoGrupo(participantes: [])
         for i in 1...EdicaoGrupo.maxPessoas {
             g.novoNome = "Pessoa \(i)"
-            #expect(g.adicionar())
+            let adicionou = g.adicionar()
+            #expect(adicionou)
         }
         #expect(g.participantes.count == 20)
         #expect(Set(g.participantes.map(\.id)).count == 20)
         #expect(g.cabeMais == false)
         g.novoNome = "Mais uma"
-        #expect(g.adicionar() == false)
+        let alemDoTetoEntrou = g.adicionar()
+        #expect(alemDoTetoEntrou == false)
         #expect(g.motivoNaoAdiciona == "O grupo já tem 20 pessoas além de você.")
 
         g.renomear(g.participantes[0].id, para: String(repeating: "a", count: 60))
