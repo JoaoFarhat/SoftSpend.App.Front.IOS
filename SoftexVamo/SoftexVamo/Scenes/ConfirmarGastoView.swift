@@ -137,6 +137,7 @@ struct ConfirmarGastoView: View {
     private var hojeDia: DiaCivil { DiaCivil(instante: hoje, fuso: DiaDoCalendario.fusoDoAparelho()) }
 
     @EnvironmentObject private var viewModel: CiclosViewModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var foco: Campo?
     @State private var adicionandoComprovante = false
     @State private var opcoesComprovante = false
@@ -348,6 +349,9 @@ struct ConfirmarGastoView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Tema.textoFraco)
             }
+            .frame(minWidth: MoedaNaTela.alvoToqueSeletorMoeda,
+                   minHeight: MoedaNaTela.alvoToqueSeletorMoeda)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Moeda, \(moedaAtual?.nome ?? "Real")")
@@ -362,6 +366,7 @@ struct ConfirmarGastoView: View {
     @ViewBuilder
     private var linhaCotacao: some View {
         if !rascunho.emReais {
+            let separarConversao = MoedaNaTela.conversaoEmLinhaSeparada(tamanho: dynamicTypeSize)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Cotação")
@@ -378,14 +383,21 @@ struct ConfirmarGastoView: View {
                     if rascunho.buscandoCotacao {
                         ProgressView().controlSize(.mini)
                     }
-                    if rascunho.cotacao != nil {
-                        Text("· = \(formatarBRL(rascunho.valor))")
+                    if !separarConversao, let textoConvertido = textoConvertidoCotacao {
+                        Text(textoConvertido)
                             .foregroundStyle(Tema.texto)
                     }
                     Spacer(minLength: 0)
                 }
                 .font(.body)
                 .monospacedDigit()
+                if separarConversao, let textoConvertido = textoConvertidoCotacao {
+                    Text(textoConvertido)
+                        .font(.body)
+                        .monospacedDigit()
+                        .foregroundStyle(Tema.texto)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !textoApoioCotacao.isEmpty {
                     Text(textoApoioCotacao)
                         .font(.footnote)
@@ -400,6 +412,11 @@ struct ConfirmarGastoView: View {
             .contentShape(Rectangle())
             .onTapGesture { foco = .cotacao }
         }
+    }
+
+    private var textoConvertidoCotacao: String? {
+        guard rascunho.cotacao != nil else { return nil }
+        return "· = \(formatarBRL(rascunho.valor))"
     }
 
     private var textoApoioCotacao: String {
