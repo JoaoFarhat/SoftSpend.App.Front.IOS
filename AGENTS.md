@@ -850,7 +850,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Services/PainelHojeApp.swift` (só app): `montar` usa `cicloDoInicio` +
   `ResumoViagem`; `atualizar` grava (ou apaga, sem viagem) e chama
   `WidgetCenter.reloadTimelines(ofKind: "SoftSpendHoje")` só na mudança.
-- `atualizar` é chamado depois do save em `CiclosViewModel.salvarLocal`, no
+- `atualizar` é chamado depois do save em `CiclosViewModel.salvarLocal` (e
+  no de `createNewGasto`/`editGasto`/`deleteGasto`), no
   fim da leitura do servidor em `loadCiclos`, ao gravar o gasto do atalho
   (`RegistroApplePay.registrar`) e no `scenePhase == .background` do
   `MainView`. No background a leitura é feita de novo no banco
@@ -878,6 +879,47 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   "Registrar gasto" fica igual.
 - Testes em `SoftSpendTests/RespostaQuantoPossoTests.swift` (calendário com
   fuso fixo).
+
+### Lembrete de fim do dia (dia de viagem sem gasto)
+
+- `Services/LembreteFimDoDia.swift`: só a conta (`planejar`), sem
+  `UserNotifications`. Um lembrete às 20h por noite da viagem do início
+  (`cicloDoInicio`, estado `.durante`), de hoje até 14 dias, só em dia sem
+  gasto vivo; `id` = `"lembrete-<cicloId>-yyyy-MM-dd"`. Testes em
+  `LembreteFimDoDiaTests.swift`.
+- `Services/CentralDeLembretes.swift`: protocolo `CentralDeLembretes`
+  (`idsPendentes`, `adicionar`, `remover(ids:)`, `permissao`,
+  `pedirPermissao`) e a real `CentralDeLembretesDoSistema`
+  (`UNCalendarNotificationTrigger`, sem `repeats`; mesmo `id` substitui).
+- `Services/LembreteFimDoDiaApp.swift`: `replanejar(ciclos:userId:agora:)`
+  sai sem mexer com `BancoLocal.semEspacoNoDisco`; com a chave
+  `lembreteFimDoDiaAtivo` desligada, `userId` vazio ou permissão que não é
+  `.permitida`, só remove; senão tira os `lembrete-` fora do plano e agenda
+  os planejados. Só mexe em ids com o prefixo `lembrete-` — os avisos de
+  diária (`80-`/`passou-`) nunca saem. `replanejar` **nunca pede** a
+  permissão. Cada chamada entra numa fila (espera a anterior). Com
+  "Bloquear o app" ligado, o título sai sem a cidade (`tituloBloqueado`).
+- As viagens vêm **sempre do banco**: `replanejar(contexto:)` usa
+  `CiclosLocais.vivosOuErro` e, se a leitura falha, não mexe (lista vazia
+  por erro apagaria os lembretes certos). Nunca `viewModel.allCiclos`.
+- Quem chama: `CiclosViewModel.atualizarDepoisDeGravar` (no `salvarLocal`
+  e depois do save de `createNewGasto`, `editGasto` e `deleteGasto`, numa
+  leitura só junto com o `PainelHojeApp`; costura `replanejarLembretes`),
+  `RegistroApplePay.registrar` (costura `replanejarLembretes`), `MainView`
+  (`onAppear`, `.active` e `.background`), a chave do Perfil e o
+  `BloqueioDoApp.aoMudarAtivo`.
+- Toda saída de sessão (`AuthService.encerrarSessao`: sair, login ilegível,
+  sessão recusada e a exclusão de conta) chama `apagarLembretes`
+  (`removerTodos`, sem olhar chave nem espaço). `AuthService.deTeste()` o
+  deixa vazio.
+- Permissão (regra 7), só em dois momentos: ligar a chave "Lembrete de fim
+  do dia" do Perfil (`pedirPermissaoAoLigar`) e salvar um gasto numa viagem
+  `.durante` no `ConfirmarGastoView` (`pedirPermissaoDepoisDoGasto`, chave
+  ligada); os dois só pedem com `.naoPerguntada` e replanejam depois.
+- O `CiclosViewModel` lê o usuário por `lerUsuario` (padrão
+  `AuthService.shared.currentUser`), injetável nos testes.
+- Testes em `SoftSpendTests/LembreteFimDoDiaAgendaTests.swift`
+  (`CentralDeLembretesFalsa`, `TarefasDeLembrete`).
 
 ### Bloqueio do app (Face ID, Touch ID ou código)
 

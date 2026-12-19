@@ -116,10 +116,14 @@ final class BloqueioDoApp: ObservableObject {
             CortinaNaCena.shared.aplicar(cortina, soltarTeclado: soltarTeclado)
         }
         bloqueio.aoMudarAtivo = { _ in
+            let userId = AuthService.shared.currentUser?.id ?? UsuarioSalvo.id() ?? ""
             PainelHojeApp.bloqueioMudou(
                 contexto: BancoLocal.container.mainContext,
-                userId: AuthService.shared.currentUser?.id ?? UsuarioSalvo.id() ?? ""
+                userId: userId
             )
+            // O título do lembrete de fim do dia perde (ou ganha) a cidade.
+            LembreteFimDoDiaApp.replanejar(contexto: BancoLocal.container.mainContext,
+                                           userId: userId)
         }
         return bloqueio
     }()

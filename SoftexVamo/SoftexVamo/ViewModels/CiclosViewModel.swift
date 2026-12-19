@@ -77,6 +77,15 @@ final class CiclosViewModel: ObservableObject {
 
     var depoisDeSalvarLocal: @MainActor () -> Void = {}
 
+    /// Refaz os lembretes de fim do dia (`LembreteFimDoDiaApp.replanejar`)
+    /// depois de cada gravação, com as viagens vivas do usuário lidas do
+    /// banco e o `userId` logado; injetável para os testes usarem a central
+    /// falsa. Só é chamado quando a leitura do banco deu certo.
+    var replanejarLembretes: @MainActor ([CicloSoftex], String) -> Void = { ciclos, userId in
+        _ = LembreteFimDoDiaApp.replanejar(ciclos: ciclos, userId: userId,
+                                           calendario: DiaDoCalendario.calendarioDoAparelho())
+    }
+
     private var diasSkip = 0
     /// Teto do `limit` de `GET /ciclos/{id}/dias` (`le=100` no servidor).
     /// Com 100, a leitura por `skip` só tem mais de uma página em viagem com
@@ -95,8 +104,13 @@ final class CiclosViewModel: ObservableObject {
     private var observadorViagens: ObservadorViagens?
     private var geracaoViagensObservadas: UInt64 = 0
 
+    /// Usuário logado; injetável para os testes não trocarem o
+    /// `AuthService.shared.currentUser` (compartilhado com as suítes que
+    /// rodam em paralelo). Produção lê o `AuthService.shared`.
+    var lerUsuario: @MainActor () -> UserModel? = { AuthService.shared.currentUser }
+
     private var currentUser: UserModel? {
-        AuthService.shared.currentUser
+        lerUsuario()
     }
 
     private let viewModelLogger = Logger(subsystem: "br.com.softspend", category: "CiclosViewModel")
@@ -186,7 +200,7 @@ final class CiclosViewModel: ObservableObject {
         guard let modelContext else { return }
         do {
             try modelContext.save()
-            atualizarPainelHoje()
+            atualizarDepoisDeGravar()
             depoisDeSalvarLocal()
         } catch {
             showError(APIError.serverError(
@@ -205,13 +219,30 @@ final class CiclosViewModel: ObservableObject {
         return try modelContext.fetch(descriptor)
     }
 
-    /// Regrava o resumo "quanto posso gastar hoje" do widget no App Group
-    /// (`PainelHojeApp.atualizar`), com as viagens vivas do usuário lidas do
-    /// banco — `allCiclos` pode estar atrasada em relação ao save.
-    private func atualizarPainelHoje() {
-        PainelHojeApp.atualizar(ciclos: ciclosLocaisDoUsuario(),
-                                userId: currentUser?.id ?? "", hoje: .now,
+    /// Depois de gravar: regrava o resumo "quanto posso gastar hoje" do
+    /// widget no App Group (`PainelHojeApp.atualizar`) e refaz os lembretes
+    /// de fim do dia (`replanejarLembretes`), os dois com as viagens vivas do
+    /// usuário lidas do banco numa leitura só — `allCiclos` pode estar
+    /// atrasada em relação ao save. Leitura que falha não replaneja: a lista
+    /// vazia apagaria os lembretes certos.
+    private func atualizarDepoisDeGravar() {
+        guard modelContext != nil else { return }
+        let userId = currentUser?.id ?? ""
+        let ciclos = try? executarFetch(CiclosLocais.descritorVivos(userId: userId))
+        PainelHojeApp.atualizar(ciclos: ciclos ?? [], userId: userId, hoje: .now,
                                 calendario: DiaDoCalendario.calendarioDoAparelho())
+        if let ciclos {
+            replanejarLembretes(ciclos, userId)
+        }
+    }
+
+    /// Refaz os lembretes de fim do dia lendo o banco agora (sem gravar
+    /// nada). Usado depois que a permissão de notificação é concedida.
+    func replanejarLembretesAgora() {
+        guard modelContext != nil else { return }
+        let userId = currentUser?.id ?? ""
+        guard let ciclos = try? executarFetch(CiclosLocais.descritorVivos(userId: userId)) else { return }
+        replanejarLembretes(ciclos, userId)
     }
     
     func reset() {
@@ -1329,6 +1360,8 @@ final class CiclosViewModel: ObservableObject {
         }
 
         try modelContext.save()
+        // Dia com gasto não recebe o lembrete daquela noite.
+        atualizarDepoisDeGravar()
 
         Task {
             await pedirEnvio()
@@ -1411,6 +1444,8 @@ final class CiclosViewModel: ObservableObject {
         gasto.deletadoEm = Date()
         gasto.syncStatus = .pending
         try modelContext.save()
+        // Era o único gasto do dia: o lembrete daquela noite volta.
+        atualizarDepoisDeGravar()
 
         Task {
             await pedirEnvio()
@@ -1484,9 +1519,11 @@ final class CiclosViewModel: ObservableObject {
         if self.index < self.allCiclos.count {
             self.allCiclos[self.index] = self.atualCiclo
         }
-        
+
         try modelContext.save()
-        
+        // O gasto pode ter mudado de dia: o lembrete de um volta e o do outro sai.
+        atualizarDepoisDeGravar()
+
         Task {
             await pedirEnvio()
         }
