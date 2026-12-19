@@ -7,12 +7,17 @@
 //
 
 import Foundation
+import CoreGraphics
+import SwiftUI
 
 nonisolated enum MoedaNaTela {
     static let real = "BRL"
 
     /// Casas da cotação, as mesmas que o servidor guarda.
     static let casasCotacao: Int16 = 6
+
+    /// Alvo mínimo do seletor de moeda (regra de acessibilidade da tela).
+    static let alvoToqueSeletorMoeda: CGFloat = 44
 
     /// Código da moeda que a tela aceita: o da lista do `GastoEmMoeda`,
     /// normalizado; fora dela, Real.
@@ -23,6 +28,12 @@ nonisolated enum MoedaNaTela {
     /// "Euro (€)" no seletor.
     static func rotulo(_ moeda: GastoEmMoeda.Moeda) -> String {
         "\(moeda.nome) (\(moeda.simbolo))"
+    }
+
+    /// Nos tamanhos de letra de acessibilidade, o "= R$" da cotação vai para
+    /// a linha de baixo; nos demais, segue ao lado do campo.
+    static func conversaoEmLinhaSeparada(tamanho: DynamicTypeSize) -> Bool {
+        tamanho.isAccessibilitySize
     }
 
     /// Cotação digitada: "6,21", "6.21" ou "6,123456" → `Decimal` com até 6

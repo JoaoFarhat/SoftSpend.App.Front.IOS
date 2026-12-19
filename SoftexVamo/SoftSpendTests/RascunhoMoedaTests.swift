@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import SwiftData
+import SwiftUI
 @testable import SoftSpend
 
 /// Lançar e editar gasto em outra moeda pelo `RascunhoGasto` (plano "Lançar
@@ -36,6 +37,18 @@ struct RascunhoMoedaTests {
             cotacaoTexto: r.cotacaoTexto,
             simbolo: simbolo
         )
+    }
+
+    // MARK: Acessibilidade da moeda e da cotação
+
+    @Test func seletorMoedaTemAlvoDeQuarentaEQuatroPontos() {
+        #expect(MoedaNaTela.alvoToqueSeletorMoeda == 44)
+    }
+
+    @Test func conversaoVaiParaLinhaDeBaixoNosTamanhosDeAcessibilidade() {
+        #expect(MoedaNaTela.conversaoEmLinhaSeparada(tamanho: .large) == false)
+        #expect(MoedaNaTela.conversaoEmLinhaSeparada(tamanho: .accessibility1))
+        #expect(MoedaNaTela.conversaoEmLinhaSeparada(tamanho: .accessibility5))
     }
 
     // MARK: Sugestão
