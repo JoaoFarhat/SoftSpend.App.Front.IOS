@@ -681,7 +681,9 @@ e nada de `participantes` no envio.
   nomes de até 40 letras, sem nome vazio ou repetido (nem "Você"). Nome
   novo ganha id `"p" + 8 hexadecimais`, que não muda ao renomear. Só sai
   quem não está em gasto vivo (`GrupoDaViagem.idsEmGasto`, relido na hora
-  de tirar). `paraSalvar` é `nil` sem mudança e `[]` quando todos saem.
+  de tirar); um gasto vivo com divisão ilegível coloca o grupo inteiro
+  nessa lista, porque não dá para saber quem ela cita. `paraSalvar` é
+  `nil` sem mudança e `[]` quando todos saem.
   `editCiclo(participantes:)` grava pelo `definirParticipantes` e lança
   `ErroGrupoComGasto` antes de mexer no banco se alguém com gasto sairia.
   Grupo gravado numa forma que esta versão não lê

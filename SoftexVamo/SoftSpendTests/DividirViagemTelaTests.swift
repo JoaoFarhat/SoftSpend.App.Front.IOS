@@ -213,10 +213,11 @@ struct DividirViagemTelaTests {
 
     // MARK: Grupo na edição da viagem
 
-    func editar(_ vm: CiclosViewModel, _ local: Local, participantes: [Participante]?) async throws {
+    func editar(_ vm: CiclosViewModel, _ local: Local, participantes: [Participante]?,
+                titulo: String? = nil) async throws {
         let portador = CicloSoftex(userId: userId, valor_total: local.ciclo.valor_total,
                                    gasto_total: local.ciclo.gasto_total, periodo: local.ciclo.periodo,
-                                   diaria: local.ciclo.diaria, titulo: local.ciclo.titulo, dias: nil)
+                                   diaria: local.ciclo.diaria, titulo: titulo ?? local.ciclo.titulo, dias: nil)
         try await vm.editCiclo(cicloId: 10, ciclo: portador, participantes: participantes)
     }
 
@@ -262,6 +263,56 @@ struct DividirViagemTelaTests {
 
         // A Ana (sem gasto vivo) sai.
         try await editar(vm, local, participantes: [Participante(id: "beto", nome: "Beto")])
+        #expect(local.ciclo.participantes == [Participante(id: "beto", nome: "Beto")])
+    }
+
+    /// Um gasto vivo cuja divisão esta versão não lê pode citar qualquer
+    /// pessoa do grupo. Sem saber quem é, ninguém sai — e o bloqueio acontece
+    /// antes de qualquer escrita da edição da viagem.
+    @Test func divisaoIlegivelTravaASaidaDeTodosDoGrupoSemGravar() async throws {
+        let local = try viagem(comGrupo: true)
+        let estranho = try gasto(local, "Mercado", 40)
+        estranho.divisaoJSON = #"{"pago_por":"eu","modo":"porcentagem","entre":["eu"]}"#
+        try local.ctx.save()
+        local.ciclo.syncStatus = .synced
+
+        let ids = GrupoDaViagem.idsEmGasto(local.ciclo)
+        #expect(ids == ["eu", "ana", "beto"])
+        var edicao = EdicaoGrupo(participantes: Self.grupo, idsEmGasto: ids)
+        #expect(edicao.podeTirar("ana") == false)
+        #expect(edicao.podeTirar("beto") == false)
+        let anaSaiu = edicao.tirar("ana")
+        let betoSaiu = edicao.tirar("beto")
+        #expect(anaSaiu == false)
+        #expect(betoSaiu == false)
+
+        let vm = viewModel(local)
+        let participantesAntes = local.ciclo.participantesJSON
+        await #expect(throws: ErroGrupoComGasto.self) {
+            try await editar(vm, local, participantes: [Participante(id: "beto", nome: "Beto")],
+                             titulo: "Serra, SC")
+        }
+        await #expect(throws: ErroGrupoComGasto.self) {
+            try await editar(vm, local, participantes: [Participante(id: "ana", nome: "Ana")],
+                             titulo: "Serra, SC")
+        }
+
+        #expect(local.ciclo.participantesJSON == participantesAntes)
+        #expect(local.ciclo.titulo == "Praia, SC")
+        #expect(local.ciclo.syncStatus == .synced)
+    }
+
+    /// O gasto apagado já não conta para o acerto nem para o servidor; a
+    /// divisão ilegível nele não pode travar o grupo.
+    @Test func divisaoIlegivelEmGastoApagadoNaoTravaOGrupo() async throws {
+        let local = try viagem(comGrupo: true)
+        let apagado = try gasto(local, "Mercado", 40)
+        apagado.divisaoJSON = #"{"pago_por":"eu","modo":"porcentagem","entre":["eu"]}"#
+        apagado.deletadoEm = .now
+        try local.ctx.save()
+
+        #expect(GrupoDaViagem.idsEmGasto(local.ciclo).isEmpty)
+        try await editar(viewModel(local), local, participantes: [Participante(id: "beto", nome: "Beto")])
         #expect(local.ciclo.participantes == [Participante(id: "beto", nome: "Beto")])
     }
 
