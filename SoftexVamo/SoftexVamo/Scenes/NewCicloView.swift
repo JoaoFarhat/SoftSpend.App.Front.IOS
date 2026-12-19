@@ -23,7 +23,7 @@ extension EnvironmentValues {
 /// Tela 4: Nova viagem (e Editar viagem). Destino, ida, volta e os campos
 /// ligados total ⇅ diária. O backend continua recebendo o total.
 struct NewCicloView: View {
-    private enum Foco: Hashable { case destino, total, diaria }
+    private enum Foco: Hashable { case destino, total, diaria, pessoa(String), novaPessoa }
     private enum DataAberta { case ida, volta }
 
     @Environment(\.dismiss) private var dismiss
@@ -37,6 +37,10 @@ struct NewCicloView: View {
     @State private var salvando = false
     @State private var confirmandoEncurtar = false
     @State private var gastosEmRisco = 0
+    /// "Grupo" da edição da viagem (plano "Dividir a viagem"). `nil` na
+    /// criação e quando o grupo gravado não é legível nesta versão.
+    @State private var grupo: EdicaoGrupo?
+    @State private var grupoIlegivel = false
     @FocusState private var foco: Foco?
 
     var ciclo: CicloSoftex?
@@ -61,6 +65,11 @@ struct NewCicloView: View {
         _form = State(initialValue: FormularioViagem(ida: ida, volta: volta, total: ciclo.valor_total,
                                                      destino: ciclo.titulo, moeda: ciclo.moeda, calendario: calendario,
                                                      datasOriginais: (ida: ida, volta: volta)))
+        let ilegivel = GrupoDaViagem.grupoIlegivel(ciclo)
+        _grupoIlegivel = State(initialValue: ilegivel)
+        // Os ids que estão em gastos são lidos no `.task` (não no `init`,
+        // que o `State(initialValue:)` repete).
+        _grupo = State(initialValue: ilegivel ? nil : EdicaoGrupo(participantes: ciclo.participantes ?? []))
     }
 
     init(formulario: FormularioViagem? = nil) {
@@ -91,6 +100,9 @@ struct NewCicloView: View {
                     linhaSugestao(textoSugestao)
                 }
                 campoMoeda
+                if isEditing {
+                    secaoGrupo
+                }
 
                 if let erroSalvar {
                     Text(erroSalvar)
@@ -130,6 +142,7 @@ struct NewCicloView: View {
         }
         .task {
             carregarSugestaoDiaria()
+            lerQuemEstaEmGasto()
         }
         .navigationBarHidden(true)
         .confirmationDialog("Encurtar a viagem?", isPresented: $confirmandoEncurtar,
@@ -333,6 +346,150 @@ struct NewCicloView: View {
         .padding(.top, Espaco.p)
     }
 
+    // MARK: Grupo
+
+    /// "Grupo" (só na edição): "Você" fixo e os nomes da viagem. Renomear
+    /// mantém o id; só sai quem não está em nenhum gasto.
+    @ViewBuilder
+    private var secaoGrupo: some View {
+        VStack(alignment: .leading, spacing: Espaco.p) {
+            Text("Grupo")
+                .font(.headline)
+                .foregroundStyle(Tema.texto)
+                .padding(.top, Espaco.m)
+                .accessibilityAddTraits(.isHeader)
+            if let grupo {
+                Text("Com mais gente no grupo, cada gasto pode dizer quem pagou e entre quem se divide.")
+                    .font(.footnote)
+                    .foregroundStyle(Tema.textoFraco)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+                VStack(spacing: 0) {
+                    linhaVoce
+                    ForEach(grupo.participantes, id: \.id) { pessoa in
+                        Rectangle().fill(Tema.borda).frame(height: 0.5).padding(.leading, Espaco.g)
+                        linhaPessoa(pessoa, podeTirar: grupo.podeTirar(pessoa.id))
+                    }
+                    if grupo.cabeMais {
+                        Rectangle().fill(Tema.borda).frame(height: 0.5).padding(.leading, Espaco.g)
+                        linhaAdicionar(grupo)
+                    }
+                }
+                .background(Tema.superficie, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+                if let motivo = grupo.motivoNaoAdiciona {
+                    Text(motivo)
+                        .font(.footnote)
+                        .foregroundStyle(Tema.alertaTexto)
+                        .padding(.horizontal, 2)
+                }
+                if grupo.participantes.contains(where: { !grupo.podeTirar($0.id) }) {
+                    Text("Quem está em algum gasto não pode sair do grupo.")
+                        .font(.footnote)
+                        .foregroundStyle(Tema.textoFraco)
+                        .padding(.horizontal, 2)
+                }
+            } else if grupoIlegivel {
+                Text("O grupo desta viagem foi criado numa versão mais nova do app. Atualize o app para mudar.")
+                    .font(.footnote)
+                    .foregroundStyle(Tema.textoFraco)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+            }
+        }
+        .padding(.top, Espaco.p)
+    }
+
+    private var linhaVoce: some View {
+        HStack {
+            Text(AcertoDaViagem.nomeDono)
+                .foregroundStyle(Tema.texto)
+            Spacer(minLength: Espaco.p)
+            Text("sempre no grupo")
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+        }
+        .font(.body)
+        .frame(minHeight: 44)
+        .padding(.horizontal, Espaco.g)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func linhaPessoa(_ pessoa: Participante, podeTirar: Bool) -> some View {
+        HStack(spacing: Espaco.m) {
+            TextField("Nome", text: Binding(
+                get: { grupo?.participantes.first { $0.id == pessoa.id }?.nome ?? "" },
+                set: { novo in
+                    grupo?.renomear(pessoa.id, para: novo)
+                    erroSalvar = nil
+                }
+            ))
+            .textInputAutocapitalization(.words)
+            .autocorrectionDisabled()
+            .focused($foco, equals: .pessoa(pessoa.id))
+            .foregroundStyle(Tema.texto)
+            .accessibilityLabel("Nome de \(pessoa.nome)")
+            .accessibilityHint("Edite para renomear")
+            Button {
+                tirarDoGrupo(pessoa.id)
+            } label: {
+                Image(systemName: podeTirar ? "minus.circle.fill" : "lock.fill")
+                    .font(.title3)
+                    .foregroundStyle(podeTirar ? Tema.estouro : Tema.textoFraco)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!podeTirar)
+            .accessibilityLabel("Tirar \(pessoa.nome) do grupo")
+            .accessibilityHint(podeTirar ? "" : "\(pessoa.nome) está em algum gasto e não pode sair")
+        }
+        .font(.body)
+        .padding(.leading, Espaco.g)
+        .padding(.trailing, Espaco.p)
+    }
+
+    private func linhaAdicionar(_ grupo: EdicaoGrupo) -> some View {
+        HStack(spacing: Espaco.m) {
+            TextField("Adicionar pessoa", text: Binding(
+                get: { self.grupo?.novoNome ?? "" },
+                set: { self.grupo?.novoNome = EdicaoGrupo.cortar($0) }
+            ))
+            .textInputAutocapitalization(.words)
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+            .focused($foco, equals: .novaPessoa)
+            .onSubmit { adicionarAoGrupo() }
+            .accessibilityLabel("Nome da pessoa para adicionar ao grupo")
+            Button("Adicionar") { adicionarAoGrupo() }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(grupo.podeAdicionar ? Tema.marcaTexto : Tema.textoFraco)
+                .buttonStyle(.plain)
+                .disabled(!grupo.podeAdicionar)
+                .frame(minHeight: 44)
+        }
+        .font(.body)
+        .padding(.horizontal, Espaco.g)
+    }
+
+    private func adicionarAoGrupo() {
+        guard grupo?.adicionar() == true else { return }
+        erroSalvar = nil
+        foco = .novaPessoa
+    }
+
+    /// Relê os gastos na hora de tirar: os dias podem ter chegado do
+    /// servidor depois de a tela abrir.
+    private func tirarDoGrupo(_ id: String) {
+        lerQuemEstaEmGasto()
+        guard grupo?.tirar(id) == true else { return }
+        erroSalvar = nil
+    }
+
+    private func lerQuemEstaEmGasto() {
+        guard let ciclo, grupo != nil else { return }
+        grupo?.idsEmGasto = GrupoDaViagem.idsEmGasto(ciclo)
+    }
+
     // MARK: Ações
 
     /// Barra fixa no topo: "Cancelar" à esquerda e o título pequeno no meio, como nos formulários do
@@ -395,6 +552,11 @@ struct NewCicloView: View {
             return
         }
         guard let total = form.total else { return }
+        grupo?.aparar()
+        if let erro = grupo?.erro {
+            erroSalvar = erro
+            return
+        }
         erroSalvar = nil
         let titulo = form.destino.trimmingCharacters(in: .whitespacesAndNewlines)
         let ida = form.idaDia
@@ -427,6 +589,8 @@ struct NewCicloView: View {
     private func gravar(titulo: String, ida: DiaCivil, volta: DiaCivil, total: Decimal) {
         salvando = true
         let moeda = form.moeda
+        // `nil` sem mudança no grupo: a viagem sem grupo não manda nada.
+        let participantes = grupo?.paraSalvar
         Task {
             if let ciclo {
                 guard let cicloId = ciclo.backendId else {
@@ -454,12 +618,13 @@ struct NewCicloView: View {
                                              titulo: titulo, dias: nil)
                 do {
                     try await cicloViewModel.editCiclo(cicloId: cicloId, ciclo: cicloEditado, dias: novosDias,
-                                                       moeda: moeda)
+                                                       moeda: moeda, participantes: participantes)
                 } catch {
                     salvando = false
-                    // Mesmo aviso do ramo de criação: ErroSemEspaco já traz a
-                    // frase exata; o formulário fica aberto.
-                    erroSalvar = error is ErroSemEspaco
+                    // Mesmo aviso do ramo de criação: ErroSemEspaco e
+                    // ErroGrupoComGasto já trazem a frase exata; o formulário
+                    // fica aberto.
+                    erroSalvar = error is ErroSemEspaco || error is ErroGrupoComGasto
                         ? error.localizedDescription
                         : "Não foi possível salvar a viagem. Tente novamente."
                     return

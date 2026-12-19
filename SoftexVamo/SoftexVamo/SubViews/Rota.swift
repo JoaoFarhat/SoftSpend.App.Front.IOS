@@ -18,6 +18,8 @@ enum Rota: Hashable {
     case todosGastos(filtro: FiltroGastos, cicloId: UUID? = nil)
     case detalheGasto(UUID)
     case fecharViagem(UUID)
+    /// "Dividir a viagem" (saldos e acerto), só em viagem com grupo.
+    case dividirViagem(UUID)
     case perfil
 }
 
