@@ -11,10 +11,13 @@
 import Foundation
 import SwiftData
 import WidgetKit
+import os
 
 /// Fica no isolamento padrão (`MainActor`), como os outros serviços do app:
 /// quem chama (`CiclosViewModel`, `RegistroApplePay`, `MainView`) já está lá.
 enum PainelHojeApp {
+    private static let logger = Logger(subsystem: "br.com.softspend", category: "PainelHoje")
+
     /// `UserDefaults` do App Group; cai no `.standard` quando o entitlement
     /// não está no perfil — o resumo só não sai do app, sem quebrar nada.
     static var userDefaults: UserDefaults {
@@ -50,12 +53,31 @@ enum PainelHojeApp {
 
     /// Regrava o resumo lendo as viagens vivas do banco. É o caminho dos
     /// gatilhos que não passaram por uma lista carregada na tela — em
-    /// particular o `scenePhase == .background`.
+    /// particular o `scenePhase == .background`. Leitura que falha não apaga
+    /// o resumo bom que já estava gravado: nada muda, o widget não recarrega
+    /// e o log leva só o tipo do erro. Lista lida e vazia continua apagando.
     @discardableResult
     static func atualizar(contexto: ModelContext, userId: String, hoje: Date = .now,
-                          defaults: UserDefaults? = nil, calendario: Calendar) -> Bool {
-        atualizar(ciclos: CiclosLocais.vivos(userId: userId, em: contexto),
-                  userId: userId, hoje: hoje, defaults: defaults, calendario: calendario)
+                          defaults: UserDefaults? = nil, calendario: Calendar,
+                          buscarCiclos: @MainActor (String, ModelContext) throws -> [CicloSoftex] = {
+                              try CiclosLocais.vivosOuErro(userId: $0, em: $1)
+                          }) -> Bool {
+        let destino = defaults ?? userDefaults
+        // Com o bloqueio ligado o resumo sai independentemente das viagens:
+        // não precisa ler o banco para apagar (e uma falha não o manteria).
+        if PainelHoje.bloqueioAtivo(em: destino) {
+            return atualizar(ciclos: [], userId: userId, hoje: hoje,
+                             defaults: destino, calendario: calendario)
+        }
+        let ciclos: [CicloSoftex]
+        do {
+            ciclos = try buscarCiclos(userId, contexto)
+        } catch {
+            logger.error("Painel de hoje mantido; falha ao ler as viagens (\(String(describing: type(of: error)), privacy: .public))")
+            return false
+        }
+        return atualizar(ciclos: ciclos, userId: userId, hoje: hoje,
+                         defaults: defaults, calendario: calendario)
     }
 
     /// A chave "Bloquear o app" mudou: regrava (ligado, apaga o resumo;

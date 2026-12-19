@@ -211,38 +211,55 @@ final class CiclosViewModel: ObservableObject {
         }
     }
 
-    /// Único caminho de fetch do ViewModel: além de centralizar a ausência de
+    /// Caminho comum de fetch do ViewModel: além de centralizar a ausência de
     /// `modelContext`, avisa o contador injetado pelos testes de desempenho.
+    /// A consulta compartilhada de viagens vivas usa `CiclosLocais.vivosOuErro`
+    /// para não duplicar o predicado, registrando o mesmo contador antes.
     private func executarFetch<T: PersistentModel>(_ descriptor: FetchDescriptor<T>) throws -> [T] {
         registrarFetch?(String(describing: T.self))
         guard let modelContext else { return [] }
         return try modelContext.fetch(descriptor)
     }
 
+    /// Viagens vivas do usuário com o erro do banco preservado. O fetch é
+    /// contado como os demais sem duplicar o predicado de `CiclosLocais`.
+    private func vivosOuErroDoUsuario(userId: String, em contexto: ModelContext) throws -> [CicloSoftex] {
+        registrarFetch?(String(describing: CicloSoftex.self))
+        return try CiclosLocais.vivosOuErro(userId: userId, em: contexto)
+    }
+
     /// Depois de gravar: regrava o resumo "quanto posso gastar hoje" do
     /// widget no App Group (`PainelHojeApp.atualizar`) e refaz os lembretes
     /// de fim do dia (`replanejarLembretes`), os dois com as viagens vivas do
     /// usuário lidas do banco numa leitura só — `allCiclos` pode estar
-    /// atrasada em relação ao save. Leitura que falha não replaneja: a lista
-    /// vazia apagaria os lembretes certos.
+    /// atrasada em relação ao save. Leitura que falha não regrava o painel
+    /// nem replaneja: a lista vazia apagaria os dois. O log leva só o tipo
+    /// do erro; lista lida e vazia continua apagando.
     private func atualizarDepoisDeGravar() {
-        guard modelContext != nil else { return }
+        guard let modelContext else { return }
         let userId = currentUser?.id ?? ""
-        let ciclos = try? executarFetch(CiclosLocais.descritorVivos(userId: userId))
-        PainelHojeApp.atualizar(ciclos: ciclos ?? [], userId: userId, hoje: .now,
-                                calendario: DiaDoCalendario.calendarioDoAparelho())
-        if let ciclos {
+        do {
+            let ciclos = try vivosOuErroDoUsuario(userId: userId, em: modelContext)
+            PainelHojeApp.atualizar(ciclos: ciclos, userId: userId, hoje: .now,
+                                    calendario: DiaDoCalendario.calendarioDoAparelho())
             replanejarLembretes(ciclos, userId)
+        } catch {
+            viewModelLogger.error("Painel e lembretes mantidos; falha ao ler as viagens (\(String(describing: type(of: error)), privacy: .public))")
         }
     }
 
     /// Refaz os lembretes de fim do dia lendo o banco agora (sem gravar
     /// nada). Usado depois que a permissão de notificação é concedida.
+    /// Leitura que falha mantém os lembretes como estavam.
     func replanejarLembretesAgora() {
-        guard modelContext != nil else { return }
+        guard let modelContext else { return }
         let userId = currentUser?.id ?? ""
-        guard let ciclos = try? executarFetch(CiclosLocais.descritorVivos(userId: userId)) else { return }
-        replanejarLembretes(ciclos, userId)
+        do {
+            let ciclos = try vivosOuErroDoUsuario(userId: userId, em: modelContext)
+            replanejarLembretes(ciclos, userId)
+        } catch {
+            viewModelLogger.error("Lembretes mantidos; falha ao ler as viagens (\(String(describing: type(of: error)), privacy: .public))")
+        }
     }
     
     func reset() {

@@ -73,20 +73,23 @@ enum LembreteFimDoDiaApp {
 
     /// Mesmo `replanejar`, lendo as viagens vivas do usuário no banco. Se a
     /// leitura falhar, não mexe em nada: uma lista vazia por erro apagaria
-    /// os lembretes certos.
+    /// os lembretes certos. O log leva só o tipo do erro.
     @discardableResult
     static func replanejar(contexto: ModelContext, userId: String, agora: Date = .now,
                            central: CentralDeLembretes? = nil,
                            defaults: UserDefaults = .standard,
                            semEspaco: Bool = BancoLocal.semEspacoNoDisco,
                            bloqueado: Bool? = nil,
-                           calendario: Calendar = .current) -> Task<Void, Never>? {
+                           calendario: Calendar = .current,
+                           buscarCiclos: @MainActor (String, ModelContext) throws -> [CicloSoftex] = {
+                               try CiclosLocais.vivosOuErro(userId: $0, em: $1)
+                           }) -> Task<Void, Never>? {
         guard !semEspaco else { return nil }
         let ciclos: [CicloSoftex]
         do {
-            ciclos = try CiclosLocais.vivosOuErro(userId: userId, em: contexto)
+            ciclos = try buscarCiclos(userId, contexto)
         } catch {
-            logger.error("Lembretes não replanejados: falha ao ler as viagens: \(error.localizedDescription, privacy: .public)")
+            logger.error("Lembretes mantidos; falha ao ler as viagens (\(String(describing: type(of: error)), privacy: .public))")
             return nil
         }
         return replanejar(ciclos: ciclos, userId: userId, agora: agora, central: central,

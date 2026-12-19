@@ -25,6 +25,8 @@ struct PainelHojeTests {
     let defaults: UserDefaults
     let userId = "u1"
 
+    private enum ErroLeitura: Error { case falhou }
+
     init() throws {
         container = try ModelContainer(
             for: CicloSoftex.self, DiaSoftex.self, GastosDia.self, UserModel.self,
@@ -227,6 +229,39 @@ struct PainelHojeTests {
                                         hoje: d("11/07"), defaults: defaults,
                                         calendario: cal) == true)
         #expect(PainelHoje.ler(de: defaults) == montar([c]))
+    }
+
+    /// Erro do banco não é "sem viagem": o resumo gravado fica como estava,
+    /// nada é apagado e o retorno `false` não dispara recarga do widget.
+    @Test func buscaQueLancaMantemOResumoEDevolveFalse() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+
+        let mudou = PainelHojeApp.atualizar(
+            contexto: ctx, userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal,
+            buscarCiclos: { (_: String, _: ModelContext) throws -> [CicloSoftex] in
+                throw ErroLeitura.falhou
+            }
+        )
+
+        #expect(mudou == false)
+        #expect(PainelHoje.ler(de: defaults) == painel)
+    }
+
+    /// Uma leitura boa e vazia é mesmo "sem viagem": segue apagando o resumo.
+    @Test func buscaBoaEVaziaSegueApagandoOResumo() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+
+        let mudou = PainelHojeApp.atualizar(
+            contexto: ctx, userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal,
+            buscarCiclos: { _, _ in [] }
+        )
+
+        #expect(mudou == true)
+        #expect(PainelHoje.ler(de: defaults) == nil)
     }
 
     /// Logout/exclusão: apagar devolve `true` quando havia resumo e tira a

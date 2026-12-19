@@ -856,10 +856,14 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   (`RegistroApplePay.registrar`) e no `scenePhase == .background` do
   `MainView`. No background a leitura é feita de novo no banco
   (`PainelHojeApp.atualizar(contexto:)`, pela consulta compartilhada
-  `CiclosLocais.vivos`) — nunca `viewModel.allCiclos`, que pode estar vazia
-  ou ter só a primeira página. `ApagarDadosLocais.apagar` limpa a chave na
-  exclusão de conta e `AuthService.logout` chama `PainelHojeApp.apagar` em
-  toda saída de sessão.
+  `CiclosLocais.vivosOuErro`) — nunca `viewModel.allCiclos`, que pode estar
+  vazia ou ter só a primeira página. Se a leitura falha, o resumo gravado
+  fica como estava: nada é gravado nem apagado, o widget não recarrega e o
+  log leva só o tipo do erro; uma leitura boa e vazia continua apagando.
+  A mesma regra vale para a leitura única do painel e dos lembretes no
+  `CiclosViewModel.atualizarDepoisDeGravar` e no `RegistroApplePay.registrar`.
+  `ApagarDadosLocais.apagar` limpa a chave na exclusão de conta e
+  `AuthService.logout` chama `PainelHojeApp.apagar` em toda saída de sessão.
 - O App Group ainda não existe no provisioning — sem ele,
   `UserDefaults(suiteName:)` cai no `.standard` (fallback já embutido).
   Testes em `SoftSpendTests/PainelHojeTests.swift`.
@@ -901,7 +905,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   "Bloquear o app" ligado, o título sai sem a cidade (`tituloBloqueado`).
 - As viagens vêm **sempre do banco**: `replanejar(contexto:)` usa
   `CiclosLocais.vivosOuErro` e, se a leitura falha, não mexe (lista vazia
-  por erro apagaria os lembretes certos). Nunca `viewModel.allCiclos`.
+  por erro apagaria os lembretes certos); o log leva só o tipo do erro.
+  Nunca `viewModel.allCiclos`.
 - Quem chama: `CiclosViewModel.atualizarDepoisDeGravar` (no `salvarLocal`
   e depois do save de `createNewGasto`, `editGasto` e `deleteGasto`, numa
   leitura só junto com o `PainelHojeApp`; costura `replanejarLembretes`),
