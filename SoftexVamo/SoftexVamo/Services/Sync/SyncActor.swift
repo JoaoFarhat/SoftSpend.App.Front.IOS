@@ -522,10 +522,10 @@ actor SyncActor: ModelActor {
                     atual.periodo = cicloEditado.periodo
                     atual.diaria = cicloEditado.diaria
                     // Sem grupo no aparelho o PUT não manda a chave e o
-                    // servidor devolve o grupo que tem: ele entra aqui.
-                    if let participantes = cicloEditado.participantesJSON {
-                        atual.participantesJSON = participantes
-                    }
+                    // servidor devolve o grupo que tem: ele entra aqui
+                    // (`null` tira). Resposta sem a chave (servidor que não
+                    // conhece o campo) mantém o grupo do aparelho.
+                    atual.receberParticipantesDoServidor(de: cicloEditado)
                     aplicar(.sucesso, em: atual, agora: agora)
                 } else {
                     // Editado durante o envio: os campos locais são os novos.

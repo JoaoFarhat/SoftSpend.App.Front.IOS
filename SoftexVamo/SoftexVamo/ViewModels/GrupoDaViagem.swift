@@ -164,12 +164,19 @@ enum GrupoDaViagem {
     }
 
     /// Ids citados em gastos vivos da viagem: quem pagou, entre quem e as
-    /// partes. Divisão ilegível não entra (o servidor recusa com 422 tirar
-    /// quem ainda está num gasto, e o aviso aparece no envio).
+    /// partes. Um gasto vivo com `divisaoJSON` não vazio que esta versão não
+    /// lê coloca o grupo inteiro (com o dono) nessa lista: sem saber quem a
+    /// divisão cita, ninguém pode sair — o servidor recusaria com 422 e a
+    /// viagem ficaria falhando.
     static func idsEmGasto(_ ciclo: CicloSoftex) -> Set<String> {
         var ids = Set<String>()
+        let grupoTodo = Set((ciclo.participantes ?? []).map(\.id)).union([AcertoDaViagem.idDono])
         for dia in ciclo.dias ?? [] {
             for gasto in dia.gastos where gasto.deletadoEm == nil {
+                if divisaoIlegivel(gasto) {
+                    ids.formUnion(grupoTodo)
+                    continue
+                }
                 guard let divisao = gasto.divisao else { continue }
                 ids.insert(divisao.pagoPor)
                 ids.formUnion(divisao.entre)
@@ -177,5 +184,12 @@ enum GrupoDaViagem {
             }
         }
         return ids
+    }
+
+    /// Divisão guardada que esta versão não consegue ler. O texto vazio não
+    /// conta: sem conteúdo não há ninguém citado.
+    private static func divisaoIlegivel(_ gasto: GastosDia) -> Bool {
+        guard let texto = gasto.divisaoJSON, !texto.isEmpty else { return false }
+        return gasto.divisao == nil
     }
 }

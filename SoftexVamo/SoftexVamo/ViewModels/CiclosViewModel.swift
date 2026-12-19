@@ -1018,7 +1018,9 @@ final class CiclosViewModel: ObservableObject {
             existente.moedaOriginal = gasto.moedaOriginal
             existente.valorOriginal = gasto.valorOriginal
             existente.cotacao = gasto.cotacao
-            existente.divisaoJSON = gasto.divisaoJSON
+            // Resposta sem a chave `divisao` (servidor que não a conhece) não
+            // apaga a divisão já enviada.
+            existente.receberDivisaoDoServidor(de: gasto)
             existente.comprovanteUrl = gasto.comprovanteUrl
             existente.openFinanceStatusRaw = gasto.openFinanceStatusRaw
             existente.openFinanceMatchBackendId = gasto.openFinanceMatchBackendId
@@ -1063,7 +1065,8 @@ final class CiclosViewModel: ObservableObject {
             existente.periodo = ciclo.periodo
             existente.diaria = ciclo.diaria
             existente.moeda = ciclo.moeda
-            existente.participantesJSON = ciclo.participantesJSON
+            // Resposta sem a chave `participantes` não apaga o grupo.
+            existente.receberParticipantesDoServidor(de: ciclo)
             existente.backendId = ciclo.backendId ?? existente.backendId
             existente.userId = userId
             existente.syncStatus = .synced

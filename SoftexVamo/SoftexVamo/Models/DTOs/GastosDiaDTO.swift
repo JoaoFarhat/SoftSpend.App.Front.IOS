@@ -22,9 +22,11 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
     var moeda_original: String? = nil
     var valor_original: Decimal? = nil
     var cotacao: Decimal? = nil
-    /// `gastos.divisao` como veio (qualquer JSON). `nil` no gasto só do dono
-    /// e na resposta de servidor que ainda não conhece o campo.
-    var divisao: JSONLivre? = nil
+    /// `gastos.divisao` como veio (qualquer JSON), em três estados:
+    /// `nulo` no gasto só do dono, `ausente` na resposta de servidor que não
+    /// conhece o campo — aí o aparelho mantém a divisão que tem
+    /// (`GastosDia.divisaoAusenteNaResposta`).
+    var divisao: CampoDaResposta<JSONLivre> = .ausente
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -56,7 +58,8 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         gasto.moedaOriginal = moeda_original
         gasto.valorOriginal = valor_original
         gasto.cotacao = cotacao
-        gasto.divisaoJSON = divisao?.textoJSON
+        gasto.divisaoJSON = divisao.conteudo?.textoJSON
+        gasto.divisaoAusenteNaResposta = divisao.ausente
         gasto.syncStatus = .synced
         return gasto
     }
@@ -66,7 +69,8 @@ nonisolated extension GastosDiaResponse {
     /// Decodificação própria (numa extensão, para manter o init membro a
     /// membro): a `cotacao` vem como texto (o `Decimal` do servidor), e o
     /// `valor_original` é lido como número ou texto. Campo ausente, nulo ou
-    /// ilegível vira `nil` em vez de derrubar a leitura da lista.
+    /// ilegível vira `nil` em vez de derrubar a leitura da lista. A `divisao`
+    /// separa chave ausente de `null` (`CampoDaResposta`).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(Int.self, forKey: .id)
@@ -81,7 +85,25 @@ nonisolated extension GastosDiaResponse {
         moeda_original = (try? c.decodeIfPresent(String.self, forKey: .moeda_original)) ?? nil
         valor_original = c.decimalFlexivel(forKey: .valor_original)
         cotacao = c.decimalFlexivel(forKey: .cotacao)
-        divisao = (try? c.decodeIfPresent(JSONLivre.self, forKey: .divisao)) ?? nil
+        divisao = c.campoDaResposta(forKey: .divisao)
+    }
+
+    /// Escreve como veio: `divisao` ausente fica sem a chave.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(clientId, forKey: .clientId)
+        try c.encodeIfPresent(dia_id, forKey: .dia_id)
+        try c.encode(valor, forKey: .valor)
+        try c.encode(titulo, forKey: .titulo)
+        try c.encode(categoria, forKey: .categoria)
+        try c.encodeIfPresent(comprovante_url, forKey: .comprovante_url)
+        try c.encodeIfPresent(openFinanceStatus, forKey: .openFinanceStatus)
+        try c.encodeIfPresent(openFinanceMatch, forKey: .openFinanceMatch)
+        try c.encodeIfPresent(moeda_original, forKey: .moeda_original)
+        try c.encodeIfPresent(valor_original, forKey: .valor_original)
+        try c.encodeIfPresent(cotacao, forKey: .cotacao)
+        try c.codificarCampo(divisao, forKey: .divisao)
     }
 }
 

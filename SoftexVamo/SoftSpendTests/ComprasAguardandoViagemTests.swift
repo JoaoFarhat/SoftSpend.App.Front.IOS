@@ -80,6 +80,9 @@ struct ComprasAguardandoViagemTests {
     /// outros usuários não se perdem num arquivo que dá para recuperar.
     @Test func arquivoCorrompidoVaiParaQuarentenaELeComoVazia() throws {
         try Data("lixo não-json".utf8).write(to: arquivo)
+        // O JSON corrompido vai para a quarentena dentro do próprio `contem`,
+        // que devolve `false` em vez de lançar.
+        #expect(try fila.contem(id: UUID()) == false)
         #expect(fila.todas().isEmpty)
         #expect(fila.ler(userId: userId).isEmpty)
 
@@ -141,8 +144,8 @@ struct ComprasAguardandoViagemTests {
     }
 
     /// Arquivo que existe mas não lê (permissão) não pode virar lista vazia:
-    /// `adicionar` lança em vez de sobrescrever os itens de todos os usuários
-    /// e `ler` segue devolvendo vazio sem derrubar o app.
+    /// `contem` e `adicionar` lançam em vez de sobrescrever os itens de todos
+    /// os usuários, e `ler` segue devolvendo vazio sem derrubar o app.
     @Test func arquivoIlegivelNaoEhLidoComoVazioNemSobrescrito() throws {
         try fila.adicionar(compra(valor: 42))
         try FileManager.default.setAttributes(
@@ -153,13 +156,56 @@ struct ComprasAguardandoViagemTests {
         }
 
         #expect(fila.ler(userId: userId).isEmpty)
-        #expect(!fila.contem(id: UUID()))
+        #expect(throws: (any Error).self) { try fila.contem(id: UUID()) }
         #expect(throws: (any Error).self) { try fila.adicionar(compra()) }
 
         // Voltou a permissão, a fila continua lá — nada foi sobrescrito.
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o644], ofItemAtPath: arquivo.path)
         #expect(fila.ler(userId: userId).map(\.valor) == [42])
+    }
+
+    @Test func contemComArquivoAusenteDevolveFalse() throws {
+        #expect(try fila.contem(id: UUID()) == false)
+    }
+
+    /// Uma pasta no caminho do arquivo simula a leitura impossível (I/O):
+    /// `contem` lança em vez de virar `false` e calar o "Lançar".
+    @Test func contemComPastaNoLugarDoArquivoLanca() throws {
+        try FileManager.default.createDirectory(at: arquivo, withIntermediateDirectories: false)
+        #expect(throws: (any Error).self) { try fila.contem(id: UUID()) }
+    }
+
+    @Test func removerComArquivoIlegivelDevolveFalseEMantemACompra() throws {
+        let item = compra(valor: 42, recebidaEm: Date(timeIntervalSince1970: 1_780_000_000))
+        try fila.adicionar(item)
+        let dados = try Data(contentsOf: arquivo)
+
+        try FileManager.default.removeItem(at: arquivo)
+        try FileManager.default.createDirectory(at: arquivo, withIntermediateDirectories: false)
+
+        #expect(fila.remover(id: item.id) == false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: arquivo.path).isEmpty)
+
+        try FileManager.default.removeItem(at: arquivo)
+        try dados.write(to: arquivo)
+        #expect(fila.ler(userId: userId) == [item])
+    }
+
+    @Test func removerNormalDevolveTrueETiraACompra() throws {
+        let item = compra()
+        try fila.adicionar(item)
+
+        #expect(fila.remover(id: item.id) == true)
+        #expect(fila.ler(userId: userId).isEmpty)
+    }
+
+    @Test func textoDoAvisoDeDescarte() {
+        #expect(ComprasSemViagemView.textoErroDescartar == "Não foi possível descartar esta compra. Tente de novo.")
+    }
+
+    @Test func textoDoAvisoDeFilaIlegivel() {
+        #expect(ComprasSemViagemView.textoErroFilaIlegivel == "Não foi possível ler esta compra agora. Tente de novo.")
     }
 
     /// Pasta que não existe: a escrita atômica falha e `adicionar` lança — a

@@ -137,6 +137,7 @@ struct ConfirmarGastoView: View {
     private var hojeDia: DiaCivil { DiaCivil(instante: hoje, fuso: DiaDoCalendario.fusoDoAparelho()) }
 
     @EnvironmentObject private var viewModel: CiclosViewModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var foco: Campo?
     @State private var adicionandoComprovante = false
     @State private var opcoesComprovante = false
@@ -350,6 +351,9 @@ struct ConfirmarGastoView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Tema.textoFraco)
             }
+            .frame(minWidth: MoedaNaTela.alvoToqueSeletorMoeda,
+                   minHeight: MoedaNaTela.alvoToqueSeletorMoeda)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Moeda, \(moedaAtual?.nome ?? "Real")")
@@ -364,6 +368,7 @@ struct ConfirmarGastoView: View {
     @ViewBuilder
     private var linhaCotacao: some View {
         if !rascunho.emReais {
+            let separarConversao = MoedaNaTela.conversaoEmLinhaSeparada(tamanho: dynamicTypeSize)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Cotação")
@@ -380,18 +385,27 @@ struct ConfirmarGastoView: View {
                     if rascunho.buscandoCotacao {
                         ProgressView().controlSize(.mini)
                     }
-                    if rascunho.cotacao != nil {
-                        Text("· = \(formatarBRL(rascunho.valor))")
+                    if !separarConversao, let textoConvertido = textoConvertidoCotacao {
+                        Text(textoConvertido)
                             .foregroundStyle(Tema.texto)
                     }
                     Spacer(minLength: 0)
                 }
                 .font(.body)
                 .monospacedDigit()
-                Text(textoApoioCotacao)
-                    .font(.footnote)
-                    .foregroundStyle(Tema.textoFraco)
-                    .fixedSize(horizontal: false, vertical: true)
+                if separarConversao, let textoConvertido = textoConvertidoCotacao {
+                    Text(textoConvertido)
+                        .font(.body)
+                        .monospacedDigit()
+                        .foregroundStyle(Tema.texto)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !textoApoioCotacao.isEmpty {
+                    Text(textoApoioCotacao)
+                        .font(.footnote)
+                        .foregroundStyle(Tema.textoFraco)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Espaco.g)
@@ -402,17 +416,18 @@ struct ConfirmarGastoView: View {
         }
     }
 
+    private var textoConvertidoCotacao: String? {
+        guard rascunho.cotacao != nil else { return nil }
+        return "· = \(formatarBRL(rascunho.valor))"
+    }
+
     private var textoApoioCotacao: String {
-        if rascunho.buscandoCotacao && rascunho.cotacaoTexto.isEmpty {
-            return "Buscando a cotação do dia. \(MoedaNaTela.avisoCotacao)"
-        }
-        if rascunho.faltaCotacao {
-            return "Digite a cotação (reais por 1 \(moedaAtual?.simbolo ?? "")) para salvar."
-        }
-        if rascunho.origemCotacao == .ultimaUsada {
-            return "Última cotação que você usou nesta moeda; ajuste se quiser."
-        }
-        return MoedaNaTela.avisoCotacao
+        MoedaNaTela.textoApoioCotacao(
+            origem: rascunho.origemCotacao,
+            buscando: rascunho.buscandoCotacao,
+            cotacaoTexto: rascunho.cotacaoTexto,
+            simbolo: moedaAtual?.simbolo ?? ""
+        )
     }
 
     // MARK: Campos

@@ -112,9 +112,15 @@ struct DivisaoSyncTests {
         JSONLivre(textoJSON: JSONLivre.texto(de: valor))
     }
 
+    /// Campo da resposta com valor.
+    func valor(_ valor: some Encodable) -> CampoDaResposta<JSONLivre> {
+        CampoDaResposta(json(valor))
+    }
+
     /// O que o servidor falso tem agora, no formato do `GET /ciclos/{id}/dias`.
-    /// `divisao` troca a do servidor (editada em outro aparelho).
-    func diasDoServidor(divisao: JSONLivre?? = .none) -> [DiaSoftex] {
+    /// `divisao` troca a do servidor (editada em outro aparelho, `null` ou
+    /// sem a chave); `nil` usa a que o servidor falso responderia.
+    func diasDoServidor(divisao: CampoDaResposta<JSONLivre>? = nil) -> [DiaSoftex] {
         let gastos = api.gastos
         return api.dias.map { d in
             DiaSoftex(from: DiaSoftexResponse(
@@ -125,7 +131,7 @@ struct DivisaoSyncTests {
                         categoria: g.categoria, comprovante_url: g.comprovanteUrl,
                         openFinanceStatus: nil, openFinanceMatch: nil,
                         moeda_original: g.moedaOriginal, valor_original: g.valorOriginal,
-                        cotacao: g.cotacao, divisao: divisao ?? g.divisao
+                        cotacao: g.cotacao, divisao: divisao ?? api.campoDivisao(de: g)
                     )
                 }
             ))
@@ -133,13 +139,23 @@ struct DivisaoSyncTests {
     }
 
     /// O ciclo do servidor falso, no formato do `GET /ciclos/resumo`.
-    func cicloDoServidor(participantes: JSONLivre?? = .none) throws -> CicloSoftex {
+    /// `participantes` troca o grupo da resposta; `nil` usa o que o servidor
+    /// falso responderia.
+    func cicloDoServidor(participantes: CampoDaResposta<JSONLivre>? = nil) throws -> CicloSoftex {
         let c = try #require(api.ciclos.first)
         return CicloSoftex(from: CicloResponse(
             id: c.id, clientId: c.clientId, valor_total: c.valorTotal, gasto_total: 55,
             periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil,
-            moeda: c.moeda, participantes: participantes ?? c.participantes
+            moeda: c.moeda, participantes: participantes ?? api.campoParticipantes(de: c)
         ))
+    }
+
+    /// Lê os dias e a lista de viagens do servidor e salva.
+    func lerDoServidor(_ local: Local, divisao: CampoDaResposta<JSONLivre>? = nil,
+                       participantes: CampoDaResposta<JSONLivre>? = nil) async throws {
+        try await refreshDias(local, servidor: diasDoServidor(divisao: divisao))
+        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: participantes))
+        try local.ctx.save()
     }
 
     func refreshDias(_ local: Local, servidor: [DiaSoftex]) async throws {
@@ -495,8 +511,8 @@ struct DivisaoSyncTests {
         var local = try lerLocal()
 
         let novoGrupo = Self.grupo + [Participante(id: "caio", nome: "Caio")]
-        try await refreshDias(local, servidor: diasDoServidor(divisao: json(Self.igual)))
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: json(novoGrupo)))
+        try await refreshDias(local, servidor: diasDoServidor(divisao: valor(Self.igual)))
+        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: valor(novoGrupo)))
         try local.ctx.save()
 
         local = try lerLocal()
@@ -505,9 +521,191 @@ struct DivisaoSyncTests {
         #expect(local.ciclo.participantes == novoGrupo)
 
         // E o servidor tirando a divisão também entra.
-        try await refreshDias(local, servidor: diasDoServidor(divisao: .some(nil)))
+        try await refreshDias(local, servidor: diasDoServidor(divisao: .nulo))
         try local.ctx.save()
         #expect(try lerLocal().gasto.divisaoJSON == nil)
+    }
+
+    // MARK: Resposta sem a chave (servidor que não conhece a divisão)
+
+    /// O caso que motivou o `CampoDaResposta`: o servidor sem a divisão (o de
+    /// hoje, ou um deploy voltado para trás) recebe a divisão e o grupo,
+    /// ignora, e responde sem as chaves. Nem a resposta do envio nem a
+    /// leitura seguinte apagam o que está no iPhone.
+    @Test func servidorSemDivisaoNaoApagaADivisaoNemOGrupo() async throws {
+        api.responderSemDivisaoNemGrupo()
+        try criarViagemDividida()
+        #expect(await sync() == 0)
+        #expect(api.ciclos.first?.participantes == nil)
+        #expect(api.gastos.first?.divisao == nil)
+
+        var local = try lerLocal()
+        #expect(local.gasto.syncStatus == .synced)
+        #expect(local.gasto.divisao == porValores)
+        #expect(local.ciclo.participantes == Self.grupo)
+
+        // Leitura da lista e dos dias, sem as chaves.
+        try await lerDoServidor(local)
+        local = try lerLocal()
+        #expect(local.gasto.syncStatus == .synced)
+        #expect(local.gasto.divisao == porValores)
+        #expect(local.ciclo.syncStatus == .synced)
+        #expect(local.ciclo.participantes == Self.grupo)
+
+        // Resposta do `PUT` da viagem, sem a chave.
+        local.ciclo.titulo = "Praia e serra"
+        local.ciclo.syncStatus = .pending
+        try local.ctx.save()
+        #expect(await sync() == 0)
+        let editada = try lerLocal().ciclo
+        #expect(editada.syncStatus == .synced)
+        #expect(editada.titulo == "Praia e serra")
+        #expect(editada.participantes == Self.grupo)
+    }
+
+    /// Gasto `.synced` com divisão lido dos dias: sem a chave mantém, `null`
+    /// apaga, valor troca.
+    @Test func leituraDosDiasSeparaChaveAusenteDeNulo() async throws {
+        try criarViagemDividida()
+        #expect(await sync() == 0)
+        var local = try lerLocal()
+
+        try await refreshDias(local, servidor: diasDoServidor(divisao: .ausente))
+        try local.ctx.save()
+        local = try lerLocal()
+        #expect(local.gasto.divisao == porValores)
+        #expect(local.gasto.syncStatus == .synced)
+
+        try await refreshDias(local, servidor: diasDoServidor(divisao: valor(Self.igual)))
+        try local.ctx.save()
+        local = try lerLocal()
+        #expect(local.gasto.divisao == Self.igual)
+
+        try await refreshDias(local, servidor: diasDoServidor(divisao: .nulo))
+        try local.ctx.save()
+        local = try lerLocal()
+        #expect(local.gasto.divisaoJSON == nil)
+        #expect(local.gasto.syncStatus == .synced)
+    }
+
+    /// Grupo da viagem `.synced` lido da lista: sem a chave mantém, `null`
+    /// apaga, valor troca.
+    @Test func leituraDaListaSeparaChaveAusenteDeNulo() async throws {
+        try criarViagemDividida()
+        #expect(await sync() == 0)
+        var local = try lerLocal()
+        let novoGrupo = [Participante(id: "caio", nome: "Caio")]
+
+        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: .ausente))
+        try local.ctx.save()
+        local = try lerLocal()
+        #expect(local.ciclo.participantes == Self.grupo)
+        #expect(local.ciclo.syncStatus == .synced)
+
+        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: valor(novoGrupo)))
+        try local.ctx.save()
+        local = try lerLocal()
+        #expect(local.ciclo.participantes == novoGrupo)
+
+        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: .nulo))
+        try local.ctx.save()
+        local = try lerLocal()
+        #expect(local.ciclo.participantesJSON == nil)
+        #expect(local.ciclo.syncStatus == .synced)
+    }
+
+    /// Resposta do `PUT` da viagem: sem a chave mantém, `null` apaga, valor
+    /// troca.
+    @Test func respostaDoPutDaViagemSeparaChaveAusenteDeNulo() async throws {
+        try criarViagemDividida()
+        #expect(await sync() == 0)
+        let novoGrupo = [Participante(id: "caio", nome: "Caio")]
+
+        func editarEEnviar(_ titulo: String, resposta: CampoDaResposta<JSONLivre>) async throws -> CicloSoftex {
+            let local = try lerLocal()
+            local.ciclo.titulo = titulo
+            local.ciclo.syncStatus = .pending
+            try local.ctx.save()
+            api.forcarParticipantesNaResposta(resposta)
+            #expect(await sync() == 0)
+            let ciclo = try lerLocal().ciclo
+            #expect(ciclo.syncStatus == .synced)
+            #expect(ciclo.titulo == titulo)
+            return ciclo
+        }
+
+        let semAChave = try await editarEEnviar("Praia 2", resposta: .ausente)
+        #expect(semAChave.participantes == Self.grupo)
+        let comOutro = try await editarEEnviar("Praia 3", resposta: valor(novoGrupo))
+        #expect(comOutro.participantes == novoGrupo)
+        let comNulo = try await editarEEnviar("Praia 4", resposta: .nulo)
+        #expect(comNulo.participantesJSON == nil)
+    }
+
+    /// Com alteração local, nenhum dos três estados mexe na divisão nem no
+    /// grupo do aparelho.
+    @Test func comAlteracaoLocalNenhumEstadoDaRespostaMuda() async throws {
+        try criarViagemDividida()
+        #expect(await sync() == 0)
+        let grupoLocal = [Participante(id: "ana", nome: "Ana")]
+
+        var local = try lerLocal()
+        MudancaNaDivisao.definir(Self.igual).aplicar(em: local.gasto)
+        local.gasto.syncStatus = .pending
+        local.ciclo.definirParticipantes(grupoLocal)
+        local.ciclo.syncStatus = .pending
+        try local.ctx.save()
+
+        // (divisão, grupo) da resposta: sem a chave, `null` e outro valor.
+        let respostas: [(CampoDaResposta<JSONLivre>, CampoDaResposta<JSONLivre>)] = [
+            (.ausente, .ausente),
+            (.nulo, .nulo),
+            (valor(porValores), valor([Participante(id: "caio", nome: "Caio")])),
+        ]
+        for (divisao, participantes) in respostas {
+            try await refreshDias(local, servidor: diasDoServidor(divisao: divisao))
+            viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: participantes))
+            try local.ctx.save()
+
+            local = try lerLocal()
+            #expect(local.gasto.divisao == Self.igual)
+            #expect(local.gasto.syncStatus == .pending)
+            #expect(local.ciclo.participantes == grupoLocal)
+            #expect(local.ciclo.syncStatus == .pending)
+        }
+    }
+
+    /// Viagem sem grupo e gasto sem divisão: resposta sem as chaves os deixa
+    /// como estão (sem grupo, sem divisão) — o "manter" não inventa nada.
+    @Test func respostaSemAsChavesDeViagemSemGrupoSegueSemGrupo() async throws {
+        let ctx = ModelContext(container)
+        let ciclo = CicloSoftex(
+            userId: userId, valor_total: 300, gasto_total: 8,
+            periodo: "01/09 - 03/09", diaria: 100, titulo: "Recife", dias: []
+        )
+        ctx.insert(ciclo)
+        let dia = DiaSoftex(data: Calendar.current.startOfDay(for: .now), saldo: 100)
+        ctx.insert(dia)
+        dia.ciclo = ciclo
+        ctx.insert(GastosDia(valor: 8, titulo: "Café", categoria: .ALIMENTACAO, dia: dia))
+        try ctx.save()
+        api.responderSemDivisaoNemGrupo()
+        #expect(await sync() == 0)
+
+        var local = try lerLocal()
+        try await lerDoServidor(local)
+        local = try lerLocal()
+        #expect(local.ciclo.participantesJSON == nil)
+        #expect(local.ciclo.syncStatus == .synced)
+        #expect(local.gasto.divisaoJSON == nil)
+        #expect(local.gasto.syncStatus == .synced)
+
+        // E o `PUT` da viagem sem a chave também.
+        local.ciclo.titulo = "Recife e Olinda"
+        local.ciclo.syncStatus = .pending
+        try local.ctx.save()
+        #expect(await sync() == 0)
+        #expect(try lerLocal().ciclo.participantesJSON == nil)
     }
 
     // MARK: Forma que esta versão não entende
@@ -534,30 +732,79 @@ struct DivisaoSyncTests {
         #expect(divisao["nota"] as? String == "rodízio")
         #expect(divisao["fechado"] as? Bool == true)
         #expect((divisao["pesos"] as? [String: Any])?["eu"] as? Int == 2)
-        #expect(JSONLivre(textoJSON: guardado) == resposta.divisao)
+        let relido = try #require(JSONLivre(textoJSON: guardado))
+        #expect(resposta.divisao == .valor(relido))
     }
 
+    /// A leitura separa chave ausente de `null`, e nenhum dos dois derruba a
+    /// leitura.
     @Test func respostaSemOsCamposNaoQuebra() throws {
         let gastoJSON = Data("""
         {"id": 1, "client_id": "c1", "dia_id": 3, "valor": 25.5, "titulo": "Almoço",
          "categoria": "ALIMENTACAO", "comprovante_url": null}
         """.utf8)
         let gasto = try JSONDecoder().decode(GastosDiaResponse.self, from: gastoJSON)
-        #expect(gasto.divisao == nil)
-        #expect(GastosDia(from: gasto).divisaoJSON == nil)
+        #expect(gasto.divisao == .ausente)
+        let semAChave = GastosDia(from: gasto)
+        #expect(semAChave.divisaoJSON == nil)
+        #expect(semAChave.divisaoAusenteNaResposta)
 
         let nulo = Data("""
         {"id": 1, "valor": 25.5, "titulo": "Almoço", "categoria": "ALIMENTACAO", "divisao": null}
         """.utf8)
-        #expect(try JSONDecoder().decode(GastosDiaResponse.self, from: nulo).divisao == nil)
+        let gastoNulo = try JSONDecoder().decode(GastosDiaResponse.self, from: nulo)
+        #expect(gastoNulo.divisao == .nulo)
+        #expect(!GastosDia(from: gastoNulo).divisaoAusenteNaResposta)
 
         let cicloJSON = Data("""
         {"id": 7, "client_id": "v1", "valor_total": 300, "gasto_total": 0,
          "periodo": "01/09 - 03/09", "diaria": 100, "titulo": "Recife", "participantes": null}
         """.utf8)
         let ciclo = try JSONDecoder().decode(CicloResponse.self, from: cicloJSON)
-        #expect(ciclo.participantes == nil)
+        #expect(ciclo.participantes == .nulo)
         #expect(CicloSoftex(from: ciclo).participantesJSON == nil)
+        #expect(!CicloSoftex(from: ciclo).participantesAusentesNaResposta)
+
+        let cicloSemAChave = Data("""
+        {"id": 7, "client_id": "v1", "valor_total": 300, "gasto_total": 0,
+         "periodo": "01/09 - 03/09", "diaria": 100, "titulo": "Recife", "moeda": "EUR"}
+        """.utf8)
+        let lido = try JSONDecoder().decode(CicloResponse.self, from: cicloSemAChave)
+        #expect(lido.participantes == .ausente)
+        #expect(lido.moeda == "EUR")
+        #expect(CicloSoftex(from: lido).participantesAusentesNaResposta)
+
+        let cicloComGrupo = Data("""
+        {"id": 7, "valor_total": 300, "gasto_total": 0, "periodo": "01/09 - 03/09",
+         "diaria": 100, "titulo": "Recife", "participantes": [{"id": "ana", "nome": "Ana"}]}
+        """.utf8)
+        let comGrupo = CicloSoftex(from: try JSONDecoder().decode(CicloResponse.self, from: cicloComGrupo))
+        #expect(comGrupo.participantes == [Participante(id: "ana", nome: "Ana")])
+        #expect(!comGrupo.participantesAusentesNaResposta)
+    }
+
+    /// Escrever a resposta de volta (`Encodable`) respeita os três estados:
+    /// sem a chave, `null` e valor.
+    @Test func respostaEscritaMantemOsTresEstados() throws {
+        func viagem(_ participantes: CampoDaResposta<JSONLivre>) throws -> [String: Any] {
+            try corpo(CicloResponse(
+                id: 7, clientId: "v1", valor_total: 300, gasto_total: 0, periodo: "01/09 - 03/09",
+                diaria: 100, titulo: "Recife", dias: nil, moeda: "BRL", participantes: participantes
+            ))
+        }
+        let semAChave = try viagem(.ausente)
+        let nula = try viagem(.nulo)
+        let comGrupo = try viagem(valor(Self.grupo))
+        #expect(!semAChave.keys.contains("participantes"))
+        #expect(nula["participantes"] is NSNull)
+        #expect((comGrupo["participantes"] as? [Any])?.count == 2)
+
+        let gasto = try JSONDecoder().decode(GastosDiaResponse.self, from: try JSONEncoder().encode(
+            GastosDiaResponse(id: 1, clientId: "c1", dia_id: 3, valor: 8, titulo: "Café", categoria: .ALIMENTACAO,
+                              comprovante_url: nil, openFinanceStatus: nil, openFinanceMatch: nil,
+                              divisao: .nulo)
+        ))
+        #expect(gasto.divisao == .nulo)
     }
 }
 
