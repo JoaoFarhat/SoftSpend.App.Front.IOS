@@ -633,9 +633,19 @@ acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
   `CicloCreateRequest`/`CicloUpdateRequest` só mandam `participantes` quando
   há grupo: no `PUT`, chave ausente faz o servidor manter a lista, então
   viagem sem grupo no aparelho nunca apaga o de lá (para tirar o grupo,
-  mandar `[]`). As respostas leem os dois campos como `JSONLivre` (ausente
-  ou `null` vira `nil`; nunca derruba a leitura). Na resposta do `PUT` da
-  viagem sem mudança no meio, o grupo que voltou entra no aparelho.
+  mandar `[]`).
+- Resposta: os dois campos vêm em três estados
+  (`CampoDaResposta<JSONLivre>`, `Models/DTOs/CampoDaResposta.swift`):
+  `ausente` (a chave não veio: servidor que não conhece o campo ou deploy
+  voltado para trás) **mantém** o que o aparelho tem; `nulo` apaga; `valor`
+  troca. Nunca derruba a leitura. O modelo montado da resposta leva o
+  "ausente" em `@Transient` (`GastosDia.divisaoAusenteNaResposta`,
+  `CicloSoftex.participantesAusentesNaResposta`, nunca gravados), e toda
+  cópia passa por `receberDivisaoDoServidor(de:)`/
+  `receberParticipantesDoServidor(de:)`: leitura dos dias, da lista de
+  viagens e resposta do `PUT` da viagem sem mudança no meio. Sem isso, o
+  servidor que ignora a divisão apagaria a divisão e o grupo já enviados
+  na leitura seguinte, sem aviso.
 - `FotoCiclo`/`FotoGasto` incluem o texto: trocar a divisão ou o grupo
   durante o envio é mudança (`.pending`). A leitura do servidor
   (`salvarOuAtualizarCicloLocal`, `salvarOuAtualizarGastoLocal`) só copia
@@ -658,7 +668,9 @@ acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
 - Testes em `SoftSpendTests/DivisaoSyncTests.swift` e
   `MigracaoV4Tests.swift`; o `FakeSyncAPI` guarda os dois campos (`PUT` da
   viagem sem a chave mantém o grupo; `PUT` do gasto com `null` apaga e sem
-  a chave mantém).
+  a chave mantém). `responderSemDivisaoNemGrupo()` faz o servidor falso
+  ignorar os dois campos e responder sem as chaves;
+  `forcarParticipantesNaResposta(_:)` força o estado do grupo na resposta.
 
 ### Comparar viagens e sugestão de diária
 

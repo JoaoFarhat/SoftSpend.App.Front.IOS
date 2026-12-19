@@ -46,9 +46,11 @@ nonisolated struct CicloResponse: Codable, Sendable {
     /// `nil` na resposta de servidor que ainda não conhece o campo (a viagem
     /// fica em `"BRL"`).
     var moeda: String? = nil
-    /// `ciclos.participantes` como veio (qualquer JSON). `nil` sem grupo ou
-    /// na resposta de servidor que ainda não conhece o campo.
-    var participantes: JSONLivre? = nil
+    /// `ciclos.participantes` como veio (qualquer JSON), em três estados:
+    /// `nulo` sem grupo, `ausente` na resposta de servidor que não conhece o
+    /// campo — aí o aparelho mantém o grupo que tem
+    /// (`CicloSoftex.participantesAusentesNaResposta`).
+    var participantes: CampoDaResposta<JSONLivre> = .ausente
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -61,5 +63,39 @@ nonisolated struct CicloResponse: Codable, Sendable {
         case dias
         case moeda
         case participantes
+    }
+}
+
+nonisolated extension CicloResponse {
+    /// Decodificação própria (numa extensão, para manter o init membro a
+    /// membro) só por causa dos `participantes`, que separam chave ausente
+    /// de `null`. O resto lê como o `Codable` sintetizado lia.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id)
+        clientId = try c.decodeIfPresent(String.self, forKey: .clientId)
+        valor_total = try c.decode(Decimal.self, forKey: .valor_total)
+        gasto_total = try c.decode(Decimal.self, forKey: .gasto_total)
+        periodo = try c.decode(String.self, forKey: .periodo)
+        diaria = try c.decode(Decimal.self, forKey: .diaria)
+        titulo = try c.decode(String.self, forKey: .titulo)
+        dias = try c.decodeIfPresent([DiaSoftexResponse].self, forKey: .dias)
+        moeda = try c.decodeIfPresent(String.self, forKey: .moeda)
+        participantes = c.campoDaResposta(forKey: .participantes)
+    }
+
+    /// Escreve como veio: `participantes` ausente fica sem a chave.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(clientId, forKey: .clientId)
+        try c.encode(valor_total, forKey: .valor_total)
+        try c.encode(gasto_total, forKey: .gasto_total)
+        try c.encode(periodo, forKey: .periodo)
+        try c.encode(diaria, forKey: .diaria)
+        try c.encode(titulo, forKey: .titulo)
+        try c.encodeIfPresent(dias, forKey: .dias)
+        try c.encodeIfPresent(moeda, forKey: .moeda)
+        try c.codificarCampo(participantes, forKey: .participantes)
     }
 }

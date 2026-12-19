@@ -51,6 +51,21 @@ nonisolated final class GastosDia {
         JSONLivre(textoJSON: divisaoJSON)
     }
 
+    /// Só no gasto montado de uma resposta do servidor (nunca gravado): a
+    /// resposta veio **sem** a chave `divisao` (servidor que não conhece o
+    /// campo). Quem copia a resposta para o gasto do aparelho mantém a
+    /// divisão que ele tem, em vez de apagá-la (`CampoDaResposta`).
+    @Transient
+    var divisaoAusenteNaResposta: Bool = false
+
+    /// Copia a divisão de um gasto montado da resposta do servidor: resposta
+    /// sem a chave `divisao` mantém a do aparelho; `null` tira e valor troca.
+    /// Quem chama já conferiu que não há alteração local.
+    func receberDivisaoDoServidor(de resposta: GastosDia) {
+        guard !resposta.divisaoAusenteNaResposta else { return }
+        divisaoJSON = resposta.divisaoJSON
+    }
+
     /// "Divisão a refazer" (regra 4 do plano da divisão): dividido por
     /// valores e o valor do gasto mudou depois, então as partes não somam
     /// mais. O pedido não manda a chave `divisao` — o servidor mantém a que
@@ -207,7 +222,8 @@ nonisolated final class GastosDia {
         self.moedaOriginal = dto.moeda_original
         self.valorOriginal = dto.valor_original
         self.cotacao = dto.cotacao
-        self.divisaoJSON = dto.divisao?.textoJSON
+        self.divisaoJSON = dto.divisao.conteudo?.textoJSON
+        self.divisaoAusenteNaResposta = dto.divisao.ausente
         self.syncStatus = .synced
         aplicarOpenFinanceStatus(dto.openFinanceStatus, match: dto.openFinanceMatch)
     }
@@ -274,7 +290,7 @@ nonisolated final class GastosDia {
             moeda_original: moedaOriginal,
             valor_original: valorOriginal,
             cotacao: cotacao,
-            divisao: divisaoParaEnvio
+            divisao: CampoDaResposta(divisaoParaEnvio)
         )
     }
     
