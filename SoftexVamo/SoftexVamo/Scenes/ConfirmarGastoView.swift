@@ -150,7 +150,7 @@ struct ConfirmarGastoView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var tamanhoValor: CGFloat = 38
     @ScaledMetric(relativeTo: .body) private var larguraMiniatura: CGFloat = 52
 
-    private enum Campo { case valor, cotacao, descricao }
+    private enum Campo: Hashable { case valor, cotacao, descricao, parte(String) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -179,6 +179,8 @@ struct ConfirmarGastoView: View {
                     // em que o lançamento abriu (decisão do usuário de 10/11).
                     campoData
                     categorias
+                    // Só em viagem com grupo: sem grupo a tela fica como antes.
+                    secaoDivisao
                     faixaSobra
                 }
                 .padding(.horizontal, Espaco.g + 2)
@@ -534,6 +536,149 @@ struct ConfirmarGastoView: View {
         .accessibilityAddTraits(selecionada ? .isSelected : [])
     }
 
+    // MARK: Divisão (viagem com grupo)
+
+    /// "Pagou" e "Dividir entre" (partes iguais ou valores). Não existe em
+    /// viagem sem grupo; divisão que esta versão não lê só ganha um aviso.
+    @ViewBuilder
+    private var secaoDivisao: some View {
+        if let divisao = rascunho.divisao {
+            VStack(alignment: .leading, spacing: Espaco.p) {
+                Text("Divisão")
+                    .font(.headline)
+                    .foregroundStyle(Tema.texto)
+                    .padding(.top, Espaco.p)
+                    .accessibilityAddTraits(.isHeader)
+                campoPagou(divisao)
+                Picker("Como dividir", selection: Binding(
+                    get: { divisao.modo },
+                    set: { novo in rascunho.divisao?.trocarModo(novo, valor: rascunho.valor) }
+                )) {
+                    Text("Partes iguais").tag(DivisaoDoGasto.Modo.igual)
+                    Text("Valores").tag(DivisaoDoGasto.Modo.valores)
+                }
+                .pickerStyle(.segmented)
+                Text("Dividir entre")
+                    .font(.subheadline)
+                    .foregroundStyle(Tema.textoFraco)
+                    .padding(.top, 2)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(divisao.pessoas, id: \.id) { pessoa in
+                        if pessoa.id != divisao.pessoas.first?.id {
+                            Rectangle().fill(Tema.borda).frame(height: 0.5).padding(.leading, Espaco.g)
+                        }
+                        linhaPessoa(pessoa, divisao)
+                    }
+                }
+                .background(Tema.superficie, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+                if divisao.selecionados.isEmpty {
+                    Text("Marque ao menos uma pessoa.")
+                        .font(.footnote)
+                        .foregroundStyle(Tema.alertaTexto)
+                } else if let soma = divisao.textoSoma(valor: rascunho.valor) {
+                    Text(soma)
+                        .font(.footnote)
+                        .foregroundStyle(divisao.confere(valor: rascunho.valor) ? Tema.ok : Tema.alertaTexto)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else if rascunho.divisaoIlegivel {
+            Text("A divisão deste gasto foi feita numa versão mais nova do app. Ela fica como está.")
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, Espaco.p)
+        }
+    }
+
+    private func campoPagou(_ divisao: EdicaoDivisao) -> some View {
+        Menu {
+            ForEach(divisao.pessoas, id: \.id) { pessoa in
+                Button {
+                    rascunho.divisao?.pagoPor = pessoa.id
+                } label: {
+                    if pessoa.id == divisao.pagoPor {
+                        Label(pessoa.nome, systemImage: "checkmark")
+                    } else {
+                        Text(pessoa.nome)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: Espaco.p) {
+                Text("Pagou")
+                    .foregroundStyle(Tema.textoFraco)
+                Spacer(minLength: Espaco.p)
+                Text(divisao.nome(divisao.pagoPor))
+                    .foregroundStyle(Tema.texto)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Tema.textoFraco)
+                    .accessibilityHidden(true)
+            }
+            .font(.body)
+            .padding(.horizontal, Espaco.g)
+            .padding(.vertical, Espaco.m)
+            .background(Tema.superficie, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Pagou, \(divisao.nome(divisao.pagoPor))")
+        .accessibilityHint("Toque para escolher quem pagou")
+    }
+
+    /// Uma pessoa em "Dividir entre": marca/desmarca e, à direita, a parte
+    /// dela (calculada em partes iguais, digitada em valores).
+    private func linhaPessoa(_ pessoa: Participante, _ divisao: EdicaoDivisao) -> some View {
+        let dentro = divisao.estaDentro(pessoa.id)
+        let parteIgual = divisao.modo == .igual ? divisao.parte(de: pessoa.id, valor: rascunho.valor) : nil
+        return HStack(spacing: Espaco.m) {
+            Button {
+                rascunho.divisao?.alternar(pessoa.id)
+            } label: {
+                HStack(spacing: Espaco.m) {
+                    Image(systemName: dentro ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(dentro ? Tema.marcaTexto : Tema.textoFraco)
+                        .accessibilityHidden(true)
+                    Text(pessoa.nome)
+                        .foregroundStyle(Tema.texto)
+                    Spacer(minLength: Espaco.p)
+                    if let parteIgual {
+                        Text(formatarBRL(parteIgual))
+                            .monospacedDigit()
+                            .foregroundStyle(Tema.textoFraco)
+                    }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(parteIgual.map { "\(pessoa.nome), \(formatarBRL($0))" } ?? pessoa.nome)
+            .accessibilityAddTraits(dentro ? .isSelected : [])
+            .accessibilityHint(dentro ? "Toque para tirar da divisão" : "Toque para incluir na divisão")
+
+            if divisao.modo == .valores && dentro {
+                HStack(spacing: 4) {
+                    Text("R$")
+                        .foregroundStyle(Tema.textoFraco)
+                    TextField("0,00", text: Binding(
+                        get: { rascunho.divisao?.texto(de: pessoa.id) ?? "" },
+                        set: { rascunho.divisao?.editarValor(pessoa.id, $0) }
+                    ))
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .focused($foco, equals: .parte(pessoa.id))
+                    .frame(maxWidth: 110)
+                    .accessibilityLabel("Valor de \(pessoa.nome), em reais")
+                }
+                .monospacedDigit()
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, Espaco.g)
+    }
+
     // MARK: Faixa da diária
 
     /// Só aparece quando o gasto é do dia de hoje, durante a viagem: os outros
@@ -657,6 +802,8 @@ struct ConfirmarGastoView: View {
             } catch is FalhaComprovante {
                 rascunho.aviso = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."
             } catch let erro as CotacaoFaltando {
+                rascunho.aviso = erro.localizedDescription
+            } catch let erro as ErroDivisaoNaoFecha {
                 rascunho.aviso = erro.localizedDescription
             } catch let erro as ErroSemEspaco {
                 // Sem espaço + sem internet: o gasto não foi gravado e a

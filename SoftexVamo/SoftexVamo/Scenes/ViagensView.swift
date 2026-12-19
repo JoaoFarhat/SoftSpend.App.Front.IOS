@@ -367,6 +367,12 @@ struct DetalheViagemView: View {
                             Button { abrirRota(.fecharViagem(ciclo.id)) } label: {
                                 Label("Fechar viagem e PDF", systemImage: "doc.text")
                             }
+                            // Só em viagem com grupo: sem grupo o menu fica como antes.
+                            if GrupoDaViagem.participantes(ciclo) != nil {
+                                Button { abrirRota(.dividirViagem(ciclo.id)) } label: {
+                                    Label("Dividir a viagem", systemImage: "person.2")
+                                }
+                            }
                             Button { editando = ciclo } label: { Label("Editar viagem", systemImage: "pencil") }
                             Button(role: .destructive) { confirmarExclusao = true } label: {
                                 Label("Excluir viagem", systemImage: "trash")
