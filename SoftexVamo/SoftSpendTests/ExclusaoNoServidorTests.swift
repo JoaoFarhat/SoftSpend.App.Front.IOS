@@ -732,7 +732,7 @@ struct ExclusaoNoServidorTests {
         await portaoResumo.liberar()
         var trocou = false
         for _ in 0..<100 {
-            if vm.atualCiclo?.backendId == 8 {
+            if vm.atualCiclo.backendId == 8 {
                 trocou = true
                 break
             }
