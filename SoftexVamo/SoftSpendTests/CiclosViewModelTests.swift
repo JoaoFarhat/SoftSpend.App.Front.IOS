@@ -386,10 +386,20 @@ struct LoadCiclosTests {
         return anterior
     }
 
-    func cicloLocal(_ backendId: Int) -> CicloSoftex {
+    /// Período no formato da viagem (`dd/MM - dd/MM`), a `offset` dias de hoje.
+    func periodoDeTeste(inicioEm inicioOffset: Int, fimEm fimOffset: Int) -> String {
+        func texto(_ offset: Int) -> String {
+            let data = Calendar.current.date(byAdding: .day, value: offset, to: .now)!
+            let partes = Calendar.current.dateComponents([.day, .month], from: data)
+            return String(format: "%02d/%02d", partes.day ?? 1, partes.month ?? 1)
+        }
+        return "\(texto(inicioOffset)) - \(texto(fimOffset))"
+    }
+
+    func cicloLocal(_ backendId: Int, periodo: String = "01/09 - 03/09") -> CicloSoftex {
         let ciclo = CicloSoftex(
             userId: userId, valor_total: 300, gasto_total: 0,
-            periodo: "01/09 - 03/09", diaria: 100, titulo: "Viagem \(backendId)", dias: []
+            periodo: periodo, diaria: 100, titulo: "Viagem \(backendId)", dias: []
         )
         ciclo.backendId = backendId
         ciclo.syncStatus = .synced
@@ -397,10 +407,10 @@ struct LoadCiclosTests {
         return ciclo
     }
 
-    func cicloDoServidor(_ backendId: Int) -> CicloSoftex {
+    func cicloDoServidor(_ backendId: Int, periodo: String = "01/09 - 03/09") -> CicloSoftex {
         let ciclo = CicloSoftex(
             userId: userId, valor_total: 300, gasto_total: 0,
-            periodo: "01/09 - 03/09", diaria: 100, titulo: "Viagem \(backendId)", dias: []
+            periodo: periodo, diaria: 100, titulo: "Viagem \(backendId)", dias: []
         )
         ciclo.backendId = backendId
         ciclo.syncStatus = .synced
@@ -445,6 +455,66 @@ struct LoadCiclosTests {
         #expect(api.diasBuscados.isEmpty)
         #expect(api.diasSkipsChamados.isEmpty)
         #expect(!vm.isLoading)
+    }
+
+    /// A leitura local falha antes do upsert da primeira página: a frase
+    /// pronta aparece e nada já gravado some. O dia e o gasto ficam em outra
+    /// viagem como controle — com um dia na própria viagem aberta, o caminho
+    /// atual entende que já havia dados na tela e não mostra alerta de fundo.
+    @Test func falhaDeLeituraLocalNaAtualizacaoDosDiasMostraFraseENaoApagaNada() async throws {
+        let usuarioAnterior = entrarComoUsuario()
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let periodoAberto = periodoDeTeste(inicioEm: 0, fimEm: 1)
+        let aberto = cicloLocal(7, periodo: periodoAberto)
+        let periodoControle = periodoDeTeste(inicioEm: -10, fimEm: -5)
+        let controle = cicloLocal(8, periodo: periodoControle)
+        let dataControle = Calendar.current.date(byAdding: .day, value: -7, to: .now)!
+        let diaControle = DiaSoftex(data: dataControle, saldo: 100)
+        diaControle.backendId = 900
+        diaControle.syncStatus = .synced
+        ctx.insert(diaControle)
+        diaControle.ciclo = controle
+        let gastoControle = GastosDia(
+            valor: 10, titulo: "Controle", categoria: .ALIMENTACAO,
+            dia: diaControle, backendId: 950
+        )
+        gastoControle.syncStatus = .synced
+        ctx.insert(gastoControle)
+        try ctx.save()
+
+        let api = FakeListasAPI(
+            paginas: [[
+                cicloDoServidor(7, periodo: periodoAberto),
+                cicloDoServidor(8, periodo: periodoControle),
+            ]],
+            diasPorCiclo: [7: diasDoServidor(cicloId: 7), 8: []]
+        )
+        let erros = ErrorManager()
+        let tipoDia = String(describing: DiaSoftex.self)
+        let vm = CiclosViewModel(
+            api: api,
+            estaConectado: { true },
+            observarRede: false,
+            falharFetch: { tipo in tipo == tipoDia }
+        )
+        vm.pedirEnvio = { }
+        vm.modelContext = ctx
+        vm.errorManager = erros
+
+        vm.fetchCiclosResumo()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(vm.atualCiclo.id == aberto.id)
+        #expect(erros.isPresented)
+        #expect(erros.title == FrasesDeErroLocal.tituloLeitura)
+        #expect(erros.message == FrasesDeErroLocal.leitura)
+
+        let diasRestantes = try ctx.fetch(FetchDescriptor<DiaSoftex>())
+        let gastosRestantes = try ctx.fetch(FetchDescriptor<GastosDia>())
+        #expect(diasRestantes.map(\.id) == [diaControle.id])
+        #expect(gastosRestantes.map(\.id) == [gastoControle.id])
     }
 
     /// A abertura aproveita a leitura antecipada e a troca de viagem usa a
