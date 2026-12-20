@@ -356,3 +356,135 @@ struct CiclosViewModelTests {
         #expect(try diasNoBanco().map(\.id) == [antigo.id])
     }
 }
+
+
+// Em série com as outras suítes do usuário global: ver `UsuarioGlobalTests`.
+extension UsuarioGlobalTests {
+
+/// O `loadCiclos` lê o usuário global na hora da chamada; estes testes ficam
+/// na suíte serializada para a troca de login não cruzar com outra suíte.
+@MainActor
+struct LoadCiclosTests {
+    let container: ModelContainer
+    let ctx: ModelContext
+    let userId: String
+
+    init() throws {
+        container = try ModelContainer(
+            for: CicloSoftex.self, DiaSoftex.self, GastosDia.self,
+            configurations: ModelConfiguration(UUID().uuidString, isStoredInMemoryOnly: true)
+        )
+        ctx = ModelContext(container)
+        userId = UUID().uuidString
+    }
+
+    func entrarComoUsuario() -> UserModel? {
+        let anterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        return anterior
+    }
+
+    func cicloLocal(_ backendId: Int) -> CicloSoftex {
+        let ciclo = CicloSoftex(
+            userId: userId, valor_total: 300, gasto_total: 0,
+            periodo: "01/09 - 03/09", diaria: 100, titulo: "Viagem \(backendId)", dias: []
+        )
+        ciclo.backendId = backendId
+        ciclo.syncStatus = .synced
+        ctx.insert(ciclo)
+        return ciclo
+    }
+
+    func cicloDoServidor(_ backendId: Int) -> CicloSoftex {
+        let ciclo = CicloSoftex(
+            userId: userId, valor_total: 300, gasto_total: 0,
+            periodo: "01/09 - 03/09", diaria: 100, titulo: "Viagem \(backendId)", dias: []
+        )
+        ciclo.backendId = backendId
+        ciclo.syncStatus = .synced
+        return ciclo
+    }
+
+    /// 240 dias = páginas de 100, 100 e 40 com o `diasLimit` do ViewModel.
+    func diasDoServidor(cicloId: Int) -> [DiaSoftex] {
+        let inicio = Calendar.current.startOfDay(for: .now)
+        return (0..<240).map { indice in
+            let dia = DiaSoftex(
+                data: Calendar.current.date(byAdding: .day, value: indice, to: inicio)!,
+                saldo: 100
+            )
+            dia.backendId = cicloId * 1_000 + indice
+            dia.syncStatus = .synced
+            return dia
+        }
+    }
+
+    /// Sem usuário, a carga nem começa: mostra a frase pronta e não faz
+    /// nenhuma chamada à API de listas.
+    @Test func loadCiclosSemUsuarioMostraFraseENaoChamaAPI() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = nil
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let api = FakeListasAPI(paginas: [[cicloDoServidor(7)]], diasPorCiclo: [7: diasDoServidor(cicloId: 7)])
+        let erros = ErrorManager()
+        let vm = CiclosViewModel(api: api, estaConectado: { true }, observarRede: false)
+        vm.modelContext = ctx
+        vm.errorManager = erros
+
+        vm.fetchCiclosResumo()
+        await vm.loadCiclosTask?.value
+
+        #expect(vm.loadCiclosTask == nil)
+        #expect(erros.isPresented)
+        #expect(erros.message == FrasesDeErroLocal.semUsuario)
+        #expect(api.antesDeChamados.isEmpty)
+        #expect(api.limitChamados.isEmpty)
+        #expect(api.diasBuscados.isEmpty)
+        #expect(api.diasSkipsChamados.isEmpty)
+        #expect(!vm.isLoading)
+    }
+
+    /// A abertura aproveita a leitura antecipada e a troca de viagem usa a
+    /// busca direta. As duas têm de ler as mesmas três páginas (100, 100 e 40)
+    /// com os mesmos `skip`: uma divergência aqui faz os dois caminhos verem
+    /// viagens diferentes.
+    @Test func aberturaETrocaDeViagemLeemAsTresPaginasComOsMesmosSkips() async throws {
+        let usuarioAnterior = entrarComoUsuario()
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let aberto = cicloLocal(7)
+        try ctx.save()
+        let api = FakeListasAPI(
+            paginas: [[cicloDoServidor(7)]],
+            diasPorCiclo: [
+                7: diasDoServidor(cicloId: 7),
+                8: diasDoServidor(cicloId: 8),
+            ]
+        )
+        let vm = CiclosViewModel(api: api, estaConectado: { true }, observarRede: false)
+        vm.pedirEnvio = { }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(vm.atualCiclo.id == aberto.id)
+        #expect(api.diasBuscados == [7, 7, 7])
+        #expect(api.diasSkipsChamados == [0, 100, 200])
+
+        let outra = cicloLocal(8)
+        try ctx.save()
+        vm.allCiclos.append(outra)
+        vm.abrirViagem(outra)
+        await vm.loadMoreDiasTask?.value
+
+        #expect(api.diasBuscados == [7, 7, 7, 8, 8, 8])
+        #expect(api.diasSkipsChamados == [0, 100, 200, 0, 100, 200])
+    }
+}
+
+}  // extension UsuarioGlobalTests
