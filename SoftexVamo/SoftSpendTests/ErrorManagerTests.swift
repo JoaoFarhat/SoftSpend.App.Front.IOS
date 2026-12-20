@@ -17,6 +17,17 @@ struct ErrorManagerTests {
         #expect(ErrorManager.texto(de: NSError(domain: NSSQLiteErrorDomain, code: 11)) == "Erro inesperado")
     }
 
+    @Test func identificacaoTemTipoDominioECodigoSemTextoDoSistema() {
+        let erro = NSError(domain: NSCocoaErrorDomain, code: 134060, userInfo: [
+            NSLocalizedDescriptionKey: "texto com título de viagem ou gasto"
+        ])
+        let identificacao = ErrorManager.identificacaoParaLog(de: erro)
+        #expect(identificacao.contains("NSError"))
+        #expect(identificacao.contains(NSCocoaErrorDomain))
+        #expect(identificacao.contains("134060"))
+        #expect(!identificacao.contains("título de viagem"))
+    }
+
     @Test func apiErrorMantemAFraseDele() {
         let erro = APIError.serverError(message: "Gasto não encontrado", requestId: "abc123", statusCode: 404)
         #expect(ErrorManager.texto(de: erro) == "Gasto não encontrado")

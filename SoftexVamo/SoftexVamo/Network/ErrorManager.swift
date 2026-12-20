@@ -55,7 +55,7 @@ class ErrorManager: ObservableObject {
         show(message: Self.texto(de: error), requestId: requestId ?? (error as? APIError)?.requestId)
     }
 
-    private nonisolated static func ehErroDoSistema(_ erro: Error) -> Bool {
+    nonisolated static func ehErroDoSistema(_ erro: Error) -> Bool {
         if erro is SwiftDataError { return true }
         let nsError = erro as NSError
         return nsError.domain == NSCocoaErrorDomain
@@ -64,10 +64,13 @@ class ErrorManager: ObservableObject {
             || nsError.domain == NSOSStatusErrorDomain
     }
 
+    nonisolated static func identificacaoParaLog(de erro: Error) -> String {
+        let nsError = erro as NSError
+        return "\(type(of: erro)) \(nsError.domain) \(nsError.code)"
+    }
+
     private nonisolated static func registrarErroDoSistema(_ erro: Error) {
         guard ehErroDoSistema(erro) else { return }
-        let nsError = erro as NSError
-        let identificacao = "\(type(of: erro)) \(nsError.domain) \(nsError.code)"
-        logger.error("Erro do sistema no alerta: \(identificacao, privacy: .public)")
+        logger.error("Erro do sistema no alerta: \(identificacaoParaLog(de: erro), privacy: .public)")
     }
 }
