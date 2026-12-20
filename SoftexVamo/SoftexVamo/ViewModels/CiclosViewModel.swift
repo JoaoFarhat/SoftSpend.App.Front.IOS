@@ -64,6 +64,10 @@ final class CiclosViewModel: ObservableObject {
     /// injetável para o teste de desempenho contar as leituras. Produção usa `nil`.
     private let registrarFetch: (@MainActor (String) -> Void)?
 
+    /// Devolve `true` para o nome do modelo cujo fetch deve falhar; injetável
+    /// para os testes passarem pelos caminhos de erro do SwiftData. Produção usa `nil`.
+    private let falharFetch: (@MainActor (String) -> Bool)?
+
     /// Pedido de envio disparado depois de cada alteração local (criar,
     /// editar ou apagar viagem, gasto ou comprovante); injetável para os
     /// testes — produção usa `SyncManager.shared` (padrão, como o
@@ -106,12 +110,14 @@ final class CiclosViewModel: ObservableObject {
          semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco },
          observarRede: Bool = true,
          registrarFetch: (@MainActor (String) -> Void)? = nil,
+         falharFetch: (@MainActor (String) -> Bool)? = nil,
          crypto: ComprovanteCrypto = .shared) {
         self.api = api
         self.crypto = crypto
         self.estaConectado = estaConectado
         self.semEspaco = semEspaco
         self.registrarFetch = registrarFetch
+        self.falharFetch = falharFetch
         if observarRede { observeNetwork() }
     }
 
@@ -220,7 +226,11 @@ final class CiclosViewModel: ObservableObject {
     /// Único caminho de fetch do ViewModel: além de centralizar a ausência de
     /// `modelContext`, avisa o contador injetado pelos testes de desempenho.
     private func executarFetch<T: PersistentModel>(_ descriptor: FetchDescriptor<T>) throws -> [T] {
-        registrarFetch?(String(describing: T.self))
+        let tipo = String(describing: T.self)
+        registrarFetch?(tipo)
+        if falharFetch?(tipo) == true {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError, userInfo: nil)
+        }
         guard let modelContext else { return [] }
         return try modelContext.fetch(descriptor)
     }
@@ -336,7 +346,7 @@ final class CiclosViewModel: ObservableObject {
 
                 // Lido antes: depois do delete, o `atualCiclo` pode ser um objeto apagado.
                 let idAberto = self.atualCiclo.id
-                let pagina = registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDeDaPagina, limit: limit)
+                let pagina = try registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDeDaPagina, limit: limit)
                 let removidos = pagina.removidos
 
                 salvarLocal()
@@ -397,7 +407,12 @@ final class CiclosViewModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 // Página perdida: a leitura não chega mais ao fim sem buraco.
                 leituraDeCiclos = nil
-                showError(error)
+                if error is ErroLeituraLocal {
+                    errorManager?.show(title: FrasesDeErroLocal.tituloLeitura,
+                                       message: FrasesDeErroLocal.leitura)
+                } else {
+                    showError(error)
+                }
 
                 if !append, self.allCiclos.isEmpty {
                     self.allCiclos = []
@@ -438,19 +453,38 @@ final class CiclosViewModel: ObservableObject {
     /// apaga os ciclos que sumiram de lá. Devolve os `id`s locais apagados.
     /// Interno para os testes.
     @discardableResult
-    func registrarPaginaDeCiclos(_ ciclos: [CicloSoftex], antesDe: Int?, limit: Int) -> Set<UUID> {
-        let pagina = registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDe, limit: limit)
+    func registrarPaginaDeCiclos(_ ciclos: [CicloSoftex], antesDe: Int?, limit: Int) throws -> Set<UUID> {
+        let pagina = try registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDe, limit: limit)
         if !pagina.removidos.isEmpty { salvarLocal() }
         return pagina.removidos
     }
 
     private func registrarPaginaDeCiclosDetalhada(
         _ ciclos: [CicloSoftex], antesDe: Int?, limit: Int
-    ) -> (removidos: Set<UUID>, upsertados: [CicloSoftex]) {
+    ) throws -> (removidos: Set<UUID>, upsertados: [CicloSoftex]) {
         let ids = ciclos.compactMap(\.backendId)
+        let userId = currentUser?.id ?? ""
+
+        // Todas as buscas acontecem antes do primeiro upsert: se uma falhar,
+        // nenhuma viagem da página entra pela metade (como em
+        // `carregarIndiceDaPagina` para os dias).
+        var encontrados: [CicloSoftex?] = []
+        do {
+            for ciclo in ciclos {
+                encontrados.append(try buscarCicloLocalExistente(
+                    backendId: ciclo.backendId, clientId: ciclo.clientId, userId: userId
+                ))
+            }
+        } catch {
+            registrarFalhaLocal("buscar viagens locais", error)
+            leituraDeCiclos = nil
+            throw ErroLeituraLocal()
+        }
+
         var upsertados: [CicloSoftex] = []
-        for ciclo in ciclos {
-            if modelContext != nil, let salvo = salvarOuAtualizarCicloLocal(ciclo) {
+        for (ciclo, existente) in zip(ciclos, encontrados) {
+            if modelContext != nil,
+               let salvo = aplicarUpsertCicloLocal(ciclo, existente: existente, userId: userId) {
                 upsertados.append(salvo)
             }
         }
@@ -506,8 +540,10 @@ final class CiclosViewModel: ObservableObject {
     private func deduplicarCiclosLocais() {
         guard let context = modelContext else { return }
         let userId = currentUser?.id ?? ""
+        // Inclui a cópia com exclusão pendente: ela também é alteração local e,
+        // se for a única alterada do par, é a que fica (o pedido de apagar não se perde).
         let descriptor = FetchDescriptor<CicloSoftex>(
-            predicate: #Predicate { $0.deletadoEm == nil && $0.userId == userId },
+            predicate: #Predicate { $0.userId == userId },
             sortBy: [SortDescriptor(\.criadoEm, order: .forward)]
         )
         let todos: [CicloSoftex]
@@ -518,45 +554,68 @@ final class CiclosViewModel: ObservableObject {
             return
         }
 
-        var originalPorBackendId: [Int: CicloSoftex] = [:]
-        var originalPorClientId: [String: CicloSoftex] = [:]
-        var duplicatas: [CicloSoftex] = []
+        // Cópias ligadas por qualquer uma das duas chaves ficam no mesmo grupo:
+        // uma pode ter o `backendId` que a outra ainda não recebeu, com o mesmo
+        // `clientId` nas duas.
+        var grupos: [[CicloSoftex]] = []
+        var grupoDoBackendId: [Int: Int] = [:]
+        var grupoDoClientId: [String: Int] = [:]
         for ciclo in todos {
-            var isDuplicata = false
-            if let bid = ciclo.backendId {
-                if originalPorBackendId[bid] != nil {
-                    isDuplicata = true
-                } else {
-                    originalPorBackendId[bid] = ciclo
-                }
+            var encontrados = Set<Int>()
+            if let backendId = ciclo.backendId, let grupo = grupoDoBackendId[backendId] {
+                encontrados.insert(grupo)
+            }
+            if let grupo = grupoDoClientId[ciclo.clientId] {
+                encontrados.insert(grupo)
+            }
+
+            let destino: Int
+            if let existente = encontrados.min() {
+                destino = existente
             } else {
-                let cid = ciclo.clientId
-                if originalPorClientId[cid] != nil {
-                    isDuplicata = true
-                } else {
-                    originalPorClientId[cid] = ciclo
+                destino = grupos.count
+                grupos.append([])
+            }
+            for origem in encontrados where origem != destino {
+                for outro in grupos[origem] {
+                    grupos[destino].append(outro)
+                    if let backendId = outro.backendId { grupoDoBackendId[backendId] = destino }
+                    grupoDoClientId[outro.clientId] = destino
                 }
+                grupos[origem] = []
             }
-            if isDuplicata {
-                duplicatas.append(ciclo)
-            }
+
+            grupos[destino].append(ciclo)
+            if let backendId = ciclo.backendId { grupoDoBackendId[backendId] = destino }
+            grupoDoClientId[ciclo.clientId] = destino
         }
 
-        guard !duplicatas.isEmpty else { return }
+        guard grupos.contains(where: { $0.count > 1 }) else { return }
 
-        for dup in duplicatas {
-            let original: CicloSoftex?
-            if let bid = dup.backendId {
-                original = originalPorBackendId[bid]
+        for copias in grupos where copias.count > 1 {
+            let comAlteracao = copias.filter {
+                CicloSoftex.temAlteracaoLocal($0.syncStatus, deletadoEm: $0.deletadoEm)
+            }
+            // Uma única cópia com edição/exclusão ainda não enviada fica: apagar
+            // essa cópia perderia a alteração sem aviso. Sem nenhuma — ou com a
+            // alteração nas duas — vale a regra anterior, a cópia mais antiga.
+            let fica: CicloSoftex?
+            if comAlteracao.count == 1 {
+                fica = comAlteracao.first
             } else {
-                original = originalPorClientId[dup.clientId]
+                fica = copias.min(by: { $0.criadoEm < $1.criadoEm })
             }
-            guard let original, original !== dup else { continue }
-            let diasParaMover = Array(dup.dias ?? [])
-            for dia in diasParaMover {
-                dia.ciclo = original
+            guard let fica else { continue }
+
+            for copia in copias where copia.id != fica.id {
+                // A cópia alterada pode ainda não ter recebido o id do servidor
+                // (resposta do POST perdida): sem ele o próximo sync faria POST de novo.
+                if fica.backendId == nil { fica.backendId = copia.backendId }
+                for dia in Array(copia.dias ?? []) {
+                    dia.ciclo = fica
+                }
+                context.delete(copia)
             }
-            context.delete(dup)
         }
 
         salvarLocal()
@@ -1070,14 +1129,26 @@ final class CiclosViewModel: ObservableObject {
     }
 
     /// Upsert de um ciclo vindo do servidor: casa pelo `backendId` e, sem ele, pelo `clientId`.
-    /// Interno (não `private`) para os testes.
+    /// Interno (não `private`) para os testes. Falha de leitura do SwiftData sobe:
+    /// tratá-la como "não achou" inseria a mesma viagem de novo.
     @discardableResult
-    func salvarOuAtualizarCicloLocal(_ ciclo: CicloSoftex) -> CicloSoftex? {
+    func salvarOuAtualizarCicloLocal(_ ciclo: CicloSoftex) throws -> CicloSoftex? {
         let userId = currentUser?.id ?? ""
+        let existente = try buscarCicloLocalExistente(
+            backendId: ciclo.backendId, clientId: ciclo.clientId, userId: userId
+        )
+        return aplicarUpsertCicloLocal(ciclo, existente: existente, userId: userId)
+    }
+
+    /// Aplica o upsert depois da busca. Separar as duas fases deixa a página do
+    /// servidor procurar todas as viagens antes de mexer na primeira: uma falha
+    /// de leitura no meio não insere nem atualiza nada pela metade.
+    private func aplicarUpsertCicloLocal(
+        _ ciclo: CicloSoftex, existente: CicloSoftex?, userId: String
+    ) -> CicloSoftex? {
         ciclo.userId = userId
 
-        if let existente = buscarCicloLocal(backendId: ciclo.backendId, userId: userId)
-            ?? buscarCicloLocal(clientId: ciclo.clientId, userId: userId) {
+        if let existente {
             // T1: edição ou exclusão pendente vence a versão (antiga) do servidor; só
             // completa o `backendId` para o próximo sync fazer PUT/DELETE em vez de POST.
             if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm) {
@@ -1107,19 +1178,26 @@ final class CiclosViewModel: ObservableObject {
     }
 
     /// Inclui ciclos com exclusão pendente: casar com eles impede que o refresh os reviva.
-    private func buscarCicloLocal(backendId: Int?, userId: String) -> CicloSoftex? {
+    private func buscarCicloLocalExistente(backendId: Int?, clientId: String, userId: String) throws -> CicloSoftex? {
+        if let porBackend = try buscarCicloLocal(backendId: backendId, userId: userId) {
+            return porBackend
+        }
+        return try buscarCicloLocal(clientId: clientId, userId: userId)
+    }
+
+    private func buscarCicloLocal(backendId: Int?, userId: String) throws -> CicloSoftex? {
         guard let backendId else { return nil }
         let descriptor = FetchDescriptor<CicloSoftex>(
             predicate: #Predicate { $0.backendId == backendId && $0.userId == userId }
         )
-        return (try? executarFetch(descriptor))?.first
+        return try executarFetch(descriptor).first
     }
 
-    private func buscarCicloLocal(clientId: String, userId: String) -> CicloSoftex? {
+    private func buscarCicloLocal(clientId: String, userId: String) throws -> CicloSoftex? {
         let descriptor = FetchDescriptor<CicloSoftex>(
             predicate: #Predicate { $0.clientId == clientId && $0.userId == userId }
         )
-        return (try? executarFetch(descriptor))?.first
+        return try executarFetch(descriptor).first
     }
     
     /// Cria a viagem de `inicio` a `fim` (datas de calendário, inclusive; no
@@ -1266,8 +1344,8 @@ final class CiclosViewModel: ObservableObject {
         }
     }
 
-    private func salvarCicloLocal(_ ciclo: CicloSoftex) {
-        salvarOuAtualizarCicloLocal(ciclo)
+    private func salvarCicloLocal(_ ciclo: CicloSoftex) throws {
+        try salvarOuAtualizarCicloLocal(ciclo)
         salvarLocal()
     }
     
