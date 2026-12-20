@@ -46,7 +46,7 @@ enum LimpezaDeDadosMortos {
             try context.save()
             logger.info("limparDadosMortos: cleanup concluido")
         } catch {
-            logger.error("limparDadosMortos: \(error.localizedDescription, privacy: .public)")
+            logger.error("limparDadosMortos: \(ErrorManager.identificacaoParaLog(de: error), privacy: .public)")
         }
     }
 }

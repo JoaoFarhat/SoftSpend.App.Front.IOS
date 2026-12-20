@@ -5,8 +5,8 @@ import Foundation
 /// O servidor devolve `422` com `error` = `total_da_viagem_acima_do_limite`
 /// quando um gasto levaria o total da viagem além de R$ 99.999.999,99
 /// (PR #165). O `NetworkManager.execute` joga esse código no `message` do
-/// `APIError.serverError` e o `SyncActor` grava o `localizedDescription` no
-/// `syncError` — sem a tradução, a tela mostrava o código cru.
+/// `APIError.serverError` e o `SyncActor` grava a frase do próprio `APIError`
+/// no `syncError` — sem a tradução, a tela mostrava o código cru.
 struct MensagemErroServidorTests {
 
     /// 422 com o código: a frase em português, não o código.
@@ -15,6 +15,8 @@ struct MensagemErroServidorTests {
             message: APIError.codigoTotalViagemAcimaDoLimite,
             requestId: "req-1", statusCode: 422)
         #expect(erro.localizedDescription ==
+            "O total da viagem passaria de R$ 99.999.999,99. Diminua o valor ou apague outro gasto.")
+        #expect(PoliticaDeReenvio.textoDaFalha(erro) ==
             "O total da viagem passaria de R$ 99.999.999,99. Diminua o valor ou apague outro gasto.")
     }
 

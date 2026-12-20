@@ -189,7 +189,7 @@ struct AssinaturaSyncTests {
         #expect(local.syncError == "forbidden")
     }
 
-    // MARK: 6. 500 e erro de rede seguem como hoje
+    // MARK: 6. 500 e erro de rede viram falha com backoff
 
     nonisolated enum ErroComum: CaseIterable, Sendable {
         case servidor500, semRede
@@ -200,10 +200,17 @@ struct AssinaturaSyncTests {
             case .semRede: return URLError(.notConnectedToInternet)
             }
         }
+
+        var mensagemEsperada: String {
+            switch self {
+            case .servidor500: return erro.localizedDescription
+            case .semRede: return PoliticaDeReenvio.mensagemSemConexao
+            }
+        }
     }
 
     @Test(arguments: ErroComum.allCases)
-    func erro500ERedeSeguemComoHoje(_ caso: ErroComum) async throws {
+    func erro500ERedeViramFalhaComBackoff(_ caso: ErroComum) async throws {
         let erro = caso.erro
         let id = try criarViagem()
         api.falhar(.postCiclo, com: erro)
@@ -213,7 +220,7 @@ struct AssinaturaSyncTests {
         #expect(local.syncStatus == .failed)
         #expect(local.tentativas == 1)
         #expect(local.proximaTentativaEm != nil)
-        #expect(local.syncError == erro.localizedDescription)
+        #expect(local.syncError == caso.mensagemEsperada)
         #expect(local.syncError != SyncActor.erroAssinaturaNecessaria)
         // Fora da regra da assinatura: apagá-la ainda repete o POST (T7).
         #expect(local.podeTerSidoCriadoNoServidor)

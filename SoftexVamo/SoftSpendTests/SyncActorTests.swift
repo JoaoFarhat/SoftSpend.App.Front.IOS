@@ -113,6 +113,21 @@ struct SyncActorTests {
         #expect(local.gasto.backendId == api.gastos.first?.id)
     }
 
+    /// Timeout no POST do gasto: o `syncError` é a frase de conexão, não o
+    /// texto técnico do `URLError`.
+    @Test func timeoutNoGastoGravaFraseDeConexao() async throws {
+        try criarViagemOffline()
+        api.falhar(.postGasto, com: URLError(.timedOut))
+
+        let restantes = await sync()
+
+        #expect(restantes == 1)
+        #expect(api.chamadas == [.postCiclo, .postDiasLote, .postGasto])
+        let local = try lerLocal()
+        #expect(local.gasto.syncStatus == .failed)
+        #expect(local.gasto.syncError == PoliticaDeReenvio.mensagemSemConexao)
+    }
+
     /// A API falsa segura a resposta: o sync fica parado no POST do ciclo até o
     /// teste liberar, e então continua a cascata.
     @Test func respostaAtrasadaSeguraOSyncAteLiberar() async throws {

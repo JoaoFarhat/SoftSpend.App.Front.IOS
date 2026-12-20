@@ -137,7 +137,7 @@ Os testes usam o verificador falso (§2.1):
 O servidor responde `403` pela `http_exception_handler` → `build_error_response`, que **reescreve o corpo**: o app recebe `{"error": "subscription_required", "request_id": "..."}`, **não** `{"detail": ...}` (a tarefa da AS1 fala em `detail`; vale o que o handler faz, e o Devin da AS1/AS2 confere com um teste do corpo real).
 
 No app, `NetworkManager` já transforma isso em `APIError.serverError(message: "subscription_required", requestId:, statusCode: 403)`. A regra:
-- **Detecção:** `statusCode == 403 && message == "subscription_required"` no erro **tipado**, antes de qualquer conversão para `localizedDescription` (que é o que `syncError` guarda hoje). Um helper `APIError.assinaturaNecessaria` (computed `Bool`) concentra isso.
+- **Detecção:** `statusCode == 403 && message == "subscription_required"` no erro **tipado**, antes de qualquer conversão para texto de tela. Um helper `APIError.assinaturaNecessaria` (computed `Bool`) concentra isso.
 - **Esse 403 nunca dispara renovação de token nem logout.** Hoje só o `401` faz isso (`NetworkManager.execute`); continua assim, com um teste.
 
 ### 3.2 I1: `LojaAssinatura` (StoreKit 2)

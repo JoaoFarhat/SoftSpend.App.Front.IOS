@@ -84,6 +84,14 @@ nonisolated enum PoliticaDeReenvio {
     /// `syncError` da nota guardada que a chave atual não abre.
     static let erroNotaNaoAbre = "Nota não abre com a chave atual"
 
+    /// `syncError` de um erro de transporte, letra por letra igual à do
+    /// Android.
+    static let mensagemSemConexao = "Sem conexão com o servidor. O app tenta de novo sozinho."
+
+    /// `syncError` de um erro sem frase própria para a tela, letra por
+    /// letra igual à do Android.
+    static let mensagemGenericaDeEnvio = "Não foi possível enviar. O app tenta de novo sozinho."
+
     /// Quantas falhas seguidas de transporte/`5xx`, em itens diferentes,
     /// caracterizam servidor ou rede fora nesta rodada.
     static let falhasSeguidasParaServidorFora = 3
@@ -138,7 +146,21 @@ nonisolated enum PoliticaDeReenvio {
                 if statusCode == 404 && requestId != "-" { return .naoEncontrado }
             }
         }
-        return .falha(error.localizedDescription)
+        return .falha(textoDaFalha(error))
+    }
+
+    /// O texto do erro que vai no `syncError`, sem o texto cru do sistema
+    /// (costuma ser técnico e em inglês): transporte vira a frase de conexão,
+    /// `APIError` com frase própria a mantém e todo o resto vira a genérica.
+    /// A identificação técnica (tipo, domínio e código) vai só ao log.
+    static func textoDaFalha(_ error: Error) -> String {
+        if error is URLError { return mensagemSemConexao }
+        if let apiError = error as? APIError,
+           let frase = apiError.errorDescription,
+           !frase.isEmpty {
+            return frase
+        }
+        return mensagemGenericaDeEnvio
     }
 
     /// Falha que indica servidor ou rede fora: erro de transporte (`URLError`,

@@ -53,6 +53,14 @@ da rodada. Três falhas seguidas dessas, em itens diferentes, ligam o freio "ser
 do motor (`docs/tratamento-erros-rede.md` §4); sucesso zera, `4xx` não conta nem zera e o
 lote de dias inteiro conta 1.
 
+O texto da `falha` vem de `textoDaFalha`, nunca do texto cru do sistema: erro de
+transporte (`URLError`) vira "Sem conexão com o servidor. O app tenta de novo sozinho.";
+`APIError` com frase não vazia mantém a própria frase; qualquer outro erro vira
+"Não foi possível enviar. O app tenta de novo sozinho.". As duas frases são constantes,
+letra por letra iguais às do Android, e não podem coincidir com os marcadores fixos
+(`erroApagadoEmOutroAparelho`, `erroAssinaturaNecessaria`, `erroNotaNaoAbre`). O tipo,
+o domínio e o código do erro original vão só ao log.
+
 ### 3.2 Estado do item
 
 Item de partida: `tentativas` 2, `.failed`, `syncError` "antigo".
