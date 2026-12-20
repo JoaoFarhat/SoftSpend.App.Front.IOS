@@ -3,6 +3,20 @@ import Foundation
 import SwiftData
 @testable import SoftSpend
 
+/// Espera o portão sem transformar um teste reprovado em teste travado.
+private func portaoChegou(_ portao: Portao, tentativas: Int = 200) async -> Bool {
+    for _ in 0..<tentativas {
+        let chegou = await portao.jaChegou
+        if chegou { return true }
+        do {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        } catch {
+            return false
+        }
+    }
+    return await portao.jaChegou
+}
+
 // Em série com as outras suítes do usuário global: ver `UsuarioGlobalTests`.
 extension UsuarioGlobalTests {
 
@@ -469,6 +483,159 @@ struct ExclusaoNoServidorTests {
         // 1ª página sem cursor; a 2ª com o menor id da página 1 (11).
         #expect(api.antesDeChamados == [nil, 11])
         #expect(!vm.isLoading)
+    }
+
+    // MARK: Leitura inicial em paralelo
+
+    /// Com uma viagem local já aberta e sincronizada, a lista de viagens e os
+    /// dias dela saem juntos: os dois portões recebem a chamada antes de
+    /// qualquer resposta ser liberada. Depois da resposta, os dias já
+    /// baixados são aproveitados — não há segunda ida ao mesmo endpoint.
+    @Test func listaEDiasDaViagemAbertaSaemJuntos() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let aberto = ciclo(7)
+        try ctx.save()
+        let api = FakeListasAPI(paginas: [[cicloDoServidor(7)]], dias: [])
+        let portaoResumo = api.segurar(.resumo)
+        let portaoDias = api.segurar(.dias)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        async let chegadaResumo = portaoChegou(portaoResumo)
+        async let chegadaDias = portaoChegou(portaoDias)
+        let chegouResumo = await chegadaResumo
+        let chegouDias = await chegadaDias
+        await portaoResumo.liberar()
+        await portaoDias.liberar()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(chegouResumo)
+        #expect(chegouDias)
+        #expect(api.antesDeChamados == [nil])
+        #expect(api.diasBuscados == [7])
+        #expect(vm.atualCiclo.id == aberto.id)
+    }
+
+    /// A leitura antecipada da viagem apagada em outro aparelho não entra no
+    /// banco: a lista termina primeiro e apaga a viagem; só então a resposta
+    /// dos dias é liberada, com um dia novo que viraria órfão se fosse aplicada.
+    @Test func viagemApagadaEmOutroAparelhoDescartaDiasAntecipados() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let apagado = ciclo(7)
+        let diaLocal = dia(50, em: apagado)
+        gasto(5, em: diaLocal)
+        try ctx.save()
+        let idApagado = apagado.id
+
+        // Dia que existe no servidor da viagem apagada, mas não no aparelho.
+        // Se a leitura antecipada fosse aplicada depois do delete da viagem,
+        // ele ficaria órfão.
+        let diaOrfao = DiaSoftex(data: .now, saldo: 100)
+        diaOrfao.backendId = 51
+        diaOrfao.syncStatus = .synced
+        let api = FakeListasAPI(
+            paginas: [[cicloDoServidor(8)]],
+            diasPorCiclo: [7: [diaOrfao], 8: []]
+        )
+        let portaoResumo = api.segurar(.resumo)
+        let portaoDias = api.segurar(.dias)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        async let chegadaResumo = portaoChegou(portaoResumo)
+        async let chegadaDias = portaoChegou(portaoDias)
+        let chegouResumo = await chegadaResumo
+        let chegouDias = await chegadaDias
+        #expect(chegouResumo)
+        #expect(chegouDias)
+
+        // A lista termina primeiro: a viagem 7 some daqui em cascata. A
+        // resposta dos dias da viagem 7 continua segurada até depois disso.
+        await portaoResumo.liberar()
+        var viagemSumiu = false
+        for _ in 0..<100 {
+            let ids = try idsDeCiclos()
+            if !ids.contains(idApagado) {
+                viagemSumiu = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        await portaoDias.liberar()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(viagemSumiu)
+        let idsRestantes = try idsDeCiclos()
+        #expect(!idsRestantes.contains(idApagado))
+        #expect(try idsDeDias().isEmpty)
+        #expect(try idsDeGastos().isEmpty)
+    }
+
+    /// A fotografia dos candidatos à limpeza vale da largada da busca
+    /// antecipada. Um dia que o sync sobe enquanto as duas respostas estão em
+    /// voo não estava sincronizado na largada e não pode ser apagado só porque
+    /// a resposta dos dias (que saiu antes do envio) não o trouxe.
+    @Test func diaSincronizadoDuranteLeituraAntecipadaFica() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let aberto = ciclo(7)
+        let novo = DiaSoftex(data: .now, saldo: 100)
+        ctx.insert(novo)
+        novo.ciclo = aberto
+        try ctx.save()
+
+        let api = FakeListasAPI(
+            paginas: [[cicloDoServidor(7)]],
+            diasPorCiclo: [7: []]
+        )
+        let portaoResumo = api.segurar(.resumo)
+        let portaoDias = api.segurar(.dias)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        async let chegadaResumo = portaoChegou(portaoResumo)
+        async let chegadaDias = portaoChegou(portaoDias)
+        let chegouResumo = await chegadaResumo
+        let chegouDias = await chegadaDias
+        #expect(chegouResumo)
+        #expect(chegouDias)
+
+        // Como o SyncActor faria com as duas leituras em voo: o POST do dia
+        // termina depois da busca dos dias já ter saído.
+        novo.backendId = 555
+        novo.syncStatus = .synced
+
+        await portaoResumo.liberar()
+        await portaoDias.liberar()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(try idsDeDias().contains(novo.id))
     }
 }
 
