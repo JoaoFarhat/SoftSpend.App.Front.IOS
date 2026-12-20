@@ -20,6 +20,18 @@ struct CiclosViewModelTests {
 
     func dec(_ s: String) -> Decimal { Decimal(string: s)! }
 
+    @Test func gastoSemContextoUsaFraseDeGravacao() async throws {
+        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false }, observarRede: false)
+        let dia = DiaSoftex(data: .now, saldo: 100)
+
+        do {
+            try await vm.createNewGasto(title: "Almoço", value: 10, dia: dia, categoria: .ALIMENTACAO)
+            Issue.record("esperava recusa sem contexto")
+        } catch {
+            #expect(error.localizedDescription == FrasesDeErroLocal.gravacao)
+        }
+    }
+
     @Test func editarGastoPodePassarDaDiaria() async throws {
         let ciclo = CicloSoftex(valor_total: 2700, gasto_total: dec("43.10"), periodo: "", diaria: 450, titulo: "Cuiabá, MT", dias: [])
         ctx.insert(ciclo)
