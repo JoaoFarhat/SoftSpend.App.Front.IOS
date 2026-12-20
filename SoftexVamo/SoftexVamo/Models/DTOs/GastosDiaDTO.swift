@@ -22,6 +22,11 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
     var moeda_original: String? = nil
     var valor_original: Decimal? = nil
     var cotacao: Decimal? = nil
+    /// `gastos.divisao` como veio (qualquer JSON), em três estados:
+    /// `nulo` no gasto só do dono, `ausente` na resposta de servidor que não
+    /// conhece o campo — aí o aparelho mantém a divisão que tem
+    /// (`GastosDia.divisaoAusenteNaResposta`).
+    var divisao: CampoDaResposta<JSONLivre> = .ausente
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -36,6 +41,7 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         case moeda_original
         case valor_original
         case cotacao
+        case divisao
     }
 
     // Cria um GastosDia a partir do DTO.
@@ -52,6 +58,8 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         gasto.moedaOriginal = moeda_original
         gasto.valorOriginal = valor_original
         gasto.cotacao = cotacao
+        gasto.divisaoJSON = divisao.conteudo?.textoJSON
+        gasto.divisaoAusenteNaResposta = divisao.ausente
         gasto.syncStatus = .synced
         return gasto
     }
@@ -61,7 +69,8 @@ nonisolated extension GastosDiaResponse {
     /// Decodificação própria (numa extensão, para manter o init membro a
     /// membro): a `cotacao` vem como texto (o `Decimal` do servidor), e o
     /// `valor_original` é lido como número ou texto. Campo ausente, nulo ou
-    /// ilegível vira `nil` em vez de derrubar a leitura da lista.
+    /// ilegível vira `nil` em vez de derrubar a leitura da lista. A `divisao`
+    /// separa chave ausente de `null` (`CampoDaResposta`).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(Int.self, forKey: .id)
@@ -76,6 +85,25 @@ nonisolated extension GastosDiaResponse {
         moeda_original = (try? c.decodeIfPresent(String.self, forKey: .moeda_original)) ?? nil
         valor_original = c.decimalFlexivel(forKey: .valor_original)
         cotacao = c.decimalFlexivel(forKey: .cotacao)
+        divisao = c.campoDaResposta(forKey: .divisao)
+    }
+
+    /// Escreve como veio: `divisao` ausente fica sem a chave.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(clientId, forKey: .clientId)
+        try c.encodeIfPresent(dia_id, forKey: .dia_id)
+        try c.encode(valor, forKey: .valor)
+        try c.encode(titulo, forKey: .titulo)
+        try c.encode(categoria, forKey: .categoria)
+        try c.encodeIfPresent(comprovante_url, forKey: .comprovante_url)
+        try c.encodeIfPresent(openFinanceStatus, forKey: .openFinanceStatus)
+        try c.encodeIfPresent(openFinanceMatch, forKey: .openFinanceMatch)
+        try c.encodeIfPresent(moeda_original, forKey: .moeda_original)
+        try c.encodeIfPresent(valor_original, forKey: .valor_original)
+        try c.encodeIfPresent(cotacao, forKey: .cotacao)
+        try c.codificarCampo(divisao, forKey: .divisao)
     }
 }
 
@@ -113,15 +141,23 @@ nonisolated struct GastoCreateRequest: Codable, Sendable {
     var moeda_original: String? = nil
     var valor_original: Decimal? = nil
     var cotacao: Decimal? = nil
+    /// Divisão do gasto como o aparelho guardou; `nil` vai como `null`.
+    var divisao: JSONLivre? = nil
+    /// "Divisão a refazer" (`GastosDia.divisaoARefazer`): não manda a chave
+    /// `divisao` (o gasto nasce sem divisão no servidor). Não vai no corpo.
+    var omitirDivisao: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case client_id, titulo, valor, categoria, dia_id
         case moeda_original, valor_original, cotacao
+        case divisao
     }
 }
 
 nonisolated extension GastoCreateRequest {
-    /// As três chaves de moeda sempre vão, com `null` no gasto em reais.
+    /// As três chaves de moeda e a `divisao` sempre vão, com `null` no gasto
+    /// em reais e no gasto sem divisão (a `divisao` só fica de fora com
+    /// `omitirDivisao`).
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(client_id, forKey: .client_id)
@@ -132,6 +168,9 @@ nonisolated extension GastoCreateRequest {
         try codificarComNulo(moeda_original, .moeda_original, em: &c)
         try codificarComNulo(valor_original, .valor_original, em: &c)
         try codificarComNulo(cotacao, .cotacao, em: &c)
+        if !omitirDivisao {
+            try codificarComNulo(divisao, .divisao, em: &c)
+        }
     }
 }
 
@@ -143,10 +182,17 @@ nonisolated struct GastoUpdateRequest: Codable, Sendable {
     var moeda_original: String? = nil
     var valor_original: Decimal? = nil
     var cotacao: Decimal? = nil
+    /// Divisão do gasto como o aparelho guardou; `nil` vai como `null`.
+    var divisao: JSONLivre? = nil
+    /// "Divisão a refazer" (`GastosDia.divisaoARefazer`): não manda a chave
+    /// `divisao`, e o servidor mantém a dele sem validar contra o valor
+    /// novo. Não vai no corpo.
+    var omitirDivisao: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case titulo, valor, categoria, dia_id
         case moeda_original, valor_original, cotacao
+        case divisao
     }
 }
 
@@ -154,6 +200,10 @@ nonisolated extension GastoUpdateRequest {
     /// O `PUT` manda as três chaves de moeda sempre, com `null` explícito no
     /// gasto em reais: chave ausente faz o servidor manter o valor antigo
     /// (um gasto editado de euros para reais ficaria com a cotação velha).
+    /// A `divisao` também vai sempre, com `null` no gasto sem divisão: quem
+    /// decide manter é o aparelho (`MudancaNaDivisao.manter` reenvia a que
+    /// está guardada). Só a "divisão a refazer" (`omitirDivisao`) fica de
+    /// fora.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(titulo, forKey: .titulo)
@@ -163,5 +213,8 @@ nonisolated extension GastoUpdateRequest {
         try codificarComNulo(moeda_original, .moeda_original, em: &c)
         try codificarComNulo(valor_original, .valor_original, em: &c)
         try codificarComNulo(cotacao, .cotacao, em: &c)
+        if !omitirDivisao {
+            try codificarComNulo(divisao, .divisao, em: &c)
+        }
     }
 }

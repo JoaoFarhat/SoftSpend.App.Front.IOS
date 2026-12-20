@@ -17,7 +17,7 @@ struct ErrorAlertModifier: ViewModifier {
             } message: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(errorManager.message)
-                    if let requestId = errorManager.requestId {
+                    if let requestId = ErrorManager.requestIdVisivel(errorManager.requestId) {
                         Text("ID: \(requestId)")
                             .font(.caption)
                             .foregroundColor(.secondary)

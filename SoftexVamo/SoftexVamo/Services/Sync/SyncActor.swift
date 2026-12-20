@@ -499,7 +499,8 @@ actor SyncActor: ModelActor {
             valor_total: ciclo.valor_total,
             diaria: ciclo.diaria,
             periodo: ciclo.periodo,
-            moeda: ciclo.moeda
+            moeda: ciclo.moeda,
+            participantes: ciclo.participantesParaEnvio
         )
 
         guard await mesmoUsuario() else { return }
@@ -520,6 +521,11 @@ actor SyncActor: ModelActor {
                     atual.valor_total = cicloEditado.valor_total
                     atual.periodo = cicloEditado.periodo
                     atual.diaria = cicloEditado.diaria
+                    // Sem grupo no aparelho o PUT não manda a chave e o
+                    // servidor devolve o grupo que tem: ele entra aqui
+                    // (`null` tira). Resposta sem a chave (servidor que não
+                    // conhece o campo) mantém o grupo do aparelho.
+                    atual.receberParticipantesDoServidor(de: cicloEditado)
                     aplicar(.sucesso, em: atual, agora: agora)
                 } else {
                     // Editado durante o envio: os campos locais são os novos.
@@ -574,7 +580,8 @@ actor SyncActor: ModelActor {
                 valor_total: ciclo.valor_total,
                 diaria: ciclo.diaria,
                 periodo: ciclo.periodo,
-                moeda: ciclo.moeda
+                moeda: ciclo.moeda,
+                participantes: ciclo.participantesParaEnvio
             )
             guard await mesmoUsuario() else { break }
             do {
@@ -795,7 +802,9 @@ actor SyncActor: ModelActor {
                         dia_id: diaIdReal,
                         moeda_original: gasto.moedaOriginal,
                         valor_original: gasto.valorOriginal,
-                        cotacao: gasto.cotacao
+                        cotacao: gasto.cotacao,
+                        divisao: gasto.divisaoParaEnvio,
+                        omitirDivisao: gasto.divisaoARefazer
                     )
                     response = try await chamarAPI(para: .item(gastoUUID)) {
                         try await api.putGasto(gastoId: backendId, request: updateRequest)
@@ -809,7 +818,9 @@ actor SyncActor: ModelActor {
                         dia_id: diaIdReal,
                         moeda_original: gasto.moedaOriginal,
                         valor_original: gasto.valorOriginal,
-                        cotacao: gasto.cotacao
+                        cotacao: gasto.cotacao,
+                        divisao: gasto.divisaoParaEnvio,
+                        omitirDivisao: gasto.divisaoARefazer
                     )
                     response = try await chamarAPI(para: .item(gastoUUID)) {
                         try await api.postGasto(request: createRequest)
@@ -994,7 +1005,9 @@ actor SyncActor: ModelActor {
             dia_id: diaId,
             moeda_original: gasto.moedaOriginal,
             valor_original: gasto.valorOriginal,
-            cotacao: gasto.cotacao
+            cotacao: gasto.cotacao,
+            divisao: gasto.divisaoParaEnvio,
+            omitirDivisao: gasto.divisaoARefazer
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
@@ -1036,7 +1049,8 @@ actor SyncActor: ModelActor {
             valor_total: ciclo.valor_total,
             diaria: ciclo.diaria,
             periodo: ciclo.periodo,
-            moeda: ciclo.moeda
+            moeda: ciclo.moeda,
+            participantes: ciclo.participantesParaEnvio
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {

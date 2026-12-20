@@ -10,7 +10,7 @@ import SwiftUI
 /// Viagens fora do "Agora": as próximas (da mais perto para a mais longe) e as
 /// anteriores (da mais recente para a mais antiga; sem datas, no fim).
 /// `hoje` é o instante de agora e o `calendario` o fuso de quem chama (sem
-/// padrão), só para achar a data de hoje e o ano do `periodo`.
+/// padrão), só para achar a data de hoje e escolher o ano do `periodo`.
 func gruposViagens(_ ciclos: [CicloSoftex], agora: CicloSoftex?, hoje: Date,
                    calendario: Calendar) -> (proximas: [CicloSoftex], anteriores: [CicloSoftex]) {
     let h = DiaCivil(instante: hoje, fuso: calendario.timeZone)
@@ -366,6 +366,12 @@ struct DetalheViagemView: View {
                             }
                             Button { abrirRota(.fecharViagem(ciclo.id)) } label: {
                                 Label("Fechar viagem e PDF", systemImage: "doc.text")
+                            }
+                            // Só em viagem com grupo: sem grupo o menu fica como antes.
+                            if GrupoDaViagem.participantes(ciclo) != nil {
+                                Button { abrirRota(.dividirViagem(ciclo.id)) } label: {
+                                    Label("Dividir a viagem", systemImage: "person.2")
+                                }
                             }
                             Button { editando = ciclo } label: { Label("Editar viagem", systemImage: "pencil") }
                             Button(role: .destructive) { confirmarExclusao = true } label: {

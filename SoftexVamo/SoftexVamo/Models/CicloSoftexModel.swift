@@ -25,6 +25,13 @@ nonisolated final class CicloSoftex {
     /// viagens gravadas no V1 viram `"BRL"` na migração leve.
     var moeda: String = "BRL"
 
+    /// Pessoas da viagem além do dono, o JSON de `ciclos.participantes` do
+    /// servidor guardado como texto (`[{"id": "ana", "nome": "Ana"}]`). Campo
+    /// do `SoftSpendSchemaV4`; `nil` nas viagens antigas e nas sem grupo.
+    /// Guardado como veio (`JSONLivre`), mesmo numa forma que esta versão não
+    /// entende: o envio o devolve igual. Leia pelo `participantes`.
+    var participantesJSON: String? = nil
+
     @Relationship(deleteRule: .cascade, inverse: \DiaSoftex.ciclo) var dias: [DiaSoftex]?
 
     var syncStatusRaw: String = SyncStatus.pending.rawValue
@@ -37,7 +44,33 @@ nonisolated final class CicloSoftex {
             get { SyncStatus(rawValue: syncStatusRaw) ?? .pending }
             set { syncStatusRaw = newValue.rawValue }
         }
-    
+
+    /// Os participantes lidos do `participantesJSON`. `nil` sem grupo ou numa
+    /// forma que esta versão não entende (o texto guardado fica intacto).
+    @Transient
+    var participantes: [Participante]? {
+        JSONLivre.ler([Participante].self, de: participantesJSON)
+    }
+
+    /// Grava a lista de participantes (`nil` tira o grupo).
+    func definirParticipantes(_ participantes: [Participante]?) {
+        participantesJSON = JSONLivre.texto(de: participantes)
+    }
+
+    /// O `participantes` do pedido ao servidor. `nil` não manda a chave: o
+    /// servidor mantém a lista que tem (o app nunca apaga o grupo sem querer).
+    @Transient
+    var participantesParaEnvio: JSONLivre? {
+        JSONLivre(textoJSON: participantesJSON)
+    }
+
+    /// Só na viagem montada de uma resposta do servidor (nunca gravado): a
+    /// resposta veio **sem** a chave `participantes` (servidor que não conhece
+    /// o campo). Quem copia a resposta para a viagem do aparelho mantém o
+    /// grupo que ela tem, em vez de apagá-lo (`CampoDaResposta`).
+    @Transient
+    var participantesAusentesNaResposta: Bool = false
+
     var criadoEm: Date = Date.now
     var atualizadoEm: Date = Date.now
     var deletadoEm: Date?
@@ -79,9 +112,11 @@ nonisolated final class CicloSoftex {
         )
         self.backendId = dto.id
         self.moeda = dto.moeda ?? "BRL"
+        self.participantesJSON = dto.participantes.conteudo?.textoJSON
+        self.participantesAusentesNaResposta = dto.participantes.ausente
         self.syncStatus = .synced
     }
-    
+
     func toDTO() -> CicloResponse {
         CicloResponse(
             id: backendId,
@@ -92,7 +127,8 @@ nonisolated final class CicloSoftex {
             diaria: diaria,
             titulo: titulo,
             dias: dias?.map { $0.toDTO() },
-            moeda: moeda
+            moeda: moeda,
+            participantes: CampoDaResposta(participantesParaEnvio)
         )
     }
     
@@ -141,5 +177,13 @@ nonisolated extension CicloSoftex {
     func receberGastoTotalDoServidor(_ total: Decimal) {
         guard !temAlteracaoNaViagem else { return }
         gasto_total = total
+    }
+
+    /// Copia o grupo de uma viagem montada da resposta do servidor: resposta
+    /// sem a chave `participantes` mantém o grupo do aparelho; `null` tira e
+    /// valor troca. Quem chama já conferiu que não há alteração local.
+    func receberParticipantesDoServidor(de resposta: CicloSoftex) {
+        guard !resposta.participantesAusentesNaResposta else { return }
+        participantesJSON = resposta.participantesJSON
     }
 }

@@ -55,8 +55,10 @@ struct MigracaoV3Tests {
         }
     }
 
+    /// Abre com o schema atual (o V3 está congelado desde o V4): o banco do V2
+    /// passa por V2 → V3 → V4, como no aparelho.
     private func abrirNoV3(_ url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: SoftSpendSchemaV3.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV4.self)
         let config = ModelConfiguration("migracao-v3", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
@@ -136,9 +138,10 @@ struct MigracaoV3Tests {
         ])
     }
 
-    /// O V2 congelado é igual às classes vivas campo a campo, e o V3 só
-    /// acrescenta `DiaSoftex.dataLocal`. Pega cópia infiel do V2 (mandaria o
-    /// banco dos aparelhos no V2 para a quarentena).
+    /// O V2 congelado é igual ao V3 campo a campo, e o V3 só acrescenta
+    /// `DiaSoftex.dataLocal`. Pega cópia infiel do V2 (mandaria o banco dos
+    /// aparelhos no V2 para a quarentena). O V3 contra as classes vivas está
+    /// em `MigracaoV4Tests`.
     @Test func v2CongeladoEFielAsClassesVivas() throws {
         let v2 = Dictionary(uniqueKeysWithValues:
             Schema(versionedSchema: SoftSpendSchemaV2.self).entities.map { ($0.name, campos(de: $0)) })

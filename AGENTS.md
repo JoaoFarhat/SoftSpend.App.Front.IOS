@@ -37,20 +37,25 @@ O app usa **SwiftData** como banco local (`CicloSoftex`, `DiaSoftex`, `GastosDia
 Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
-  `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0) e
-  `SoftSpendMigrationPlan` (`schemas = [V1, V2, V3]`, stages `.lightweight`
-  V1 → V2 e V2 → V3), todos `nonisolated`. O `BancoLocal` abre com o V3.
-- O V1 e o V2 estão **congelados** em 7 classes aninhadas cada (só
+  `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0),
+  `SoftSpendSchemaV4` (4.0.0) e `SoftSpendMigrationPlan`
+  (`schemas = [V1, V2, V3, V4]`, stages `.lightweight` V1 → V2, V2 → V3 e
+  V3 → V4), todos `nonisolated`. O `BancoLocal` abre com o V4.
+- O V1, o V2 e o V3 estão **congelados** em 7 classes aninhadas cada (só
   propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
   mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
-  `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`).
-- O V3 aponta para as classes vivas e acrescenta `DiaSoftex.dataLocal`
-  (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem" abaixo). Logo depois de
-  abrir, `BancoLocal.migrarDias` → `DiaSoftex.preencherDataLocal` preenche os
-  dias antigos (idempotente, não mexe em `syncStatus`). **Qualquer mudança em
-  um `@Model` exige, antes, congelar o V3** em cópias aninhadas e criar o V4
-  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift` e
-  `MigracaoV3Tests.swift`.
+  `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`); o V3 acrescenta
+  `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem"
+  abaixo). Logo depois de abrir, `BancoLocal.migrarDias` →
+  `DiaSoftex.preencherDataLocal` preenche os dias antigos (idempotente, não
+  mexe em `syncStatus`).
+- O V4 aponta para as classes vivas e acrescenta a divisão da viagem:
+  `CicloSoftex.participantesJSON` e `GastosDia.divisaoJSON` (texto opcional;
+  ver "Divisão da viagem" abaixo). **Qualquer mudança em um `@Model` exige,
+  antes, congelar o V4** em cópias aninhadas e criar o V5 (seção 5 da
+  spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift`,
+  `MigracaoV3Tests.swift` e `MigracaoV4Tests.swift` (este compara o V3
+  congelado com as classes vivas).
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -570,7 +575,7 @@ cotação; o `RascunhoGasto` sempre manda `.definir` ou `.reais` —, `.reais` l
 conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 `Decimal`, texto "€ 12,50 a 6,21", última cotação por moeda no
 `UserDefaults`); os textos de tela ficam em `Services/MoedaNaTela.swift`
-(`lerCotacao` com até 6 casas, `textoCotacao`, `avisoCotacao`,
+(`lerCotacao` com até 6 casas, `textoCotacao`, `textoApoioCotacao`,
 `textoConversao`).
 
 - Viagem: "Moeda da viagem" no `NewCicloView` (padrão Real,
@@ -591,21 +596,123 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   `NetworkManager` só aceita código de 3 letras maiúsculas no caminho). A
   busca começa em `prepararCotacao()` (o `.task` do `ConfirmarGastoView`,
   nunca no `init`, que roda várias vezes no `State(initialValue:)`) ou em
-  `trocarMoeda`. Cotação digitada (`editarCotacao`) fica fixa: a sugestão
-  que chega depois não a troca. Falha da busca (sem internet, 404, 503):
-  usa a última cotação usada da moeda ou deixa o campo vazio — **nunca**
-  mostra erro nem trava o lançamento.
+  `trocarMoeda`; a falha não dispara outra busca sozinha. Cotação digitada
+  (`editarCotacao`) fica fixa: a sugestão que chega depois não a troca e a
+  marca PTAX sai. Falha da busca (sem internet, 404, 429, 503): usa a última
+  cotação usada da moeda ou deixa o campo vazio — **nunca** mostra erro nem
+  trava o lançamento.
 - Edição (`init(editando:)`): abre com a moeda, o valor original e a
   cotação guardados (`origemCotacao == .guardada`) e não busca de novo
   (regra 4); sem os três juntos, abre em reais. Trocar para Real limpa a
   cotação e o `editGasto(moeda: .reais)` manda `null` nas três chaves.
 - Tela: símbolo da moeda com menu no campo do valor; linha "Cotação 6,21 ·
-  = R$ 77,63" (toque edita) e o texto "Cotação do Banco Central, sem IOF;
-  ajuste se quiser." `LinhaGasto` (início, via
+  = R$ 77,63" (toque edita). Na sugestão do servidor o apoio mostra "PTAX de
+  DD/MM, sem IOF; ajuste se quiser." com o dia da resposta (sem fuso; data
+  ausente ou ilegível sai sem o dia). `LinhaGasto` (início, via
   `GastoObservado.textoConversao`) e `DetalheGastoView` mostram o valor em
   reais e, menor, "€ 12,50 a 6,21".
 - Testes em `SoftSpendTests/RascunhoMoedaTests.swift`, com
   `SoftSpendTests/FakeCotacaoAPI.swift` (`segurar` devolve um `Portao`).
+
+**Divisão da viagem (envio e leitura, V4; telas logo abaixo)**: a conta do
+acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
+`DivisaoDoGasto`, `AcertoDaViagem`); aqui só o dado e o fio.
+
+- Banco: `CicloSoftex.participantesJSON` (`[{"id","nome"}]`, sem o dono, que
+  é sempre `"eu"`) e `GastosDia.divisaoJSON` (`{pago_por, modo, entre,
+  partes}`), texto opcional. Guardados **como vieram** do servidor
+  (`JSONLivre`, `Models/DTOs/JSONLivre.swift`: qualquer JSON, chaves em
+  ordem), mesmo com campo que esta versão não conhece — reenviar tipado
+  apagaria no servidor o que veio de um aparelho mais novo. Leitura tipada
+  pelos `@Transient` `participantes`/`divisao` (`nil` se a forma não
+  couber); gravação por `definirParticipantes` e `MudancaNaDivisao`.
+- Fio: `GastoCreateRequest`/`GastoUpdateRequest` mandam `divisao` sempre,
+  com `null` explícito no gasto sem divisão (como as chaves de moeda) —
+  exceto na "divisão a refazer" (abaixo), que não manda a chave
+  (`omitirDivisao`).
+  `CicloCreateRequest`/`CicloUpdateRequest` só mandam `participantes` quando
+  há grupo: no `PUT`, chave ausente faz o servidor manter a lista, então
+  viagem sem grupo no aparelho nunca apaga o de lá (para tirar o grupo,
+  mandar `[]`).
+- Resposta: os dois campos vêm em três estados
+  (`CampoDaResposta<JSONLivre>`, `Models/DTOs/CampoDaResposta.swift`):
+  `ausente` (a chave não veio: servidor que não conhece o campo ou deploy
+  voltado para trás) **mantém** o que o aparelho tem; `nulo` apaga; `valor`
+  troca. Nunca derruba a leitura. O modelo montado da resposta leva o
+  "ausente" em `@Transient` (`GastosDia.divisaoAusenteNaResposta`,
+  `CicloSoftex.participantesAusentesNaResposta`, nunca gravados), e toda
+  cópia passa por `receberDivisaoDoServidor(de:)`/
+  `receberParticipantesDoServidor(de:)`: leitura dos dias, da lista de
+  viagens e resposta do `PUT` da viagem sem mudança no meio. Sem isso, o
+  servidor que ignora a divisão apagaria a divisão e o grupo já enviados
+  na leitura seguinte, sem aviso.
+- `FotoCiclo`/`FotoGasto` incluem o texto: trocar a divisão ou o grupo
+  durante o envio é mudança (`.pending`). A leitura do servidor
+  (`salvarOuAtualizarCicloLocal`, `salvarOuAtualizarGastoLocal`) só copia
+  sem alteração local, como o resto.
+- `createNewGasto(divisao:)` recebe `DivisaoDoGasto?` (padrão `nil`, gasto
+  só do dono); `editGasto(divisao:)` recebe `MudancaNaDivisao`
+  (`GastosDiaModel.swift`): `.manter` (padrão; a tela de hoje não conhece
+  divisão e o `PUT` reenvia a guardada), `.remover` (`null`) e
+  `.definir(_:)`. Divisão nova por `valores` cujas partes não somam o valor
+  (`DivisaoDoGasto.fecha(com:)`) lança `ErroDivisaoNaoFecha` antes de mexer
+  no banco (regra 4 do plano: só salva quando a soma bate).
+- "Divisão a refazer" (regra 4): mudar o valor de um gasto dividido por
+  valores com `.manter` é aceito; a divisão guardada fica como está e
+  `GastosDia.divisaoARefazer` liga. O `POST`/`PUT` sobe sem a chave
+  `divisao` — o servidor só valida a divisão quando a chave vem, então
+  aceita o valor novo e mantém as partes antigas (a refazer também lá); com
+  a chave, recusaria com 422 e o gasto ficaria falhando. O acerto mostra a
+  pendência (`AcertoDaViagem.aRefazer`). No modo `igual` o valor pode mudar
+  à vontade.
+- Testes em `SoftSpendTests/DivisaoSyncTests.swift` e
+  `MigracaoV4Tests.swift`; o `FakeSyncAPI` guarda os dois campos (`PUT` da
+  viagem sem a chave mantém o grupo; `PUT` do gasto com `null` apaga e sem
+  a chave mantém). `responderSemDivisaoNemGrupo()` faz o servidor falso
+  ignorar os dois campos e responder sem as chaves;
+  `forcarParticipantesNaResposta(_:)` força o estado do grupo na resposta.
+
+**Divisão nas telas** (plano "Dividir a viagem", tarefa das telas). Viagem
+sem grupo fica igual: nenhuma seção nova no gasto, nenhum item novo no menu
+e nada de `participantes` no envio.
+
+- "Grupo" só na edição da viagem (`NewCicloView.secaoGrupo`), com o estado
+  em `ViewModels/GrupoDaViagem.swift` (`EdicaoGrupo`): "Você" fixo + até 20
+  nomes de até 40 letras, sem nome vazio ou repetido (nem "Você"). Nome
+  novo ganha id `"p" + 8 hexadecimais`, que não muda ao renomear. Só sai
+  quem não está em gasto vivo (`GrupoDaViagem.idsEmGasto`, relido na hora
+  de tirar); um gasto vivo com divisão ilegível coloca o grupo inteiro
+  nessa lista, porque não dá para saber quem ela cita. `paraSalvar` é
+  `nil` sem mudança e `[]` quando todos saem.
+  `editCiclo(participantes:)` grava pelo `definirParticipantes` e lança
+  `ErroGrupoComGasto` antes de mexer no banco se alguém com gasto sairia.
+  Grupo gravado numa forma que esta versão não lê
+  (`GrupoDaViagem.grupoIlegivel`) não é editável.
+- "Pagou" e "Dividir entre" (`ConfirmarGastoView.secaoDivisao`, também na
+  edição) só com `GrupoDaViagem.participantes(ciclo) != nil`. Estado em
+  `ViewModels/DivisaoNoLancamento.swift` (`EdicaoDivisao`), guardado em
+  `RascunhoGasto.divisao`. Gasto novo: você pagou, partes iguais entre
+  todos. Edição: abre a divisão guardada; sem divisão, "só seu". "Só seu"
+  (você pagou e é o único marcado) salva sem divisão. Ir para "Valores"
+  preenche as partes iguais. `podeSalvar` exige `divisaoConfere` (soma exata
+  em reais, alguém marcado); o `salvar` também recusa com
+  `ErroDivisaoNaoFecha`. Na edição, `mudancaNaDivisao` é `.manter` quando a
+  divisão não mudou (o texto guardado não é reescrito), `.remover` ao virar
+  "só seu" e `.definir` no resto. Divisão ilegível ou com alguém de fora do
+  grupo: `divisaoIlegivel`, só um aviso, salva com `.manter`.
+- "Dividir a viagem" (`Scenes/DividirViagemView.swift`, rota
+  `.dividirViagem`) abre pelo menu "Ações da viagem" do
+  `DetalheViagemView`, só em viagem com grupo; não pede assinatura (regra 8).
+  `ModeloDividirViagem` (`ViewModels/DividirViagemViewModel.swift`) lê os
+  gastos vivos de dias vivos no `.onAppear` e monta saldos, transferências e
+  pendências como frases ("Ana recebe R$ 40,00", "Beto paga R$ 40,00 a
+  você"); cada linha é um elemento do VoiceOver com a frase inteira. Gasto
+  com divisão ilegível vira pendência (nunca "só do dono"). Com pendência, o
+  acerto mostra só os outros gastos e o "Compartilhar" some; tocar na
+  pendência abre o gasto.
+- Testes em `SoftSpendTests/DivisaoNasTelasTests.swift` (estado puro) e
+  `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
+  `editCiclo`).
 
 ### Comparar viagens e sugestão de diária
 
@@ -761,8 +868,12 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
   para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
   duplo vira no-op), tira o item da fila depois do `save` e grava
-  `criadoEm = recebidaEm`. O `CiclosLocais.vivos` segue trocando falha por
-  lista vazia para o registro do Apple Pay guardar a compra na fila.
+  `criadoEm = recebidaEm`. Se essa conferência não consegue ler a fila,
+  `ErroRegistro.filaIlegivel` sai antes de gravar e a folha mostra "Não foi
+  possível ler esta compra agora. Tente de novo." — sem recarregar a lista,
+  para a compra não sumir como se tivesse sido lançada. O `CiclosLocais.vivos`
+  segue trocando falha por lista vazia para o registro do Apple Pay guardar
+  a compra na fila.
 - `Scenes/ComoLigarApplePayView.swift` — tela de ajuda na seção Preferências
   de `PerfilView` (linha "Apple Pay (atalho)"); a automação é criada pelo
   usuário no app Atalhos (a Apple não permite criar pelo app). O passo a

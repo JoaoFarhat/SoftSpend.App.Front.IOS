@@ -41,6 +41,12 @@ o erro.
    (`FotoDia.dia`); servidor antigo que devolve outra meia-noite do mesmo dia
    não marca "mudou durante o envio" nem faz reenviar.
 
+Para o `periodo` ("dd/MM - dd/MM") de uma viagem ainda sem dias no aparelho,
+o `criadoEm` lido no fuso vira o centro da escolha do ano: candidatos ano − 1,
+ano e ano + 1. Para cada ano monta-se a ida (data inválida pula o ano) e a
+volta (se vier antes da ida, no ano seguinte); fica o ano cuja ida está mais
+perto do dia do `criadoEm` e, no empate, o mais novo.
+
 Formatação de um dia (`diaPorExtenso`, `dataCurta`, `diaDaSemana`,
 `periodoPorExtenso` com `DiaCivil`) não usa fuso. As versões que recebem um
 `Date` (hora do gasto, data da compra da fila, datas da fatura) pedem o fuso.

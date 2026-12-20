@@ -279,8 +279,9 @@ final class RascunhoGasto {
     private let cotacaoAPI: any CotacaoAPI
     private let defaults: UserDefaults
 
-    /// De onde veio a cotação que está no campo.
-    enum OrigemCotacao: Equatable {
+    /// De onde veio a cotação que está no campo. `nonisolated` para a função
+    /// pura de texto em `MoedaNaTela` poder lê-la de qualquer actor.
+    nonisolated enum OrigemCotacao: Equatable, Sendable {
         /// Sugestão do servidor (Banco Central), com o dia dela.
         case bancoCentral(data: String?)
         /// A busca falhou: a última usada nesta moeda.
@@ -317,6 +318,31 @@ final class RascunhoGasto {
     /// Outra moeda sem cotação válida: o Salvar fica desligado.
     var faltaCotacao: Bool { !emReais && cotacao == nil }
 
+    // MARK: Divisão (viagem com grupo)
+
+    /// "Pagou" e "Dividir entre". `nil` em viagem sem grupo (a tela fica
+    /// como antes e o gasto salva sem divisão) e quando a divisão guardada
+    /// não cabe no grupo (`divisaoIlegivel`).
+    var divisao: EdicaoDivisao? = nil
+    /// O gasto em edição tem uma divisão que esta versão não lê ou que cita
+    /// alguém de fora do grupo: a tela avisa e o salvar não mexe nela.
+    private(set) var divisaoIlegivel = false
+    /// A divisão guardada no gasto em edição, para não regravar o que não mudou.
+    @ObservationIgnored
+    private var divisaoOriginal: DivisaoDoGasto? = nil
+
+    /// Em `valores`, a soma precisa bater com o valor em reais (regra 4).
+    var divisaoConfere: Bool { divisao?.confere(valor: valor) ?? true }
+
+    /// O que o salvar faz com a divisão do gasto em edição.
+    var mudancaNaDivisao: MudancaNaDivisao {
+        guard let divisao else { return .manter }
+        let nova = divisao.divisao(valor: valor)
+        if nova == divisaoOriginal { return .manter }
+        guard let nova else { return .remover }
+        return .definir(nova)
+    }
+
     var temComprovante: Bool {
         dadosComprovante != nil || imagem != nil || (comprovanteSalvo && !removerSalvo)
     }
@@ -328,6 +354,7 @@ final class RascunhoGasto {
     var podeSalvar: Bool {
         !titulo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !faltaCotacao && valor > 0 && valor <= LimiteValor.maximo && dia != nil && !salvando
+            && divisaoConfere
     }
 
     /// Motivo mostrado no formulário quando o valor passa do teto do servidor:
@@ -347,6 +374,7 @@ final class RascunhoGasto {
         self.moeda = MoedaNaTela.codigoValido(moeda ?? dia?.ciclo?.moeda)
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        divisao = GrupoDaViagem.participantes(dia?.ciclo).map { EdicaoDivisao(grupo: $0) }
     }
 
     /// Abre com a moeda, o valor original e a cotação guardados no gasto,
@@ -380,6 +408,17 @@ final class RascunhoGasto {
         diaOriginal = gasto.dia
         criadoEm = gasto.criadoEm
         mime = gasto.comprovanteMime
+        if let grupo = GrupoDaViagem.participantes(gasto.dia?.ciclo) {
+            let guardada = gasto.divisao
+            if gasto.divisaoJSON != nil && guardada == nil {
+                divisaoIlegivel = true
+            } else if let edicao = EdicaoDivisao(grupo: grupo, divisao: guardada) {
+                divisao = edicao
+                divisaoOriginal = guardada
+            } else {
+                divisaoIlegivel = true
+            }
+        }
         // Remoção pendente de sync (feita offline): o comprovante já não conta.
         comprovanteSalvo = temComprovanteValido(gasto)
         urlSalva = comprovanteSalvo ? gasto.comprovanteUrl : nil
@@ -417,6 +456,7 @@ final class RascunhoGasto {
         titulo = gasto.titulo
         categoria = gasto.categoria
         valorTexto = textoValorBRL(original?.valor ?? gasto.valor)
+        divisao = GrupoDaViagem.participantes(dia?.ciclo).map { EdicaoDivisao(grupo: $0) }
     }
 
     /// Edição feita pelo usuário: a leitura não sobrescreve mais esse campo.
@@ -450,7 +490,8 @@ final class RascunhoGasto {
     }
 
     /// Em outra moeda, sem cotação fixada nem busca em andamento e com o campo
-    /// vazio, pede a sugestão ao servidor. A tela chama ao aparecer.
+    /// vazio, pede a sugestão ao servidor. A tela chama uma vez ao aparecer e
+    /// depois de cada troca de moeda; falha não dispara outra busca sozinha.
     func prepararCotacao() {
         guard !emReais, !cotacaoFixada, !buscandoCotacao, cotacaoTexto.isEmpty else { return }
         buscarCotacao()
@@ -604,10 +645,14 @@ final class RascunhoGasto {
         buscandoCotacao = false
         let titulo = self.titulo.trimmingCharacters(in: .whitespaces)
         let valor = self.valor
+        // `valores` que não somam o valor nunca gravam (regra 4); o
+        // `CiclosViewModel` também recusa, isto só evita a ida até lá.
+        guard divisaoConfere else { throw ErroDivisaoNaoFecha() }
 
         if let gastoId {
             try await viewModel.editGasto(gastoId: gastoId, novoDia: dia, titulo: titulo,
-                                          value: valor, categoria: categoria, moeda: moedaDoGasto)
+                                          value: valor, categoria: categoria, moeda: moedaDoGasto,
+                                          divisao: mudancaNaDivisao)
             lembrarCotacao(moedaDoGasto)
             do {
                 if let dadosComprovante {
@@ -631,7 +676,8 @@ final class RascunhoGasto {
             try await viewModel.createNewGasto(title: titulo, value: valor, dia: dia, categoria: categoria,
                                                comprovante: dadosComprovante, comprovanteMime: mime,
                                                moedaOriginal: moedaOriginal, valorOriginal: valorOriginal,
-                                               cotacao: cotacaoUsada)
+                                               cotacao: cotacaoUsada,
+                                               divisao: divisao?.divisao(valor: valor))
             lembrarCotacao(moedaDoGasto)
         }
     }
@@ -680,8 +726,7 @@ func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
 enum LancarDeNovo {
     static let avisoSemViagemHoje =
         "Hoje não está em nenhuma viagem. Crie a viagem para lançar este gasto de novo."
-    static let avisoErroLeituraViagens =
-        "Não foi possível ler suas viagens agora. Tente de novo."
+    static let avisoErroLeituraViagens = FrasesDeErroLocal.leitura
 
     static func destino(gasto: GastosDia, ciclos: [CicloSoftex], hoje: Date,
                         calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
