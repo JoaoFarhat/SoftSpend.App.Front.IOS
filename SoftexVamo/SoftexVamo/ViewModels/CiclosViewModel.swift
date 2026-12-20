@@ -178,12 +178,35 @@ final class CiclosViewModel: ObservableObject {
     }
 
     private func showError(_ error: Error) {
-        viewModelLogger.error("CiclosViewModel error: \(error.localizedDescription, privacy: .public)")
+        let descricao = ErrorManager.ehErroDoSistema(error)
+            ? ErrorManager.identificacaoParaLog(de: error)
+            : error.localizedDescription
+        viewModelLogger.error("CiclosViewModel error: \(descricao, privacy: .public)")
         // Leituras em segundo plano (abrir o app, trocar de viagem): sem
         // conexão o app segue com o que está no iPhone, e a faixa da
         // `MainView` já diz que está sem internet. Nada de alerta.
         guard !ErroDeConexao.eh(error) else { return }
         errorManager?.show(error: error)
+    }
+
+    private func registrarFalhaLocal(_ operacao: String, _ error: Error) {
+        let identificacao = ErrorManager.identificacaoParaLog(de: error)
+        viewModelLogger.error("\(operacao, privacy: .public): \(identificacao, privacy: .public)")
+    }
+
+    private static func erroDeGravacaoLocal() -> APIError {
+        .serverError(message: FrasesDeErroLocal.gravacao, requestId: "-", statusCode: 500)
+    }
+
+    nonisolated private struct ErroLeituraLocal: Error, Sendable {}
+
+    private func salvarContexto(_ modelContext: ModelContext) throws {
+        do {
+            try modelContext.save()
+        } catch {
+            registrarFalhaLocal("salvar dados locais", error)
+            throw Self.erroDeGravacaoLocal()
+        }
     }
 
     /// Porta das escritas manuais (viagem nova ou editada, gasto novo ou
@@ -203,11 +226,8 @@ final class CiclosViewModel: ObservableObject {
             atualizarDepoisDeGravar()
             depoisDeSalvarLocal()
         } catch {
-            showError(APIError.serverError(
-                message: "Erro ao salvar dados localmente: \(error.localizedDescription)",
-                requestId: "-",
-                statusCode: 500
-            ))
+            registrarFalhaLocal("salvar dados locais", error)
+            errorManager?.show(message: FrasesDeErroLocal.gravacao)
         }
     }
 
@@ -298,7 +318,7 @@ final class CiclosViewModel: ObservableObject {
     
     private func loadCiclos(append: Bool) {
         guard currentUser != nil else {
-            showError(APIError.serverError(message: "Usuario nao esta logado", requestId: "-", statusCode: 401))
+            showError(APIError.serverError(message: FrasesDeErroLocal.semUsuario, requestId: "-", statusCode: 401))
             self.isLoading = false
             return
         }
@@ -542,11 +562,7 @@ final class CiclosViewModel: ObservableObject {
         do {
             todos = try executarFetch(descriptor)
         } catch {
-            showError(APIError.serverError(
-                message: "Deduplicação: falha ao buscar ciclos: \(error.localizedDescription)",
-                requestId: "-",
-                statusCode: 500
-            ))
+            registrarFalhaLocal("deduplicar ciclos locais", error)
             return
         }
 
@@ -645,7 +661,13 @@ final class CiclosViewModel: ObservableObject {
                     let dias = try await buscar(skip, limite)
                     guard !Task.isCancelled, atualCiclo.id == ciclo.id else { return }
                     if !dias.isEmpty {
-                        let indice = try carregarIndiceDaPagina(dias)
+                        let indice: IndiceDiasGastos
+                        do {
+                            indice = try carregarIndiceDaPagina(dias)
+                        } catch {
+                            registrarFalhaLocal("buscar dias e gastos locais", error)
+                            throw ErroLeituraLocal()
+                        }
                         for dia in dias {
                             if let id = dia.backendId { idsServidor.insert(id) }
                             // `GET /dias` traz todos os gastos de cada dia (joinedload).
@@ -674,9 +696,15 @@ final class CiclosViewModel: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                // Com dias locais na tela, a falha de rede em segundo plano
-                // não interrompe o usuário (offline-first).
-                if (ciclo.dias ?? []).isEmpty { showError(error) }
+                // Com dias locais na tela, a falha em segundo plano não
+                // interrompe o usuário (offline-first).
+                guard (ciclo.dias ?? []).isEmpty else { return }
+                if error is ErroLeituraLocal {
+                    errorManager?.show(title: FrasesDeErroLocal.tituloLeitura,
+                                       message: FrasesDeErroLocal.leitura)
+                } else {
+                    showError(error)
+                }
             }
         }
         loadMoreDiasTask = tarefa
@@ -771,11 +799,9 @@ final class CiclosViewModel: ObservableObject {
         do {
             diasAtualizados = try executarFetch(descriptor)
         } catch {
-            showError(APIError.serverError(
-                message: "Erro ao buscar dias locais: \(error.localizedDescription)",
-                requestId: "-",
-                statusCode: 500
-            ))
+            registrarFalhaLocal("buscar dias locais", error)
+            errorManager?.show(title: FrasesDeErroLocal.tituloLeitura,
+                               message: FrasesDeErroLocal.leitura)
             return
         }
 
@@ -1166,11 +1192,23 @@ final class CiclosViewModel: ObservableObject {
     /// `moeda`: nova moeda da viagem (ISO 4217); `nil` (padrão) mantém a que
     /// ela já tem — a tela de edição de hoje não conhece moeda e não pode
     /// voltar para reais uma viagem em outra moeda criada em outro aparelho.
-    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil) async throws {
+    /// `participantes`: o grupo novo da viagem (sem o dono); `nil` (padrão)
+    /// mantém o que ela tem, e `[]` tira o grupo (o `PUT` manda a lista
+    /// vazia). Quem ainda está em algum gasto vivo não pode sair: lança
+    /// `ErroGrupoComGasto` antes de mexer no banco (o servidor recusaria com
+    /// 422 e a viagem ficaria falhando).
+    func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
+                   participantes: [Participante]? = nil) async throws {
         try garantirGravavel()
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
             return
+        }
+        if let participantes {
+            let ficam = Set(participantes.map(\.id)).union([AcertoDaViagem.idDono])
+            if !GrupoDaViagem.idsEmGasto(cicloLocal).isSubset(of: ficam) {
+                throw ErroGrupoComGasto()
+            }
         }
 
         viewModelLogger.info("editCiclo: atualizando cicloLocal backendId=\(cicloId, privacy: .public) titulo=\(ciclo.titulo, privacy: .private)")
@@ -1179,6 +1217,7 @@ final class CiclosViewModel: ObservableObject {
         cicloLocal.diaria = ciclo.diaria
         cicloLocal.periodo = ciclo.periodo
         if let moeda { cicloLocal.moeda = moeda }
+        if let participantes { cicloLocal.definirParticipantes(participantes) }
         cicloLocal.syncStatus = .pending
         cicloLocal.syncError = nil
 
@@ -1338,7 +1377,7 @@ final class CiclosViewModel: ObservableObject {
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
-            throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
+            throw Self.erroDeGravacaoLocal()
         }
 
         guard self.atualCiclo.dias?.contains(where: { $0.id == dia.id }) == true else {
@@ -1376,7 +1415,7 @@ final class CiclosViewModel: ObservableObject {
             self.allCiclos[self.index] = self.atualCiclo
         }
 
-        try modelContext.save()
+        try salvarContexto(modelContext)
         // Dia com gasto não recebe o lembrete daquela noite.
         atualizarDepoisDeGravar()
 
@@ -1388,7 +1427,7 @@ final class CiclosViewModel: ObservableObject {
     func anexarComprovante(gastoId: UUID, imageData: Data, mime: String = "image/jpeg") async throws {
         try garantirGravavel()
         guard let modelContext else {
-            throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
+            throw Self.erroDeGravacaoLocal()
         }
         guard let gasto = encontrarGasto(id: gastoId) else {
             throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
@@ -1397,7 +1436,7 @@ final class CiclosViewModel: ObservableObject {
         gasto.comprovanteMime = mime
         gasto.comprovanteParaRemover = false
         gasto.syncStatus = .pending
-        try modelContext.save()
+        try salvarContexto(modelContext)
 
         Task {
             await pedirEnvio()
@@ -1406,7 +1445,7 @@ final class CiclosViewModel: ObservableObject {
     
     func removerComprovante(gastoId: UUID) async throws {
         guard let modelContext else {
-            throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
+            throw Self.erroDeGravacaoLocal()
         }
         guard let gasto = encontrarGasto(id: gastoId) else {
             throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
@@ -1414,7 +1453,7 @@ final class CiclosViewModel: ObservableObject {
         gasto.removerComprovante()
         gasto.comprovanteParaRemover = true
         gasto.syncStatus = .pending
-        try modelContext.save()
+        try salvarContexto(modelContext)
 
         Task {
             await pedirEnvio()
@@ -1430,7 +1469,7 @@ final class CiclosViewModel: ObservableObject {
     
     func deleteGasto(gastoID: UUID) async throws {
         guard let modelContext else {
-            throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
+            throw Self.erroDeGravacaoLocal()
         }
         guard let dias = atualCiclo.dias else {
             throw APIError.serverError(message: "Ciclo atual não possui dias", requestId: "-", statusCode: 404)
@@ -1460,7 +1499,7 @@ final class CiclosViewModel: ObservableObject {
         // nunca enviado, só marca como feito, sem requisição.
         gasto.deletadoEm = Date()
         gasto.syncStatus = .pending
-        try modelContext.save()
+        try salvarContexto(modelContext)
         // Era o único gasto do dia: o lembrete daquela noite volta.
         atualizarDepoisDeGravar()
 
@@ -1485,7 +1524,7 @@ final class CiclosViewModel: ObservableObject {
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
-            throw APIError.serverError(message: "Contexto do banco de dados não configurado", requestId: "-", statusCode: 500)
+            throw Self.erroDeGravacaoLocal()
         }
         guard let dias = self.atualCiclo.dias else {
             throw APIError.serverError(message: "Ciclo atual não possui dias", requestId: "-", statusCode: 404)
@@ -1537,7 +1576,7 @@ final class CiclosViewModel: ObservableObject {
             self.allCiclos[self.index] = self.atualCiclo
         }
 
-        try modelContext.save()
+        try salvarContexto(modelContext)
         // O gasto pode ter mudado de dia: o lembrete de um volta e o do outro sai.
         atualizarDepoisDeGravar()
 
@@ -1619,7 +1658,7 @@ final class CiclosViewModel: ObservableObject {
         }
 
         guard let cicloId = atualCiclo.backendId else {
-            throw APIError.serverError(message: "Ciclo ainda não sincronizado com o servidor", requestId: "-", statusCode: 400)
+            throw APIError.serverError(message: FrasesDeErroLocal.exportarSemEnvio, requestId: "-", statusCode: 400)
         }
 
         if !aceitarPendencias {

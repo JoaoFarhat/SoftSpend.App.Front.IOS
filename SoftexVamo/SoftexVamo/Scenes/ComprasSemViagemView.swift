@@ -120,7 +120,7 @@ struct ComprasSemViagemView: View {
     /// Erro do banco ao ler as viagens: fica no topo e vale para todos os
     /// cartões — sem ele, cada compra pareceria não ter viagem.
     private var avisoLeituraViagens: some View {
-        Text("Não foi possível ler suas viagens agora. Tente de novo.")
+        Text(FrasesDeErroLocal.leitura)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Tema.alertaTexto)
             .multilineTextAlignment(.leading)

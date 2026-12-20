@@ -349,6 +349,8 @@ private struct DestinoRota: View {
             DetalheGastoView(gastoId: id, hoje: hoje)
         case .fecharViagem(let id):
             FecharViagemView(cicloId: id, hoje: hoje)
+        case .dividirViagem(let id):
+            DividirViagemView(cicloId: id)
         case .perfil:
             PerfilView(usuario: usuario)
         }
