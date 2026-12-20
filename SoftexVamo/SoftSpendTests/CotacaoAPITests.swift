@@ -211,6 +211,7 @@ struct CotacaoAPITests {
 
         let sugestao = try await managerDeTeste().cotacao(moeda: "EUR")
 
+        #expect(sugestao.moeda == "EUR")
         #expect(sugestao.cotacao == Decimal(string: "6.21", locale: Locale(identifier: "en_US_POSIX")))
     }
 
