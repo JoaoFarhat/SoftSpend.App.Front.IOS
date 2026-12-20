@@ -746,6 +746,10 @@ final class CiclosViewModel: ObservableObject {
                     )
                 }
             } catch {
+                // A leitura antecipada pode trazer o cancelamento guardado:
+                // cancelamento não é falha de rede e nunca vira alerta.
+                if error is CancellationError { return }
+                if let urlError = error as? URLError, urlError.code == .cancelled { return }
                 guard !Task.isCancelled else { return }
                 // Com dias locais na tela, a falha de rede em segundo plano
                 // não interrompe o usuário (offline-first).

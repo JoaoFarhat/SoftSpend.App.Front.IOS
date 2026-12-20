@@ -20,6 +20,7 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
     private var _limitChamados: [Int] = []
     private var _diasBuscados: [Int] = []
     private var portoes: [Endpoint: Portao] = [:]
+    private var errosDias: [Int: any Error] = [:]
 
     /// `paginas[i]` é o que a i-ésima chamada de `fetchCicloResumo` devolve;
     /// acabadas as páginas, devolve vazio. `dias` vale para qualquer viagem;
@@ -37,6 +38,12 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
         let portao = Portao()
         lock.withLock { portoes[endpoint] = portao }
         return portao
+    }
+
+    /// Faz a chamada de número `chamada` a `fetchDias` (1 é a primeira)
+    /// falhar depois de passar pelo portão.
+    func falharDias(naChamada chamada: Int, com erro: any Error = URLError(.notConnectedToInternet)) {
+        lock.withLock { errosDias[chamada] = erro }
     }
 
     /// `antes_de` de cada chamada de `fetchCicloResumo`, na ordem.
@@ -57,13 +64,14 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
     }
 
     func fetchDias(cicloId: Int, skip: Int, limit: Int) async throws -> [DiaSoftex] {
-        let entrada = lock.withLock { () -> (dias: [DiaSoftex], portao: Portao?) in
+        let entrada = lock.withLock { () -> (dias: [DiaSoftex], portao: Portao?, erro: (any Error)?) in
             _diasBuscados.append(cicloId)
             let dias = _diasPorCiclo[cicloId] ?? _dias
             let pagina = skip < dias.count ? Array(dias[skip..<min(skip + limit, dias.count)]) : []
-            return (pagina, portoes[.dias])
+            return (pagina, portoes[.dias], errosDias[_diasBuscados.count])
         }
         if let portao = entrada.portao { await portao.esperar() }
+        if let erro = entrada.erro { throw erro }
         return entrada.dias
     }
 }
