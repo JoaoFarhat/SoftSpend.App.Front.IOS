@@ -724,7 +724,7 @@ final class CiclosViewModel: ObservableObject {
     /// aqui só moram o pedido, o ajuntamento e a parada.
     private nonisolated static func buscarPaginasDeDias(
         limite: Int,
-        buscar: (_ skip: Int, _ limite: Int) async throws -> PaginaDeDias
+        buscar: @Sendable (_ skip: Int, _ limite: Int) async throws -> PaginaDeDias
     ) async -> LeituraPaginadaDias {
         var skip = 0
         var paginas: [[DiaSoftex]] = []
@@ -788,7 +788,7 @@ final class CiclosViewModel: ObservableObject {
         cicloId: Int,
         diasSincronizadosNaLargada: Set<Int>? = nil,
         gastosSincronizadosNaLargada: Set<Int>? = nil,
-        buscar: @escaping @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
+        buscar: @escaping @Sendable @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
     ) async {
         guard !Task.isCancelled else { return }
 
@@ -815,17 +815,17 @@ final class CiclosViewModel: ObservableObject {
             var idsServidor = Set<Int>()
             var idsGastosServidor = Set<Int>()
             do {
-                let leitura = await Self.buscarPaginasDeDias(limite: limite) { skip, limite in
+                let buscarEProcessar: @Sendable @MainActor (Int, Int) async throws -> PaginaDeDias = { skip, limite in
                     let dias = try await buscar(skip, limite)
-                    guard !Task.isCancelled, atualCiclo.id == ciclo.id else {
+                    guard !Task.isCancelled, self.atualCiclo.id == ciclo.id else {
                         throw CancellationError()
                     }
                     if !dias.isEmpty {
                         let indice: IndiceDiasGastos
                         do {
-                            indice = try carregarIndiceDaPagina(dias)
+                            indice = try self.carregarIndiceDaPagina(dias)
                         } catch {
-                            registrarFalhaLocal("buscar dias e gastos locais", error)
+                            self.registrarFalhaLocal("buscar dias e gastos locais", error)
                             throw ErroLeituraLocal()
                         }
                         for dia in dias {
@@ -833,11 +833,12 @@ final class CiclosViewModel: ObservableObject {
                             // `GET /dias` traz todos os gastos de cada dia (joinedload).
                             // Lidos antes do upsert, que move os objetos para o dia local.
                             idsGastosServidor.formUnion(dia.gastos.compactMap(\.backendId))
-                            salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice)
+                            self.salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice)
                         }
                     }
                     return PaginaDeDias(dias: dias)
                 }
+                let leitura = await Self.buscarPaginasDeDias(limite: limite, buscar: buscarEProcessar)
                 precisaSalvar = !leitura.paginas.isEmpty
                 if let erro = leitura.erro { throw erro }
                 diasSkip = leitura.totalLido
