@@ -726,8 +726,7 @@ func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
 enum LancarDeNovo {
     static let avisoSemViagemHoje =
         "Hoje não está em nenhuma viagem. Crie a viagem para lançar este gasto de novo."
-    static let avisoErroLeituraViagens =
-        "Não foi possível ler suas viagens agora. Tente de novo."
+    static let avisoErroLeituraViagens = FrasesDeErroLocal.leitura
 
     static func destino(gasto: GastosDia, ciclos: [CicloSoftex], hoje: Date,
                         calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {

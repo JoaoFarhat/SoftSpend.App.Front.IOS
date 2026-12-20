@@ -224,7 +224,7 @@ nonisolated enum EstadoComparacaoViagens: Equatable {
 
 @MainActor
 final class ComparacaoViagensViewModel: ObservableObject {
-    static let mensagemErroLeitura = "Não foi possível ler suas viagens agora. Tente de novo."
+    static let mensagemErroLeitura = FrasesDeErroLocal.leitura
 
     @Published private(set) var estado: EstadoComparacaoViagens = .carregando
     @Published private(set) var selecionada: UUID?
