@@ -95,6 +95,8 @@ nonisolated final class FakeAssinaturaAPI: AssinaturaAPI, @unchecked Sendable {
     private var _erroAoEnviar: Error?
     private var _jwsRecebidos: [String] = []
     private var _leituras = 0
+    private var portoesLeitura: [Portao] = []
+    private var portoesEnvio: [Portao] = []
 
     static let token = UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!
 
@@ -127,27 +129,43 @@ nonisolated final class FakeAssinaturaAPI: AssinaturaAPI, @unchecked Sendable {
         set { lock.lock(); _erroAoEnviar = newValue; lock.unlock() }
     }
 
+    @discardableResult
+    func segurarProximaLeitura() -> Portao {
+        let portao = Portao()
+        lock.withLock { portoesLeitura.append(portao) }
+        return portao
+    }
+
+    @discardableResult
+    func segurarProximoEnvio() -> Portao {
+        let portao = Portao()
+        lock.withLock { portoesEnvio.append(portao) }
+        return portao
+    }
+
     func obterAssinatura() async throws -> AssinaturaResponse {
-        lock.lock()
-        _leituras += 1
-        let erro = _erroAoObter
-        let estado = _estado
-        lock.unlock()
-        if let erro { throw erro }
-        return estado
+        let entrada = lock.withLock { () -> (erro: (any Error)?, estado: AssinaturaResponse, portao: Portao?) in
+            _leituras += 1
+            let portao = portoesLeitura.isEmpty ? nil : portoesLeitura.removeFirst()
+            return (erro: _erroAoObter, estado: _estado, portao: portao)
+        }
+        if let portao = entrada.portao { await portao.esperar() }
+        if let erro = entrada.erro { throw erro }
+        return entrada.estado
     }
 
     func enviarTransacaoAssinatura(jws: String) async throws -> AssinaturaResponse {
-        lock.lock()
-        _jwsRecebidos.append(jws)
-        let erro = _erroAoEnviar
-        lock.unlock()
+        let entrada = lock.withLock { () -> (erro: (any Error)?, depois: AssinaturaResponse?, estado: AssinaturaResponse, portao: Portao?) in
+            _jwsRecebidos.append(jws)
+            let portao = portoesEnvio.isEmpty ? nil : portoesEnvio.removeFirst()
+            return (erro: _erroAoEnviar, depois: _depoisDeAceitar, estado: _estado, portao: portao)
+        }
         linha.marcar("enviar:\(jws)")
-        if let erro { throw erro }
-        lock.lock()
-        if let novo = _depoisDeAceitar { _estado = novo }
-        let estado = _estado
-        lock.unlock()
-        return estado
+        if let portao = entrada.portao { await portao.esperar() }
+        if let erro = entrada.erro { throw erro }
+        if let novo = entrada.depois {
+            lock.withLock { _estado = novo }
+        }
+        return entrada.depois ?? entrada.estado
     }
 }
