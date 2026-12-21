@@ -49,8 +49,8 @@ typealias DestinoCompraSemViagem = (ciclo: CicloSoftex, dia: DiaSoftex)
 typealias DestinosComprasSemViagem = [UUID: DestinoCompraSemViagem]
 
 /// Valor da compra, como texto: "R$ 12,34", "12,34", "12.34", "1.234,56",
-/// "1,234.56", "1.234" — o que a automação do Atalhos entrega, no idioma
-/// do aparelho.
+/// "1,234.56", "1.234", "1,234" — o que a automação do Atalhos entrega, no
+/// idioma do aparelho.
 enum ValorDaCompra {
     /// Acima disso é provável erro de leitura; recusa como `.valorInvalido`.
     static let teto: Decimal = 100_000
@@ -72,24 +72,9 @@ enum ValorDaCompra {
             } else {
                 t = t.replacingOccurrences(of: ",", with: "")
             }
-        } else if t.contains(",") {
-            if t.filter({ $0 == "," }).count > 1 {
-                // Duas vírgulas ou mais, sem ponto: milhar ("1,234,567").
-                t = t.replacingOccurrences(of: ",", with: "")
-            } else {
-                // Vírgula sozinha continua decimal ("12,34").
-                t = t.replacingOccurrences(of: ",", with: ".")
-            }
-        } else if t.contains(".") {
-            let partes = t.split(separator: ".", omittingEmptySubsequences: false)
-            // Ponto seguido de exatamente 3 dígitos e de mais nada é milhar
-            // ("1.234", "12.345.678"); de 1 ou 2 dígitos é decimal ("12.34").
-            let ehMilhar = partes.count > 1
-                && partes.dropFirst().allSatisfy { $0.count == 3 }
-                && partes[0].count >= 1 && partes[0].count <= 3
-            if ehMilhar {
-                t = t.replacingOccurrences(of: ".", with: "")
-            }
+        } else if t.contains(",") || t.contains(".") {
+            let separador: Character = t.contains(",") ? "," : "."
+            t = normalizarSeparador(t, separador: separador)
         }
 
         // `Decimal(string:)` aceita o começo e ignora o resto: "1.234.5"
@@ -105,6 +90,25 @@ enum ValorDaCompra {
 
         guard arredondado <= teto else { return nil }
         return arredondado
+    }
+
+    /// Separador único ou repetido seguido de grupos de exatamente 3 dígitos,
+    /// com 1 a 3 dígitos antes e sem zero à esquerda, é milhar ("1.234",
+    /// "1,234", "12.345.678"). Fora disso, separador único é decimal
+    /// ("12,34", "0,500"); repetido malformado não passa na validação final.
+    private static func normalizarSeparador(_ t: String, separador: Character) -> String {
+        let partes = t.split(separator: separador, omittingEmptySubsequences: false)
+        let ehMilhar = partes.count > 1
+            && partes.dropFirst().allSatisfy { $0.count == 3 }
+            && partes[0].count >= 1 && partes[0].count <= 3
+            && !partes[0].hasPrefix("0")
+        if ehMilhar {
+            return t.replacingOccurrences(of: String(separador), with: "")
+        }
+        if partes.count == 2 {
+            return t.replacingOccurrences(of: String(separador), with: ".")
+        }
+        return t
     }
 
     /// Símbolo ou código de outra moeda no texto (`.moedaEstrangeira`): gravar

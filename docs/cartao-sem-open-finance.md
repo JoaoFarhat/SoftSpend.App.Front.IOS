@@ -63,7 +63,7 @@ enum ResultadoRegistro: Equatable {
 
 **Valor** (`ValorDaCompra.interpretar(_ texto: String) -> Decimal?`):
 - Aceita `R$ 1.234,56`, `1.234,56`, `1234,56`, `12,5`, `12.34`, com espaços (inclusive o espaço sem quebra) e sinal de menos (compras com sinal negativo viram positivas, porque algumas automações entregam `-12,34`).
-- Vírgula é decimal; ponto seguido de exatamente 3 dígitos e de mais nada é milhar (`1.234`); ponto seguido de 1 ou 2 dígitos é decimal (`12.34`). Arredonda a 2 casas.
+- Separador único ou repetido seguido de grupos de exatamente 3 dígitos, com 1 a 3 dígitos antes e sem zero à esquerda, é milhar (`1.234`, `1,234`); fora disso, separador único é decimal (`12,34`, `12.34`, `0,500`). Com os dois separadores juntos, o mais à direita é o decimal. Arredonda a 2 casas.
 - **Recusa** (`.valorInvalido`) texto sem número, zero, e valor acima de **R$ 100.000** (provável erro de leitura).
 - **Recusa** (`.moedaEstrangeira`) texto com símbolo ou código de outra moeda (`US$`, `$` sozinho, `€`, `£`, `USD`, `EUR`). Só `R$`, `BRL` ou sem símbolo passam. Por quê: gravar `10,00` dólares como `R$ 10,00` esconde o erro; recusar com aviso é honesto. O diálogo diz "Compra em outra moeda: lance no app".
 
@@ -158,7 +158,7 @@ Pode ir em duas partes: **A** = regra, ação, `BancoLocal`, `UsuarioSalvo`, tel
 Arquivos: `Services/RegistroApplePay.swift` (regra), `Services/UsuarioSalvo.swift` (id sem token) e a releitura em `AuthService` ao ficar ativo, `Services/ComprasAguardandoViagem.swift` (fila JSON), `Intents/RegistrarGastoIntent.swift` e `Intents/SoftSpendAtalhos.swift`, `Models/BancoLocal.swift` (container único, extraído de `SoftexVamoApp`), `Scenes/ComoLigarApplePayView.swift`, linha em `PerfilView`, aviso e folha da fila no Início. Sem tocar em `@Model`, em `SyncManager.swift` nem no `Python/`.
 
 Testes (Swift Testing, banco em memória, como `GastoDuplicadoTests`):
-- `ValorDaCompraTests`: `R$ 12,34`, `12.34`, `1.234,56`, `1.234`, `12,5`, `-12,34`, `0`, `abc`, `US$ 10,00`, `€ 5`, acima do teto.
+- `ValorDaCompraTests`: `R$ 12,34`, `12.34`, `1.234,56`, `1.234`, `1,234`, `0,500`, `12,5`, `-12,34`, `0`, `abc`, `US$ 10,00`, `€ 5`, acima do teto.
 - `RegistroApplePayTests`: grava no dia de hoje da viagem aberta e soma no `gasto_total`; não duplica a relação `dia.gastos`; `syncStatus == .pending`; categoria sugerida (`Uber` → Transporte, `Cinemark` → Lazer, desconhecido → Outros); viagem encerrada ou futura não conta; viagem apagada não conta; viagem de outro usuário não conta; duas viagens que se sobrepõem usam a de primeiro dia mais recente; sem viagem vai para a fila; viagem sem dia local de hoje vai para a fila; duplicata em 30 s (barrada), em 61 s (grava), com título em outra caixa ou com acento (barrada), valor diferente (grava), contra item da fila (barrada); gasto apagado (`deletadoEm`) não conta para duplicata.
 - `ComprasAguardandoViagemTests`: ler e gravar o JSON, teto de 50, isolamento por usuário, lançar remove só depois do `save`, arquivo corrompido vira lista vazia sem derrubar o app.
 - `UsuarioSalvoTests`: com `user_data` no `UserDefaults` e **sem token no Keychain**, `UsuarioSalvo.id()` devolve o id e o registro grava o gasto; sem `user_data`, recusa (`.semUsuario`) e não grava.
