@@ -1066,8 +1066,10 @@ não perguntado) e o aviso da primeira fatura (`consentimentoAvisoFatura`). Sem
 `true`, foto ou PDF não sai para a IA. A escolha é por conta, não por
 aparelho: toda saída de sessão (`AuthService.encerrarSessao`) chama
 `apagarConsentimentosDeLeitura` → `Consentimento.apagar`, removendo só essas
-duas chaves; as demais preferências ficam. `AuthService.deTeste` e o serviço
-dos testes de exclusão deixam a costura vazia; o caminho real é coberto em
+duas chaves; as demais preferências ficam. O `init` do `AuthService` recebe
+`defaultsDeConsentimento` (padrão `.standard`), para o teste usar uma suíte
+isolada. `AuthService.deTeste` e o serviço dos testes de exclusão deixam a
+costura vazia; o caminho real é coberto em
 `ConsentimentoTests.logoutApagaLeituraEAvisoSemTocarNoResto`.
 
 ### Assinatura no app (I1, StoreKit 2)

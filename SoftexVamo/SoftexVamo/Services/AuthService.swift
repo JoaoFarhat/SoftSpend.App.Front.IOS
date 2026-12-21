@@ -95,9 +95,7 @@ final class AuthService: ObservableObject {
     /// Costura de teste: apaga a escolha da leitura automática e o aviso da
     /// fatura. O consentimento é da pessoa que saiu, não do aparelho; as demais
     /// preferências ficam como estão.
-    var apagarConsentimentosDeLeitura: () -> Void = {
-        Consentimento.apagar(em: .standard)
-    }
+    var apagarConsentimentosDeLeitura: () -> Void
 
     /// Costura de teste: encerra a sessão do sync (`SyncManager.encerrarSessao`).
     /// Roda primeiro em toda saída de sessão: o sync em andamento para de
@@ -168,10 +166,14 @@ final class AuthService: ObservableObject {
 
     init(
         limpezasPendentes: LimpezasDeContaPendentes,
-        relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs
+        relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs,
+        defaultsDeConsentimento: UserDefaults = .standard
     ) {
         self.limpezasPendentes = limpezasPendentes
         self.relogio = relogio
+        self.apagarConsentimentosDeLeitura = {
+            Consentimento.apagar(em: defaultsDeConsentimento)
+        }
         checkAuthentication()
     }
 
