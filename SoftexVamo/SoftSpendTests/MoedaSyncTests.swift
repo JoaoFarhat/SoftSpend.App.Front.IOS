@@ -71,13 +71,13 @@ struct MoedaSyncTests {
 
     func sync() async -> Int {
         await SyncActor(modelContainer: container, api: api, crypto: crypto)
-            .sync(agora: .now, userId: userId, forcar: true)
+            .sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: true)
     }
 
     func iniciarSync() -> Task<Int, Never> {
         let syncActor = SyncActor(modelContainer: container, api: api, crypto: crypto)
         let usuario = userId
-        return Task { await syncActor.sync(agora: .now, userId: usuario, forcar: true) }
+        return Task { await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: usuario), forcar: true) }
     }
 
     func viewModel(_ local: Local) -> CiclosViewModel {

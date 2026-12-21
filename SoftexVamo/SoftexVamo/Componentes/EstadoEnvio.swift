@@ -21,13 +21,13 @@ nonisolated enum EstadoEnvio: Equatable, Sendable {
 
     static func de(_ gasto: GastosDia) -> EstadoEnvio {
         // O texto fixo do `syncError` é o identificador da falha final por 404.
-        if gasto.syncError == SyncActor.erroApagadoEmOutroAparelho {
+        if gasto.syncError == PoliticaDeReenvio.erroApagadoEmOutroAparelho {
             return .apagadoEmOutroAparelho
         }
         // Gasto ainda não enviado de uma viagem bloqueada pela assinatura: o
         // marcador fica no ciclo (o gasto nem chega a ser enviado).
         if gasto.syncStatus != .synced,
-           gasto.dia?.ciclo?.syncError == SyncActor.erroAssinaturaNecessaria {
+           gasto.dia?.ciclo?.syncError == PoliticaDeReenvio.erroAssinaturaNecessaria {
             return .aguardandoAssinatura
         }
         switch gasto.syncStatus {
@@ -56,7 +56,7 @@ nonisolated extension EstadoEnvio {
         case .aguardando: "Aguardando envio"
         case .aguardandoAssinatura: "Assinatura necessária"
         case .falhou: "Falha ao enviar"
-        case .apagadoEmOutroAparelho: SyncActor.erroApagadoEmOutroAparelho
+        case .apagadoEmOutroAparelho: PoliticaDeReenvio.erroApagadoEmOutroAparelho
         }
     }
 
@@ -75,8 +75,8 @@ nonisolated extension EstadoEnvio {
     var detalhe: String? {
         switch self {
         case .falhou(let erro): erro
-        case .apagadoEmOutroAparelho: SyncActor.erroApagadoEmOutroAparelho
-        case .aguardandoAssinatura: SyncActor.erroAssinaturaNecessaria
+        case .apagadoEmOutroAparelho: PoliticaDeReenvio.erroApagadoEmOutroAparelho
+        case .aguardandoAssinatura: PoliticaDeReenvio.erroAssinaturaNecessaria
         case .enviado, .aguardando: nil
         }
     }

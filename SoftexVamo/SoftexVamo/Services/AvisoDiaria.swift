@@ -27,6 +27,10 @@ enum AvisoDiaria: Equatable {
     static let chaveEnviados = "avisosDiariaEnviados"
 
     private static let logger = Logger(subsystem: "br.com.softspend", category: "AvisoDiaria")
+    /// Chaves cuja permissão/agendamento ainda está sendo resolvido. Como a
+    /// gravação definitiva agora acontece só depois do caminho da notificação,
+    /// esta memória impede que dois lançamentos colados agendem o mesmo aviso.
+    @MainActor private static var chavesEmAgendamento: Set<String> = []
 
     /// O que fazer depois de ler a permissão de notificação do aparelho.
     nonisolated enum DecisaoAgendamento: Equatable, Sendable {
@@ -59,11 +63,16 @@ enum AvisoDiaria: Equatable {
         }
     }
 
-    /// Só a permissão ainda não perguntada num fluxo sem tela libera esquecer
-    /// as chaves: o aviso não saiu porque não havia como perguntar, não porque
-    /// a pessoa negou.
-    nonisolated static func deveEsquecer(_ decisao: DecisaoAgendamento) -> Bool {
-        decisao == .aindaNaoPerguntado
+    /// A chave só fica gravada quando o aviso teve caminho para sair. Com a
+    /// permissão negada ela também fica — a pessoa escolheu não receber; com
+    /// a permissão ainda não perguntada num fluxo sem tela, não fica: o próximo
+    /// lançamento com tela ainda pode pedir e avisar.
+    nonisolated static func deveRegistrar(decisao: DecisaoAgendamento, agendou: Bool) -> Bool {
+        switch decisao {
+        case .aindaNaoPerguntado: return false
+        case .naoAgendar: return true
+        case .agendar, .pedirAntes: return agendou
+        }
     }
 
     // MARK: Regra
@@ -147,6 +156,7 @@ enum AvisoDiaria: Equatable {
     /// Grava as chaves, guardando só as 120 chaves mais recentes
     /// (ordenadas pela data no fim da chave).
     static func registrar(_ chaves: Set<String>, em defaults: UserDefaults = .standard) {
+        guard !chaves.isEmpty else { return }
         let todas = avisados(em: defaults).union(chaves)
         let recentes = todas.sorted { $0.suffix(10) > $1.suffix(10) }.prefix(120)
         defaults.set(Array(recentes), forKey: chaveEnviados)
@@ -168,7 +178,7 @@ enum AvisoDiaria: Equatable {
     /// padrão) acha a data de hoje.
     /// `podePedirPermissao == false` nunca abre o pedido do sistema (automação
     /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai e as
-    /// chaves gravadas aqui são esquecidas para uma próxima verificação com tela.
+    /// chaves não são gravadas, para uma próxima verificação com tela perguntar.
     @MainActor
     static func verificar(ciclo: CicloSoftex, hoje: Date, calendario: Calendar,
                           defaults: UserDefaults = .standard,
@@ -177,30 +187,24 @@ enum AvisoDiaria: Equatable {
         let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
         guard case .durante = resumo.estado else { return }
         let avisos = avaliar(gastoHoje: resumo.gastoHoje, diaria: resumo.diaria,
-                             jaAvisados: avisados(em: defaults), cicloId: ciclo.id,
+                             jaAvisados: avisados(em: defaults).union(chavesEmAgendamento), cicloId: ciclo.id,
                              hoje: DiaCivil(instante: hoje, fuso: calendario.timeZone))
         guard !avisos.isEmpty else { return }
         let chavesRegistradas = Set(avisos.map(\.chave))
-        registrar(chavesRegistradas, em: defaults)
+        chavesEmAgendamento.formUnion(chavesRegistradas)
 
         // Chegou direto acima da diária: o "ainda dá para gastar R$ 0,00" não ajuda,
-        // vai só o de passou (a chave dos 80% fica gravada mesmo assim).
+        // vai só o de passou (a chave dos 80% fica gravada quando o de passou sai).
         let passou = avisos.contains { if case .passou = $0 { true } else { false } }
         let enviar = passou ? avisos.filter { if case .passou = $0 { true } else { false } } : avisos
         let cidade = nomeCidade(ciclo.titulo)
         let diaria = resumo.diaria
         Task {
-            var resultados: [DecisaoAgendamento] = []
+            defer { chavesEmAgendamento.subtract(chavesRegistradas) }
             for aviso in enviar {
-                let resultado = await agendar(aviso, cidade: cidade, diaria: diaria,
-                                              podePedirPermissao: podePedirPermissao)
-                resultados.append(resultado)
-            }
-            if !resultados.isEmpty && resultados.allSatisfy({ deveEsquecer($0) }) {
-                // Nenhum aviso desta verificação saiu: inclusive a chave dos
-                // 80%, gravada quando o gasto já entra acima da diária, volta
-                // a poder avisar no próximo lançamento com tela.
-                esquecer(chavesRegistradas, em: defaults)
+                await agendar(aviso, cidade: cidade, diaria: diaria,
+                              podePedirPermissao: podePedirPermissao,
+                              registrarChaves: chavesRegistradas, defaults: defaults)
             }
         }
     }
@@ -209,19 +213,37 @@ enum AvisoDiaria: Equatable {
     /// que `podePedirPermissao` seja `false` (o fluxo veio de uma automação sem
     /// tela): neste caso, `.notDetermined` não pede nem agenda. Devolve a
     /// decisão que valeu para o aviso (`.pedirAntes` vira `.agendar` ou
-    /// `.naoAgendar` conforme a resposta da pessoa).
+    /// `.naoAgendar` conforme a resposta da pessoa). `registrarChaves` só vai
+    /// para o defaults quando o aviso teve caminho para sair — nunca antes do
+    /// agendamento, para uma automação sem tela não queimar o aviso do dia.
     @discardableResult
     static func agendar(_ aviso: AvisoDiaria, cidade: String, diaria: Decimal,
-                        podePedirPermissao: Bool = true) async -> DecisaoAgendamento {
+                        podePedirPermissao: Bool = true,
+                        registrarChaves chaves: Set<String> = [],
+                        defaults: UserDefaults = .standard) async -> DecisaoAgendamento {
         let central = UNUserNotificationCenter.current()
         let status = await central.notificationSettings().authorizationStatus
         let decisao = decidir(status: status, podePedirPermissao: podePedirPermissao)
         switch decisao {
-        case .naoAgendar, .aindaNaoPerguntado:
+        case .aindaNaoPerguntado:
+            return decisao
+        case .naoAgendar:
+            registrar(chaves, em: defaults)
             return decisao
         case .pedirAntes:
-            let permitiu = (try? await central.requestAuthorization(options: [.alert, .sound])) ?? false
-            guard permitiu else { return .naoAgendar }
+            let permitiu: Bool
+            do {
+                permitiu = try await central.requestAuthorization(options: [.alert, .sound])
+            } catch {
+                // Erro do sistema não é recusa da pessoa: a chave fica livre
+                // para a próxima verificação tentar perguntar de novo.
+                logger.error("Falha ao pedir permissão de aviso de diária: \(error.localizedDescription, privacy: .public)")
+                return .naoAgendar
+            }
+            guard permitiu else {
+                registrar(chaves, em: defaults)
+                return .naoAgendar
+            }
         case .agendar:
             break
         }
@@ -235,10 +257,15 @@ enum AvisoDiaria: Equatable {
         conteudo.body = corpo
         conteudo.sound = .default
         let pedido = UNNotificationRequest(identifier: aviso.chave, content: conteudo, trigger: nil)
+        var agendou = false
         do {
             try await central.add(pedido)
+            agendou = true
         } catch {
             logger.error("Falha ao agendar aviso de diária: \(error.localizedDescription, privacy: .public)")
+        }
+        if deveRegistrar(decisao: decisao, agendou: agendou) {
+            registrar(chaves, em: defaults)
         }
         return .agendar
     }

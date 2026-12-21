@@ -26,7 +26,7 @@ struct ChaveIndisponivelSyncTests {
 
     func sync(crypto: ComprovanteCrypto? = nil, forcar: Bool = false) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api, crypto: crypto ?? self.crypto)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Viagem com um gasto já sincronizado (tem `backendId` no servidor).
@@ -129,6 +129,6 @@ struct ChaveIndisponivelSyncTests {
         #expect(!api.chamadas.contains(.uploadComprovante))
         let falhou = try lerGasto()
         #expect(falhou.syncStatus == .failed)
-        #expect(falhou.syncError == SyncActor.erroNotaNaoAbre)
+        #expect(falhou.syncError == PoliticaDeReenvio.erroNotaNaoAbre)
     }
 }

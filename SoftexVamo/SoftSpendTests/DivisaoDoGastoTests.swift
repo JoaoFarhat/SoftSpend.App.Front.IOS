@@ -202,7 +202,7 @@ struct DivisaoDoGastoTests {
           "pago_por": "ana",
           "modo": "valores",
           "entre": ["eu", "ana", "beto"],
-          "partes": {"eu": 10.0, "ana": 10.0, "beto": 10.0}
+          "partes": {"eu": 33.34, "ana": 33.33, "beto": 33.33}
         }
         """
         let entrada = Data(json.utf8)
@@ -215,14 +215,20 @@ struct DivisaoDoGastoTests {
 
         #expect(divisao.pagoPor == "ana")
         #expect(divisao.modo == .valores)
-        #expect(divisao.partes?["eu"] == dec("10.00"))
+        #expect(divisao.partes?["eu"] == dec("33.34"))
+        #expect(divisao.partes?["ana"] == dec("33.33"))
+        #expect(divisao.partes?["beto"] == dec("33.33"))
+        #expect(divisao.partes?.values.reduce(0, +) == dec("100.00"))
         #expect(Set(objeto.keys) == ["pago_por", "modo", "entre", "partes"])
         #expect(objeto["pago_por"] as? String == "ana")
         #expect(objeto["modo"] as? String == "valores")
         #expect(objeto["entre"] as? [String] == ["eu", "ana", "beto"])
-        #expect((partes["eu"] as? NSNumber)?.decimalValue == dec("10.00"))
-        #expect((partes["ana"] as? NSNumber)?.decimalValue == dec("10.00"))
-        #expect((partes["beto"] as? NSNumber)?.decimalValue == dec("10.00"))
+        #expect((partes["eu"] as? NSNumber)?.decimalValue == dec("33.34"))
+        #expect((partes["ana"] as? NSNumber)?.decimalValue == dec("33.33"))
+        #expect((partes["beto"] as? NSNumber)?.decimalValue == dec("33.33"))
+        #expect(((partes["eu"] as? NSNumber)?.decimalValue ?? 0)
+            + ((partes["ana"] as? NSNumber)?.decimalValue ?? 0)
+            + ((partes["beto"] as? NSNumber)?.decimalValue ?? 0) == dec("100.00"))
     }
 
     /// O servidor pode serializar `Decimal` como texto. Os valores de

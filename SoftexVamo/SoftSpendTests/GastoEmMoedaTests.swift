@@ -44,6 +44,14 @@ struct GastoEmMoedaTests {
         #expect(GastoEmMoeda.converter(valorOriginal: nil, cotacao: d("6.21")) == nil)
     }
 
+    @Test func produtoQueEstouraDecimalViraNilEmVezDeNaN() {
+        #expect((Decimal.greatestFiniteMagnitude * 2).isNaN)
+        #expect(GastoEmMoeda.converter(
+            valorOriginal: Decimal.greatestFiniteMagnitude,
+            cotacao: 2
+        ) == nil)
+    }
+
     @Test func textoDaConversao() {
         #expect(GastoEmMoeda.texto(valorOriginal: d("12.50"), cotacao: d("6.21"), moeda: "EUR") == "€ 12,50 a 6,21")
         #expect(GastoEmMoeda.texto(valorOriginal: d("1234.5"), cotacao: d("6.123456"), moeda: " eur ") == "€ 1.234,50 a 6,123456")

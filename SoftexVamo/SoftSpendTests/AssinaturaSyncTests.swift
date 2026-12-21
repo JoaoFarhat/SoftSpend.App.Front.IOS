@@ -29,7 +29,7 @@ struct AssinaturaSyncTests {
 
     func sync(forcar: Bool = true) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     func hoje(mais dias: Int = 0) -> Date {
@@ -89,7 +89,7 @@ struct AssinaturaSyncTests {
         #expect(local.syncStatus == .pending)
         #expect(local.tentativas == 0)
         #expect(local.proximaTentativaEm == nil)
-        #expect(local.syncError == SyncActor.erroAssinaturaNecessaria)
+        #expect(local.syncError == PoliticaDeReenvio.erroAssinaturaNecessaria)
         #expect(local.backendId == nil)
         #expect(api.ciclos.isEmpty)
     }
@@ -221,7 +221,7 @@ struct AssinaturaSyncTests {
         #expect(local.tentativas == 1)
         #expect(local.proximaTentativaEm != nil)
         #expect(local.syncError == caso.mensagemEsperada)
-        #expect(local.syncError != SyncActor.erroAssinaturaNecessaria)
+        #expect(local.syncError != PoliticaDeReenvio.erroAssinaturaNecessaria)
         // Fora da regra da assinatura: apagá-la ainda repete o POST (T7).
         #expect(local.podeTerSidoCriadoNoServidor)
     }
@@ -282,7 +282,7 @@ struct AssinaturaSyncTests {
             periodo: "01/09 - 01/09", diaria: 100, titulo: "x", dias: []
         )
         ciclo.tentativas = 2
-        ciclo.syncError = SyncActor.erroAssinaturaNecessaria
+        ciclo.syncError = PoliticaDeReenvio.erroAssinaturaNecessaria
         #expect(!ciclo.podeTerSidoCriadoNoServidor)
     }
 
@@ -344,7 +344,7 @@ struct AssinaturaSyncTests {
         #expect(estado == .aguardandoAssinatura)
         #expect(estado.rotulo == "Assinatura necessária")
         #expect(estado.rotulo != EstadoEnvio.falhou("").rotulo)
-        #expect(estado.detalhe == SyncActor.erroAssinaturaNecessaria)
+        #expect(estado.detalhe == PoliticaDeReenvio.erroAssinaturaNecessaria)
         #expect(estado.simbolo == "lock")
     }
 }

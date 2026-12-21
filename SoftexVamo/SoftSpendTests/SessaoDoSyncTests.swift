@@ -46,15 +46,11 @@ struct SessaoDoSyncTests {
         return manager
     }
 
-    /// Espera a chamada chegar ao portão, com teto para falhar em vez de travar.
-    func esperarChegada(_ portao: Portao) async throws {
-        let guarda = Task {
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            await portao.desistirDaChegada()
-        }
-        await portao.aguardarChegada()
-        guarda.cancel()
-        try #require(await portao.jaChegou, "o sync não chegou à chamada segurada")
+    /// Dá vez às tarefas prontas sem consultar o relógio: se um segundo sync
+    /// furasse a fila, ele teria caminho livre para registrar a chamada na
+    /// API falsa enquanto a primeira continua parada no portão.
+    func darVezAsTarefas() async {
+        for _ in 0..<20 { await Task.yield() }
     }
 
     func esperarIntocado(_ item: any Syncavel) {
@@ -75,7 +71,7 @@ struct SessaoDoSyncTests {
         let manager = novoManager()
 
         let primeira = Task { await manager.sync() }
-        try await esperarChegada(portao)
+        try #require(await portao.chegouAntes(doFimDe: primeira), "o sync não chegou ao postCiclo")
 
         manager.encerrarSessao() // logout de A
         #expect(manager.pendentesRestantes == 0)
@@ -83,8 +79,10 @@ struct SessaoDoSyncTests {
         try criarViagem(userId: "B", comDiaEGasto: false)
         let segunda = Task { await manager.sync() }
 
-        // O sync de B espera o de A (parado no portão) terminar.
-        try await Task.sleep(nanoseconds: 100_000_000)
+        // O sync de B espera o de A (parado no portão) terminar: com a
+        // primeira chamada segurada, qualquer sincronização que furasse a
+        // fila registraria uma segunda chamada na API falsa.
+        await darVezAsTarefas()
         #expect(api.chamadas == [.postCiclo])
 
         await portao.liberar()
@@ -120,7 +118,7 @@ struct SessaoDoSyncTests {
         let manager = novoManager()
 
         let primeira = Task { await manager.sync() }
-        try await esperarChegada(portao)
+        try #require(await portao.chegouAntes(doFimDe: primeira), "o sync não chegou ao postCiclo")
         manager.encerrarSessao()
         let segunda = Task { await manager.sync() }
         await portao.liberar()
@@ -146,7 +144,7 @@ struct SessaoDoSyncTests {
         let manager = novoManager()
 
         let primeira = Task { await manager.sync() }
-        try await esperarChegada(portao)
+        try #require(await portao.chegouAntes(doFimDe: primeira), "o sync não chegou ao postCiclo")
         await manager.sync()
         await manager.sync(forcar: true)
         await manager.sync()
@@ -169,10 +167,11 @@ struct SessaoDoSyncTests {
         let portao = api.segurar(.postCiclo)
         let motor = SyncActor(modelContainer: container, api: api)
 
-        let primeira = Task { await motor.sync(agora: .now, userId: "A") }
+        let sessao = ControleDeSessao().abrir(userId: "A")
+        let primeira = Task { await motor.sync(agora: .now, sessao: sessao) }
         try #require(await portao.chegouAntes(doFimDe: primeira), "o sync não chegou ao postCiclo")
-        let segunda = Task { await motor.sync(agora: .now, userId: "A") }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        let segunda = Task { await motor.sync(agora: .now, sessao: sessao) }
+        await darVezAsTarefas()
         #expect(api.chamadas == [.postCiclo])
 
         await portao.liberar()

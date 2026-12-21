@@ -26,7 +26,7 @@ struct ApagarSemBackendIdTests {
 
     func sync() async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: true)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: true)
     }
 
     func hoje(mais dias: Int = 0) -> Date {
@@ -250,7 +250,7 @@ struct ApagarSemBackendIdTests {
         gasto.syncError = "timeout"
         #expect(gasto.podeTerSidoCriadoNoServidor)         // falhou
 
-        gasto.syncError = SyncActor.erroApagadoEmOutroAparelho
+        gasto.syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho
         gasto.tentativas = 1
         #expect(!gasto.podeTerSidoCriadoNoServidor)        // T4: 404 final
     }

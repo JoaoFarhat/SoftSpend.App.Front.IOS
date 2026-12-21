@@ -93,7 +93,8 @@ Item de partida: `tentativas` 2, `.failed`, `syncError` "antigo".
 - Pedido com a tarefa da mesma sessão rodando vira uma volta a mais dela (T9). Sessão
   nova cancela a tarefa antiga e só começa depois que ela termina.
 - O motor também tem fila própria (`entrarNaFila`): dois `sync` chamados direto nunca
-  rodam juntos.
+  rodam juntos. A entrada é uma só, `sync(agora:sessao:forcar:)`; quem chama o motor
+  direto num teste abre a sessão com `ControleDeSessao().abrir(userId:)`.
 - Sem conexão, a contagem só é publicada se a sessão ainda vale depois do `await`.
 
 Testes: `SoftSpendTests/SessaoDoSyncTests.swift` (logout no meio não grava nada no

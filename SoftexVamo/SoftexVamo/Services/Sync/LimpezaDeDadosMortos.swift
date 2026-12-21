@@ -22,7 +22,7 @@ enum LimpezaDeDadosMortos {
             let cicloDesc = FetchDescriptor<CicloSoftex>(
                 predicate: #Predicate { $0.deletadoEm != nil && $0.syncStatusRaw == synced }
             )
-            let ciclos = (try? context.fetch(cicloDesc)) ?? []
+            let ciclos = try context.fetch(cicloDesc)
             for ciclo in ciclos where ciclo.deletadoEm ?? Date.distantFuture < limite {
                 context.delete(ciclo)
             }
@@ -30,7 +30,7 @@ enum LimpezaDeDadosMortos {
             let diaDesc = FetchDescriptor<DiaSoftex>(
                 predicate: #Predicate { $0.deletadoEm != nil && $0.syncStatusRaw == synced }
             )
-            let dias = (try? context.fetch(diaDesc)) ?? []
+            let dias = try context.fetch(diaDesc)
             for dia in dias where dia.deletadoEm ?? Date.distantFuture < limite {
                 context.delete(dia)
             }
@@ -38,7 +38,7 @@ enum LimpezaDeDadosMortos {
             let gastoDesc = FetchDescriptor<GastosDia>(
                 predicate: #Predicate { $0.deletadoEm != nil && $0.syncStatusRaw == synced }
             )
-            let gastos = (try? context.fetch(gastoDesc)) ?? []
+            let gastos = try context.fetch(gastoDesc)
             for gasto in gastos where gasto.deletadoEm ?? Date.distantFuture < limite {
                 context.delete(gasto)
             }

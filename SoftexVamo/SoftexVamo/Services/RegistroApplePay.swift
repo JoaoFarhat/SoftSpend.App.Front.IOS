@@ -165,7 +165,8 @@ enum RegistroApplePay {
         cartoes: CartoesApplePay = .shared,
         agora: Date = .now,
         calendario: Calendar,
-        avisar: (@MainActor (CicloSoftex, Date) -> Void)? = nil
+        avisar: (@MainActor (CicloSoftex, Date) -> Void)? = nil,
+        replanejarLembretes: (@MainActor ([CicloSoftex], String, Date) -> Void)? = nil
     ) throws -> ResultadoRegistro {
         guard let userId, !userId.isEmpty else {
             logger.info("Registro recusado: sem usuário salvo")
@@ -216,8 +217,20 @@ enum RegistroApplePay {
             }
             // O gasto novo já vai para o resumo do widget ("quanto posso
             // gastar hoje"), que lê o App Group — mesmo com o app fechado.
-            PainelHojeApp.atualizar(ciclos: ciclosVivos(userId: userId, em: contexto),
+            // Uma leitura só para o widget e o lembrete de fim do dia (o dia
+            // de hoje agora tem gasto: o lembrete desta noite sai). Leitura
+            // que falha não replaneja — a lista vazia apagaria os lembretes.
+            let vivos = try? CiclosLocais.vivosOuErro(userId: userId, em: contexto)
+            PainelHojeApp.atualizar(ciclos: vivos ?? [],
                                     userId: userId, hoje: agora, calendario: calendario)
+            if let vivos {
+                if let replanejarLembretes {
+                    replanejarLembretes(vivos, userId, agora)
+                } else {
+                    _ = LembreteFimDoDiaApp.replanejar(ciclos: vivos, userId: userId,
+                                                       agora: agora, calendario: calendario)
+                }
+            }
             return .gravado(titulo: titulo, valor: valor, viagem: ciclo.titulo, dia: dia.diaCivil)
         }
 
