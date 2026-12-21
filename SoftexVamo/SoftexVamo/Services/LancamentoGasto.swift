@@ -353,7 +353,8 @@ final class RascunhoGasto {
 
     var podeSalvar: Bool {
         !titulo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !faltaCotacao && valor > 0 && valor <= LimiteValor.maximo && dia != nil && !salvando
+            && !faltaCotacao && valor > 0 && valor <= LimiteValor.maximo
+            && valorDigitado <= LimiteValor.maximoOriginal && dia != nil && !salvando
             && divisaoConfere
     }
 
@@ -361,7 +362,10 @@ final class RascunhoGasto {
     /// sem ele, o Salvar ficava desligado sem explicação e, se o valor
     /// entrasse por outro caminho, o gasto retentava o 422 para sempre.
     var erroValor: String? {
-        valor > LimiteValor.maximo ? LimiteValor.mensagem : nil
+        if !emReais && valorDigitado > LimiteValor.maximoOriginal {
+            return LimiteValor.mensagemOriginal
+        }
+        return valor > LimiteValor.maximo ? LimiteValor.mensagem : nil
     }
 
     /// `moeda`: a que vem marcada; o padrão é a da viagem do dia (regra 5).
