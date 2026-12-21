@@ -39,7 +39,7 @@ struct TrocaDeContaSyncTests {
     }
 
     func sync(_ syncActor: SyncActor) async -> Int {
-        await syncActor.sync(agora: .now, userId: "A")
+        await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: "A"))
     }
 
     /// Viagem da conta "A" criada sem internet (nada com `backendId`), já salva.

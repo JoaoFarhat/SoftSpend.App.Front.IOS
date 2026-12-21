@@ -44,7 +44,7 @@ struct RegistroApplePayTests {
         let ciclo = CicloSoftex(userId: userId ?? self.userId, valor_total: 700,
                                 gasto_total: 0, periodo: periodo, diaria: 100,
                                 titulo: titulo, dias: [])
-        ciclo.criadoEm = agora  // `periodo` é lido no ano em que o ciclo foi criado.
+        ciclo.criadoEm = agora  // O ano do `periodo` é escolhido a partir da criação.
         ctx.insert(ciclo)
         for d in datas {
             let dia = DiaSoftex(data: d, fuso: cal.timeZone, saldo: 100)
@@ -53,6 +53,17 @@ struct RegistroApplePayTests {
         }
         try? ctx.save()
         return ciclo
+    }
+
+    @discardableResult
+    func diaNaViagem(_ ciclo: CicloSoftex, data: Date, backendId: Int? = nil) -> DiaSoftex {
+        let dia = DiaSoftex(data: data, fuso: cal.timeZone, saldo: 100)
+        dia.backendId = backendId
+        dia.syncStatus = backendId == nil ? .pending : .synced
+        dia.ciclo = ciclo
+        ctx.insert(dia)
+        try? ctx.save()
+        return dia
     }
 
     func diaDeHoje(_ ciclo: CicloSoftex) -> DiaSoftex? {
@@ -299,6 +310,35 @@ struct RegistroApplePayTests {
         #expect(try gastosNoBanco().isEmpty)
     }
 
+    /// Fila que existe mas não lê (uma pasta no caminho do arquivo): `lancar`
+    /// recusa com `.filaIlegivel` antes de gravar. Sem a recusa, o `contem`
+    /// viraria `false`, o toque sairia calado e a releitura da folha tiraria a
+    /// compra da tela como se ela tivesse sido lançada.
+    @Test func lancarComFilaIlegivelNaoGravaGasto() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        let item = CompraAguardandoViagem(
+            id: UUID(), userId: userId, valor: 30, estabelecimento: "Padaria",
+            cartao: nil, categoria: .OUTROS, recebidaEm: agora)
+        try fila.adicionar(item)
+        let dadosDaFila = try Data(contentsOf: fila.arquivo)
+
+        try FileManager.default.removeItem(at: fila.arquivo)
+        try FileManager.default.createDirectory(at: fila.arquivo, withIntermediateDirectories: false)
+
+        #expect(throws: ErroRegistro.filaIlegivel) {
+            try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: fila)
+        }
+        #expect(try gastosNoBanco().isEmpty)
+        #expect(diaHoje.gastos.isEmpty)
+        #expect(ciclo.gasto_total == 0)
+
+        // A fila não foi mexida: voltando o arquivo, a compra continua lá.
+        try FileManager.default.removeItem(at: fila.arquivo)
+        try dadosDaFila.write(to: fila.arquivo)
+        #expect(fila.ler(userId: userId) == [item])
+    }
+
     // MARK: Duplicata (janela deslizante de 60 s)
 
     @Test func duplicataEm30sEhBarrada() throws {
@@ -379,6 +419,47 @@ struct RegistroApplePayTests {
                                                        ciclos: [ciclo], calendario: cal))
         #expect(d.ciclo === ciclo)
         #expect(d.dia.diaCivil == DiaCivil.de("2026-11-11"))
+    }
+
+    @Test func destinoComDiaDuplicadoUsaOQueEstaNoServidor() throws {
+        let ciclo = viagem(dias: [])
+        _ = diaNaViagem(ciclo, data: hoje)
+        let noServidor = diaNaViagem(ciclo, data: hoje, backendId: 42)
+
+        let d = try #require(RegistroApplePay.viagemEDia(para: hoje, userId: userId,
+                                                       ciclos: [ciclo], calendario: cal))
+        #expect(d.dia === noServidor)
+    }
+
+    @Test func destinoComDiaDuplicadoSemServidorUsaOQueTemMaisGastos() throws {
+        let ciclo = viagem(dias: [])
+        let comUmGasto = diaNaViagem(ciclo, data: hoje)
+        let comDoisGastos = diaNaViagem(ciclo, data: hoje)
+        gasto(valor: 10, titulo: "Um", em: comUmGasto, criadoEm: agora)
+        gasto(valor: 20, titulo: "Dois", em: comDoisGastos, criadoEm: agora)
+        gasto(valor: 30, titulo: "Três", em: comDoisGastos, criadoEm: agora)
+
+        let d = try #require(RegistroApplePay.viagemEDia(para: hoje, userId: userId,
+                                                       ciclos: [ciclo], calendario: cal))
+        #expect(d.dia === comDoisGastos)
+    }
+
+    @Test func registroComDiaDuplicadoGravaNoDiaQueEstaNoServidor() throws {
+        let ciclo = viagem(dias: [])
+        let copiaLocal = diaNaViagem(ciclo, data: hoje)
+        let noServidor = diaNaViagem(ciclo, data: hoje, backendId: 42)
+
+        let r = try registrar()
+        guard case .gravado = r else {
+            Issue.record("esperava .gravado, veio \(r)")
+            return
+        }
+
+        let gastos = try gastosNoBanco()
+        try #require(gastos.count == 1)
+        #expect(gastos[0].dia === noServidor)
+        #expect(noServidor.gastos.count == 1)
+        #expect(copiaLocal.gastos.isEmpty)
     }
 
     @Test func destinoNilSemViagemNaData() {

@@ -144,6 +144,24 @@ nonisolated func frasePrevisao(_ saldo: Decimal) -> String {
     return "No ritmo atual, você gasta o total certinho."
 }
 
+/// A cor da frase da previsão, como valor de domínio: a tela traduz para o
+/// token do tema e o teste não precisa comparar `Color`.
+nonisolated enum CorDaPrevisao: Equatable, Sendable {
+    case normal
+    case estouro
+}
+
+/// Texto e cor da previsão no cartão, juntos para a frase não sumir nem
+/// ficar sem o vermelho do saldo negativo por uma edição da tela.
+nonisolated struct TextoDaPrevisao: Equatable, Sendable {
+    let texto: String
+    let cor: CorDaPrevisao
+}
+
+nonisolated func textoDaPrevisao(_ saldo: Decimal) -> TextoDaPrevisao {
+    TextoDaPrevisao(texto: frasePrevisao(saldo), cor: saldo < 0 ? .estouro : .normal)
+}
+
 nonisolated struct ResumoViagem {
     let estado: EstadoViagem
     let dias: [DiaResumo]
@@ -259,23 +277,40 @@ nonisolated struct ResumoViagem {
 }
 
 /// Primeiro e último dia da viagem: pelos dias do ciclo; sem dias carregados,
-/// pelo `periodo` ("dd/MM - dd/MM"), no ano em que o ciclo foi criado. O
-/// `calendario` (fuso de quem chama, sem padrão) só lê o ano do `criadoEm`,
-/// que é um instante; os dias não passam por fuso.
+/// pelo `periodo` ("dd/MM - dd/MM"). Como o `periodo` não guarda ano, ele é
+/// escolhido entre o ano do `criadoEm` (lido no fuso do `calendario`) e os
+/// vizinhos: fica o ano cuja ida está mais perto do dia da criação; no empate,
+/// o mais novo. Os dias não passam por fuso.
 nonisolated func intervaloViagem(_ ciclo: CicloSoftex, calendario: Calendar) -> (ini: DiaCivil, fim: DiaCivil)? {
     if let dias = intervalo(ciclo) { return dias }
 
     let partes = ciclo.periodo.components(separatedBy: "-").map { $0.trimmingCharacters(in: .whitespaces) }
     guard partes.count == 2 else { return nil }
-    let ano = DiaCivil(instante: ciclo.criadoEm, fuso: calendario.timeZone).ano
-    func data(_ texto: String, ano: Int) -> DiaCivil? {
+    func diaEMes(_ texto: String) -> (dia: Int, mes: Int)? {
         let p = texto.split(separator: "/").compactMap { Int($0) }
         guard p.count == 2 else { return nil }
-        return DiaCivil(ano: ano, mes: p[1], dia: p[0])
+        return (p[0], p[1])
     }
-    guard let ini = data(partes[0], ano: ano), var fim = data(partes[1], ano: ano) else { return nil }
-    if fim < ini, let virada = data(partes[1], ano: ano + 1) { fim = virada }
-    return (ini, fim)
+    guard let ida = diaEMes(partes[0]), let volta = diaEMes(partes[1]) else { return nil }
+
+    let criado = DiaCivil(instante: ciclo.criadoEm, fuso: calendario.timeZone)
+    var melhor: (ano: Int, ini: DiaCivil, fim: DiaCivil, distancia: Int)?
+    for ano in [criado.ano - 1, criado.ano, criado.ano + 1] {
+        guard let ini = DiaCivil(ano: ano, mes: ida.mes, dia: ida.dia) else { continue }
+        let voltaVemAntes = (volta.mes, volta.dia) < (ida.mes, ida.dia)
+        let anoDaVolta = voltaVemAntes ? ano + 1 : ano
+        guard let fim = DiaCivil(ano: anoDaVolta, mes: volta.mes, dia: volta.dia) else { continue }
+        let distancia = abs(criado.dias(ate: ini))
+        if let atual = melhor {
+            if distancia < atual.distancia || (distancia == atual.distancia && ano > atual.ano) {
+                melhor = (ano, ini, fim, distancia)
+            }
+        } else {
+            melhor = (ano, ini, fim, distancia)
+        }
+    }
+    guard let escolhido = melhor else { return nil }
+    return (escolhido.ini, escolhido.fim)
 }
 
 /// Ciclo que o início deve mostrar: o que contém hoje (em sobreposição, o que

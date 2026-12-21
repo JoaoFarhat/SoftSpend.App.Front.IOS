@@ -184,6 +184,21 @@ struct ExportarComPendenciasTests {
         #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
     }
 
+    @Test func viagemNaoEnviadaExplicaQuePrecisaEnviarAntesDeExportar() async throws {
+        let (c, _, _) = try viagemSincronizada()
+        c.backendId = nil
+        c.syncStatus = .pending
+        let vm = viewModel(acesso: await assinatura(), ciclo: c)
+        vm.sincronizarAntesDeExportar = {}
+
+        do {
+            _ = try await vm.exportarCiclo(formato: .pdf)
+            Issue.record("esperava recusa de viagem não enviada")
+        } catch {
+            #expect(error.localizedDescription == FrasesDeErroLocal.exportarSemEnvio)
+        }
+    }
+
     /// Sem acesso: a porta da assinatura vem antes de tudo — `.bloqueado`,
     /// planos abertos, nem sync nem download.
     @Test func semAcessoDevolveBloqueadoSemChamarNada() async throws {

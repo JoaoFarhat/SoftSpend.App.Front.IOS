@@ -7,15 +7,17 @@
 //
 
 import Foundation
+import CoreGraphics
+import SwiftUI
 
 nonisolated enum MoedaNaTela {
     static let real = "BRL"
 
-    /// Regra 6 do plano: a cotação sugerida não é a do cartão.
-    static let avisoCotacao = "Cotação do Banco Central, sem IOF; ajuste se quiser."
-
     /// Casas da cotação, as mesmas que o servidor guarda.
     static let casasCotacao: Int16 = 6
+
+    /// Alvo mínimo do seletor de moeda (regra de acessibilidade da tela).
+    static let alvoToqueSeletorMoeda: CGFloat = 44
 
     /// Código da moeda que a tela aceita: o da lista do `GastoEmMoeda`,
     /// normalizado; fora dela, Real.
@@ -26,6 +28,12 @@ nonisolated enum MoedaNaTela {
     /// "Euro (€)" no seletor.
     static func rotulo(_ moeda: GastoEmMoeda.Moeda) -> String {
         "\(moeda.nome) (\(moeda.simbolo))"
+    }
+
+    /// Nos tamanhos de letra de acessibilidade, o "= R$" da cotação vai para
+    /// a linha de baixo; nos demais, segue ao lado do campo.
+    static func conversaoEmLinhaSeparada(tamanho: DynamicTypeSize) -> Bool {
+        tamanho.isAccessibilitySize
     }
 
     /// Cotação digitada: "6,21", "6.21" ou "6,123456" → `Decimal` com até 6
@@ -53,6 +61,41 @@ nonisolated enum MoedaNaTela {
             .precision(.fractionLength(0...Int(casasCotacao)))
             .grouping(.never)
         return cotacao.formatted(estilo)
+    }
+
+    /// Texto de apoio da cotação no formulário. Cotação digitada ou guardada
+    /// não ganha texto; a PTAX mostra o dia lido da resposta como data de
+    /// calendário, sem fuso.
+    static func textoApoioCotacao(
+        origem: RascunhoGasto.OrigemCotacao?,
+        buscando: Bool,
+        cotacaoTexto: String,
+        simbolo: String
+    ) -> String {
+        if buscando && cotacaoTexto.isEmpty {
+            return "Buscando a cotação do dia."
+        }
+        guard lerCotacao(cotacaoTexto) != nil else {
+            return "Digite a cotação (reais por 1 \(simbolo)) para salvar."
+        }
+        switch origem {
+        case .bancoCentral(let data):
+            return textoApoioPTAX(data: data)
+        case .ultimaUsada:
+            return "Última cotação que você usou nesta moeda; ajuste se quiser."
+        case .digitada, .guardada, nil:
+            return ""
+        }
+    }
+
+    /// "PTAX de 14/12, sem IOF; ajuste se quiser." Data ausente ou ilegível
+    /// ("2026-02-30", texto com hora) não inventa dia: sai sem a data.
+    static func textoApoioPTAX(data: String?) -> String {
+        guard let data, let dia = DiaCivil(texto: data) else {
+            return "PTAX, sem IOF; ajuste se quiser."
+        }
+        let curto = String(format: "%02d/%02d", dia.dia, dia.mes)
+        return "PTAX de \(curto), sem IOF; ajuste se quiser."
     }
 
     /// "€ 12,50 a 6,21" do gasto em outra moeda; `nil` no gasto em reais (ou

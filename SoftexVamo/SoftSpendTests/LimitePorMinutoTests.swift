@@ -61,7 +61,7 @@ struct LimitePorMinutoTests {
 
     func sync(agora: Date = .now, forcar: Bool = false) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: agora, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: agora, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Viagem (ciclo + dia + gasto) já sincronizada; o log de chamadas é

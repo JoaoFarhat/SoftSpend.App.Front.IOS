@@ -222,20 +222,3 @@ final class SyncManager: ObservableObject {
         !Task.isCancelled && sessao.valida && usuarioLogado() == sessao.userId
     }
 }
-
-enum SyncError: Error, LocalizedError {
-    case cicloNaoSincronizado
-    case modelContextNaoConfigurado
-    case sincronizacaoEmProgresso
-
-    var errorDescription: String? {
-        switch self {
-        case .cicloNaoSincronizado:
-            return "O ciclo ainda não foi sincronizado com o servidor"
-        case .modelContextNaoConfigurado:
-            return "Contexto do banco de dados não configurado"
-        case .sincronizacaoEmProgresso:
-            return "Uma sincronização já está em andamento"
-        }
-    }
-}

@@ -37,6 +37,10 @@ nonisolated enum ErroRegistro: Error, Equatable {
     /// sairia da fila para sempre. A recusa vem antes de gravar e sem tirar
     /// da fila: liberado o espaço, a compra ainda está lá para lançar.
     case semEspaco
+    /// A fila existe mas não lê nem para conferir o `id` antes do "Lançar".
+    /// A recusa vem antes de gravar e sem mexer na fila — criar o gasto sem
+    /// conseguir tirar a compra depois abriria caminho para lançá-la de novo.
+    case filaIlegivel
 }
 
 /// Destino de uma compra da fila "sem viagem": a viagem e o dia em que ela aconteceu.
@@ -161,7 +165,8 @@ enum RegistroApplePay {
         cartoes: CartoesApplePay = .shared,
         agora: Date = .now,
         calendario: Calendar,
-        avisar: (@MainActor (CicloSoftex, Date) -> Void)? = nil
+        avisar: (@MainActor (CicloSoftex, Date) -> Void)? = nil,
+        replanejarLembretes: (@MainActor ([CicloSoftex], String, Date) -> Void)? = nil
     ) throws -> ResultadoRegistro {
         guard let userId, !userId.isEmpty else {
             logger.info("Registro recusado: sem usuário salvo")
@@ -212,8 +217,20 @@ enum RegistroApplePay {
             }
             // O gasto novo já vai para o resumo do widget ("quanto posso
             // gastar hoje"), que lê o App Group — mesmo com o app fechado.
-            PainelHojeApp.atualizar(ciclos: ciclosVivos(userId: userId, em: contexto),
+            // Uma leitura só para o widget e o lembrete de fim do dia (o dia
+            // de hoje agora tem gasto: o lembrete desta noite sai). Leitura
+            // que falha não replaneja — a lista vazia apagaria os lembretes.
+            let vivos = try? CiclosLocais.vivosOuErro(userId: userId, em: contexto)
+            PainelHojeApp.atualizar(ciclos: vivos ?? [],
                                     userId: userId, hoje: agora, calendario: calendario)
+            if let vivos {
+                if let replanejarLembretes {
+                    replanejarLembretes(vivos, userId, agora)
+                } else {
+                    _ = LembreteFimDoDiaApp.replanejar(ciclos: vivos, userId: userId,
+                                                       agora: agora, calendario: calendario)
+                }
+            }
             return .gravado(titulo: titulo, valor: valor, viagem: ciclo.titulo, dia: dia.diaCivil)
         }
 
@@ -233,7 +250,9 @@ enum RegistroApplePay {
     /// folha do aviso do Início). O item sai da fila só **depois** do `save`:
     /// falhou o save, o item fica. E só grava se o `id` ainda estiver na fila —
     /// a `compras` da folha é uma cópia e um toque duplo em "Lançar" não pode
-    /// criar o gasto duas vezes (o segundo toque vira no-op).
+    /// criar o gasto duas vezes (o segundo toque vira no-op). Falha dessa
+    /// leitura lança `ErroRegistro.filaIlegivel` antes de qualquer gravação:
+    /// nenhum gasto nasce e a fila não é mexida.
     ///
     /// `semEspaco` espelha `BancoLocal.semEspacoNoDisco` e entra por parâmetro
     /// para o teste: `true` recusa com `ErroRegistro.semEspaco` **antes** de
@@ -245,7 +264,14 @@ enum RegistroApplePay {
                        semEspaco: Bool = BancoLocal.semEspacoNoDisco) throws {
         guard !semEspaco else { throw ErroRegistro.semEspaco }
         guard dia.ciclo != nil else { throw ErroRegistro.diaSemViagem }
-        guard fila.contem(id: compra.id) else {
+        let estaNaFila: Bool
+        do {
+            estaNaFila = try fila.contem(id: compra.id)
+        } catch {
+            logger.error("Não leu a fila para lançar: \(error.localizedDescription, privacy: .public)")
+            throw ErroRegistro.filaIlegivel
+        }
+        guard estaNaFila else {
             logger.info("Lançar ignorado: a compra \(compra.id, privacy: .public) já saiu da fila")
             return
         }
@@ -283,7 +309,9 @@ enum RegistroApplePay {
     /// Viagem do usuário cujo intervalo contém a data em que o instante `data`
     /// caiu no fuso do `calendario` (o de quem chama, sem padrão) — em
     /// sobreposição, a que começou primeiro, mesma regra de `cicloDoInicio` —
-    /// e o `DiaSoftex` vivo dessa data. `nil` quando não há onde lançar: a
+    /// e o `DiaSoftex` dessa data escolhido como no formulário (`diasValidos`:
+    /// com uma duplicata antiga, o que já está no servidor; sem servidor nos
+    /// dois, o que tem mais gastos). `nil` quando não há onde lançar: a
     /// folha "sem viagem" do Início (§1.5) mostra só "Descartar" nesse caso.
     static func viagemEDia(para data: Date, userId: String, ciclos: [CicloSoftex],
                            calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
@@ -296,9 +324,7 @@ enum RegistroApplePay {
             return (ciclo, intervalo.ini)
         }
         guard let ciclo = contendo.min(by: { comecouAntes($0.0, $0.1, que: $1.0, $1.1) })?.0 else { return nil }
-        guard let dia = (ciclo.dias ?? []).first(where: {
-            $0.deletadoEm == nil && $0.diaCivil == d
-        }) else { return nil }
+        guard let dia = diasValidos(ciclo).first(where: { $0.diaCivil == d }) else { return nil }
         return (ciclo, dia)
     }
 

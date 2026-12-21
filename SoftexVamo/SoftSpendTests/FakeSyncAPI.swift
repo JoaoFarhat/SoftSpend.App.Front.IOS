@@ -90,6 +90,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private var respostasPerdidas: Set<Endpoint> = []
     private var omitidosDaResposta: Set<String> = []
     private var _comoServidorAntigo = false
+    private var _semDivisaoNemGrupo = false
+    private var participantesForcados: CampoDaResposta<JSONLivre>?
 
     /// Erro devolvido quando a resposta "se perde" (ver `perderResposta`).
     static let respostaPerdida = URLError(.timedOut)
@@ -165,6 +167,42 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         lock.withLock { _comoServidorAntigo = true }
     }
 
+    /// Age como um servidor que não conhece a divisão (o de hoje, ou um
+    /// deploy voltado para trás): ignora a `divisao` e os `participantes`
+    /// recebidos e responde **sem** essas chaves (`CampoDaResposta.ausente`).
+    func responderSemDivisaoNemGrupo() {
+        lock.withLock { _semDivisaoNemGrupo = true }
+    }
+
+    /// As respostas de viagem trazem `participantes` neste estado, em vez do
+    /// grupo guardado (`nil` volta ao normal). Serve para o servidor devolver
+    /// `null` ou outro grupo no `PUT` da viagem.
+    func forcarParticipantesNaResposta(_ campo: CampoDaResposta<JSONLivre>?) {
+        lock.withLock { participantesForcados = campo }
+    }
+
+    /// A `divisao` que a resposta de `g` traz (para os testes montarem a
+    /// leitura dos dias no mesmo formato).
+    func campoDivisao(de g: GastoRemoto) -> CampoDaResposta<JSONLivre> {
+        lock.withLock { campoDivisaoSemLock(g) }
+    }
+
+    /// Os `participantes` que a resposta de `c` traz.
+    func campoParticipantes(de c: CicloRemoto) -> CampoDaResposta<JSONLivre> {
+        lock.withLock { campoParticipantesSemLock(c) }
+    }
+
+    /// Chamar com o lock.
+    private func campoDivisaoSemLock(_ g: GastoRemoto) -> CampoDaResposta<JSONLivre> {
+        _semDivisaoNemGrupo ? .ausente : CampoDaResposta(g.divisao)
+    }
+
+    /// Chamar com o lock.
+    private func campoParticipantesSemLock(_ c: CicloRemoto) -> CampoDaResposta<JSONLivre> {
+        if let participantesForcados { return participantesForcados }
+        return _semDivisaoNemGrupo ? .ausente : CampoDaResposta(c.participantes)
+    }
+
     // MARK: Infra
 
     /// Registra a chamada, espera o portão (se houver) e lança a falha (se houver).
@@ -210,7 +248,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         return CicloSoftex(from: CicloResponse(
             id: c.id, clientId: c.clientId, valor_total: c.valorTotal, gasto_total: gastoTotal,
             periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil, moeda: c.moeda,
-            participantes: c.participantes
+            participantes: campoParticipantesSemLock(c)
         ))
     }
 
@@ -228,7 +266,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             id: g.id, clientId: g.clientId, dia_id: g.diaId, valor: g.valor, titulo: g.titulo,
             categoria: g.categoria, comprovante_url: g.comprovanteUrl, openFinanceStatus: nil, openFinanceMatch: nil,
             moeda_original: g.moedaOriginal, valor_original: g.valorOriginal, cotacao: g.cotacao,
-            divisao: g.divisao
+            divisao: campoDivisaoSemLock(g)
         ))
     }
 
@@ -259,7 +297,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             let ciclo = CicloRemoto(
                 id: novoId(), clientId: request.client_id, titulo: request.titulo,
                 valorTotal: request.valor_total, diaria: request.diaria, periodo: request.periodo,
-                moeda: request.moeda, participantes: request.participantes
+                moeda: request.moeda, participantes: _semDivisaoNemGrupo ? nil : request.participantes
             )
             _ciclos.append(ciclo)
             return respostaCiclo(ciclo)
@@ -277,7 +315,9 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             _ciclos[i].periodo = request.periodo
             _ciclos[i].moeda = request.moeda
             // Como o servidor: sem a chave, o grupo fica como está.
-            if let participantes = request.participantes { _ciclos[i].participantes = participantes }
+            if let participantes = request.participantes, !_semDivisaoNemGrupo {
+                _ciclos[i].participantes = participantes
+            }
             return respostaCiclo(_ciclos[i])
         }
     }
@@ -327,7 +367,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
                 id: novoId(), clientId: request.client_id, diaId: request.dia_id,
                 titulo: request.titulo, valor: request.valor, categoria: request.categoria, comprovanteUrl: nil,
                 moedaOriginal: request.moeda_original, valorOriginal: request.valor_original,
-                cotacao: request.cotacao, divisao: request.omitirDivisao ? nil : request.divisao
+                cotacao: request.cotacao,
+                divisao: request.omitirDivisao || _semDivisaoNemGrupo ? nil : request.divisao
             )
             _gastos.append(gasto)
             return respostaGasto(gasto)
@@ -349,7 +390,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             _gastos[i].cotacao = request.cotacao
             // Como o servidor: `null` apaga a divisão; sem a chave
             // ("divisão a refazer"), fica a que está, sem validar.
-            if !request.omitirDivisao { _gastos[i].divisao = request.divisao }
+            if !request.omitirDivisao && !_semDivisaoNemGrupo { _gastos[i].divisao = request.divisao }
             if let diaId = request.dia_id { _gastos[i].diaId = diaId }
             return respostaGasto(_gastos[i])
         }
@@ -421,7 +462,7 @@ actor Portao {
 
     /// Espera a chamada chegar, ou o sync terminar sem ela (devolve `false`):
     /// um teste que falha não fica travado esperando uma chamada que não vem.
-    func chegouAntes(doFimDe tarefa: Task<Int, Never>) async -> Bool {
+    func chegouAntes<T: Sendable>(doFimDe tarefa: Task<T, Never>) async -> Bool {
         Task { [weak self] in
             _ = await tarefa.value
             await self?.desistirDaChegada()

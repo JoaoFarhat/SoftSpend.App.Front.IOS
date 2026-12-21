@@ -191,4 +191,33 @@ struct LimparDadosMortosTests {
         let gastos = try leitura.fetch(FetchDescriptor<GastosDia>())
         #expect(gastos.map(\.titulo) == ["Vivo"])
     }
+
+    /// (g) Ciclo, dia e gasto `.synced` seguem a mesma régua: apagado há 8
+    /// dias sai; apagado há 6 fica. Cada um fica num galho independente (a
+    /// viagem apagada sem filhos, o dia apagado sem gastos e o gasto apagado
+    /// num dia vivo) para a cascata não apagar nada antes da hora — assim o
+    /// teste mede só o filtro da limpeza.
+    @Test func cicloDiaEGastoApagadosSeguemOMesmoPrazoDeSeteDias() throws {
+        semearCiclo(deletadoEm: ha(8))
+        let cicloRecente = semearCiclo(deletadoEm: ha(6))
+        let cicloVivo = semearCiclo()
+
+        semearDia(no: cicloVivo, deletadoEm: ha(8))
+        let diaRecente = semearDia(no: cicloVivo, deletadoEm: ha(6))
+        let diaVivo = semearDia(no: cicloVivo)
+
+        semearGasto(no: diaVivo, titulo: "Antigo", deletadoEm: ha(8))
+        let gastoRecente = semearGasto(no: diaVivo, titulo: "Recente", deletadoEm: ha(6))
+        try ctx.save()
+
+        limpar()
+
+        let leitura = ModelContext(container)
+        let ciclos = try leitura.fetch(FetchDescriptor<CicloSoftex>())
+        #expect(Set(ciclos.map(\.id)) == Set([cicloRecente.id, cicloVivo.id]))
+        let dias = try leitura.fetch(FetchDescriptor<DiaSoftex>())
+        #expect(Set(dias.map(\.id)) == Set([diaRecente.id, diaVivo.id]))
+        let gastos = try leitura.fetch(FetchDescriptor<GastosDia>())
+        #expect(Set(gastos.map(\.id)) == Set([gastoRecente.id]))
+    }
 }

@@ -47,6 +47,21 @@ struct DiaDoCalendarioTests {
         try ModelContext(container).fetch(FetchDescriptor<DiaSoftex>())
     }
 
+    func cicloSemDias(periodo: String, criadoEm: Date) -> CicloSoftex {
+        let ciclo = CicloSoftex(valor_total: 1000, gasto_total: 0, periodo: periodo,
+                                diaria: 100, titulo: "Sem dias", dias: [])
+        ciclo.criadoEm = criadoEm
+        return ciclo
+    }
+
+    func conferirIntervalo(periodo: String, criadoEm iso: String, ini: String, fim: String,
+                           fuso: String = "America/Sao_Paulo") throws {
+        let ciclo = cicloSemDias(periodo: periodo, criadoEm: try instante(iso))
+        let intervalo = try #require(intervaloViagem(ciclo, calendario: Self.calendario(fuso)))
+        #expect(intervalo.ini == DiaCivil.de(ini))
+        #expect(intervalo.fim == DiaCivil.de(fim))
+    }
+
     // MARK: §6 — gasto às 23h30 cai no dia certo
 
     @Test func gastoAs23h30EmSaoPauloCaiNoDia21() throws {
@@ -132,6 +147,57 @@ struct DiaDoCalendarioTests {
         let vivos = (ciclo.dias ?? []).filter { $0.deletadoEm == nil }
         #expect(Set(vivos.map(\.id)) == antes)
         #expect(vivos.map(\.diaCivil.texto).sorted() == ["2026-07-21", "2026-07-22", "2026-07-23"])
+    }
+
+    // MARK: Ano do período sem dias locais
+
+    @Test func viagemDeJaneiroCriadaEmDezembroCaiNoAnoSeguinte() throws {
+        try conferirIntervalo(periodo: "10/01 - 20/01", criadoEm: "2026-12-15T12:00:00Z",
+                              ini: "2027-01-10", fim: "2027-01-20")
+    }
+
+    @Test func viagemDeDezembroCriadaEmJaneiroCaiNoAnoAnterior() throws {
+        try conferirIntervalo(periodo: "20/12 - 28/12", criadoEm: "2027-01-05T12:00:00Z",
+                              ini: "2026-12-20", fim: "2026-12-28")
+    }
+
+    @Test func viagemDeJulhoCriadaEmJulhoCaiNoMesmoAno() throws {
+        try conferirIntervalo(periodo: "20/07 - 25/07", criadoEm: "2026-07-10T12:00:00Z",
+                              ini: "2026-07-20", fim: "2026-07-25")
+    }
+
+    @Test func viagemQueViraOAnoMantemAVoltaNoAnoSeguinte() throws {
+        try conferirIntervalo(periodo: "28/12 - 03/01", criadoEm: "2026-12-20T12:00:00Z",
+                              ini: "2026-12-28", fim: "2027-01-03")
+    }
+
+    @Test func anoInvalidoParaAIdaEPulado() throws {
+        try conferirIntervalo(periodo: "29/02 - 02/03", criadoEm: "2027-12-10T12:00:00Z",
+                              ini: "2028-02-29", fim: "2028-03-02")
+    }
+
+    @Test func criadoEmNaViradaUtcUsaODiaDoFusoDoCalendario() throws {
+        let criado = "2027-01-01T02:30:00Z"
+        #expect(DiaCivil(instante: try instante(criado), fuso: saoPaulo).ano == 2026)
+        try conferirIntervalo(periodo: "20/12 - 28/12", criadoEm: criado,
+                              ini: "2026-12-20", fim: "2026-12-28")
+        let bissexto = cicloSemDias(periodo: "29/02 - 02/03", criadoEm: try instante(criado))
+        #expect(intervaloViagem(bissexto, calendario: Self.calendario("America/Sao_Paulo")) == nil)
+    }
+
+    @Test func empateEntreDoisAnosFicaComOMaisNovo() throws {
+        try conferirIntervalo(periodo: "01/03 - 05/03", criadoEm: "2027-08-31T12:00:00Z",
+                              ini: "2028-03-01", fim: "2028-03-05")
+    }
+
+    @Test func cicloDoInicioEncontraViagemDeJaneiroCriadaEmDezembro() throws {
+        let janeiro = cicloSemDias(periodo: "10/01 - 20/01",
+                                   criadoEm: try instante("2026-12-15T12:00:00Z"))
+        let dezembro = cicloSemDias(periodo: "20/12 - 28/12",
+                                    criadoEm: try instante("2026-12-01T12:00:00Z"))
+        let hoje = try instante("2027-01-12T15:00:00Z")
+        #expect(cicloDoInicio([dezembro, janeiro], hoje: hoje,
+                              calendario: Self.calendario("America/Sao_Paulo")) === janeiro)
     }
 
     // MARK: §6 — dia no fio
@@ -271,7 +337,7 @@ struct DiaDoCalendarioTests {
         let portao = api.segurar(.postDiasLote)
         let syncActor = SyncActor(modelContainer: container, api: api)
         let usuario = userId
-        let tarefa = Task { await syncActor.sync(agora: .now, userId: usuario) }
+        let tarefa = Task { await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: usuario)) }
         await portao.aguardarChegada()
 
         // Como a tela faria: muda a data do dia com o pedido em voo.

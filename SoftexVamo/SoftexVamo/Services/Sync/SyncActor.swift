@@ -106,11 +106,6 @@ actor SyncActor: ModelActor {
         await MainActor.run { AuthService.shared.currentUser?.id }
     }
 
-    // Textos e limites que outras partes do app leem pelo `SyncActor`.
-    nonisolated static let erroApagadoEmOutroAparelho = PoliticaDeReenvio.erroApagadoEmOutroAparelho
-    nonisolated static let erroAssinaturaNecessaria = PoliticaDeReenvio.erroAssinaturaNecessaria
-    nonisolated static let erroNotaNaoAbre = PoliticaDeReenvio.erroNotaNaoAbre
-
     /// Teto do `POST /dias/lote` por pedido: uma viagem de 30 dias criada sem
     /// internet subia em 30 pedidos seguidos — lento no 4G e perto do limite
     /// por minuto do servidor. Acima de 60 dias, em partes de 60.
@@ -375,12 +370,6 @@ actor SyncActor: ModelActor {
 
     // MARK: - Sync
 
-    /// Sync de `userId` numa sessão própria, que só a troca de usuário
-    /// (`usuarioAtual`) encerra. Usado pelos testes que chamam o motor direto.
-    func sync(agora: Date, userId: String, forcar: Bool = false) async -> Int {
-        await sync(agora: agora, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
-    }
-
     func sync(agora: Date, sessao: SessaoDeSync, forcar: Bool = false) async -> Int {
         await entrarNaFila()
         defer { sairDaFila() }
@@ -522,10 +511,10 @@ actor SyncActor: ModelActor {
                     atual.periodo = cicloEditado.periodo
                     atual.diaria = cicloEditado.diaria
                     // Sem grupo no aparelho o PUT não manda a chave e o
-                    // servidor devolve o grupo que tem: ele entra aqui.
-                    if let participantes = cicloEditado.participantesJSON {
-                        atual.participantesJSON = participantes
-                    }
+                    // servidor devolve o grupo que tem: ele entra aqui
+                    // (`null` tira). Resposta sem a chave (servidor que não
+                    // conhece o campo) mantém o grupo do aparelho.
+                    atual.receberParticipantesDoServidor(de: cicloEditado)
                     aplicar(.sucesso, em: atual, agora: agora)
                 } else {
                     // Editado durante o envio: os campos locais são os novos.
