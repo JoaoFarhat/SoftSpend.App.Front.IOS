@@ -219,11 +219,18 @@ enum RegistroApplePay {
             // gastar hoje"), que lê o App Group — mesmo com o app fechado.
             // Uma leitura só para o widget e o lembrete de fim do dia (o dia
             // de hoje agora tem gasto: o lembrete desta noite sai). Leitura
-            // que falha não replaneja — a lista vazia apagaria os lembretes.
-            let vivos = try? CiclosLocais.vivosOuErro(userId: userId, em: contexto)
-            PainelHojeApp.atualizar(ciclos: vivos ?? [],
-                                    userId: userId, hoje: agora, calendario: calendario)
+            // que falha não regrava o painel nem replaneja — a lista vazia
+            // apagaria os dois. Lista lida e vazia continua apagando.
+            let vivos: [CicloSoftex]?
+            do {
+                vivos = try CiclosLocais.vivosOuErro(userId: userId, em: contexto)
+            } catch {
+                logger.error("Painel e lembretes mantidos; falha ao ler as viagens (\(String(describing: type(of: error)), privacy: .public))")
+                vivos = nil
+            }
             if let vivos {
+                PainelHojeApp.atualizar(ciclos: vivos,
+                                        userId: userId, hoje: agora, calendario: calendario)
                 if let replanejarLembretes {
                     replanejarLembretes(vivos, userId, agora)
                 } else {
