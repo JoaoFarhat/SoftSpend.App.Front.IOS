@@ -81,13 +81,13 @@ struct MudancaDuranteEnvioTests {
     let crypto = ComprovanteCrypto(armazem: ArmazemDeChaveFalso())
 
     func sync() async -> Int {
-        await SyncActor(modelContainer: container, api: api, crypto: crypto).sync(agora: .now, userId: userId)
+        await SyncActor(modelContainer: container, api: api, crypto: crypto).sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId))
     }
 
     func iniciarSync() -> Task<Int, Never> {
         let syncActor = SyncActor(modelContainer: container, api: api, crypto: crypto)
         let usuario = userId
-        return Task { await syncActor.sync(agora: .now, userId: usuario) }
+        return Task { await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: usuario)) }
     }
 
     /// Item que mudou durante o envio: `.pending`, sem tentativa nem backoff.

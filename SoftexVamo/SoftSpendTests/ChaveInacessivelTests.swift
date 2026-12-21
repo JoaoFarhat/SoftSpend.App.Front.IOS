@@ -30,7 +30,7 @@ struct ChaveInacessivelTests {
 
     func sync(forcar: Bool = false) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api, crypto: crypto)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Ciclo + dia + gasto, tudo criado offline; com `cifrada`, o gasto já

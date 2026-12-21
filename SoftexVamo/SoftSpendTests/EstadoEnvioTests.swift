@@ -34,7 +34,7 @@ struct EstadoEnvioTests {
         // O texto fixo do `syncError` identifica a falha final por 404 (T4).
         let gasto = GastosDia(valor: 10, titulo: "Táxi", categoria: .TRANSPORTE)
         gasto.syncStatus = .failed
-        gasto.syncError = SyncActor.erroApagadoEmOutroAparelho
+        gasto.syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho
         #expect(EstadoEnvio.de(gasto) == .apagadoEmOutroAparelho)
     }
 
