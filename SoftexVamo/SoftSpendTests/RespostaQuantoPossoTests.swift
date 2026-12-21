@@ -76,6 +76,25 @@ struct RespostaQuantoPossoTests {
             == "Sua viagem para Cuiabá já terminou.")
     }
 
+    /// A viagem de Cuiabá terminou em 12/07 e a de Belém começa em 13/07:
+    /// na virada, sem regravar o painel, a resposta já usa cidade e diária de Belém.
+    @Test func depoisDoFimDaAtualRespondeComAProxima() {
+        var painel = painel()
+        painel.proxima = ViagemPainel(
+            cicloId: UUID(),
+            cidade: "Belém, PA",
+            diaria: Decimal(220),
+            dias: [
+                DiaPainel(data: "2026-07-13", gasto: 0),
+                DiaPainel(data: "2026-07-14", gasto: 0),
+                DiaPainel(data: "2026-07-15", gasto: 0),
+            ]
+        )
+
+        #expect(texto(painel: painel, agora: d("13/07", 0, 1))
+            == "Hoje em Belém você ainda pode gastar R$ 220,00. Já gastou R$ 0,00 da diária de R$ 220,00.")
+    }
+
     @Test func semViagemDentroDoPainelDaRespostaNeutra() {
         let vazio = painel(dias: [])
         let resposta = texto(painel: vazio, agora: d("11/07"))
