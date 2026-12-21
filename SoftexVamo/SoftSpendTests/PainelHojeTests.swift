@@ -101,6 +101,27 @@ struct PainelHojeTests {
             == .durante(livre: 84, gasto: 96, dia: 2, de: 3))
     }
 
+    /// Regra 7 da divisão: em viagem com grupo o painel grava a parte de
+    /// "eu" no dia (R$ 200 ÷ 4 = R$ 50), porque ele sai do `ResumoViagem`.
+    @Test func viagemComGrupoGravaSuaParteNoDia() throws {
+        let c = viagem()
+        c.definirParticipantes([
+            Participante(id: "ana", nome: "Ana"),
+            Participante(id: "beto", nome: "Beto"),
+            Participante(id: "caio", nome: "Caio"),
+        ])
+        let jantar = gasto("200", em: diaDo(c, 11))
+        jantar.divisaoJSON = JSONLivre.texto(de: DivisaoDoGasto(
+            pagoPor: "ana", modo: .igual,
+            entre: ["eu", "ana", "beto", "caio"], partes: nil
+        ))
+
+        let painel = try #require(montar([c]))
+        #expect(painel.dias[1].gasto == 50)
+        #expect(painel.situacao(em: d("11/07"), calendario: cal)
+            == .durante(livre: 130, gasto: 50, dia: 2, de: 3))
+    }
+
     /// Gasto com `deletadoEm` não entra no dia (e dia com `deletadoEm` sai
     /// do resumo — o intervalo encolhe).
     @Test func apagadosNaoContam() throws {
