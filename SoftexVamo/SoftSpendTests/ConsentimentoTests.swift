@@ -62,6 +62,47 @@ struct ConsentimentoTests {
         #expect(Consentimento.leitura(em: suite) == false)
         #expect(Consentimento.leituraAutomatica == nil)
     }
+
+    @Test func logoutApagaLeituraEAvisoSemTocarNoResto() {
+        let padrao = UserDefaults.standard
+        let preferencia = "ConsentimentoTests.preferencia"
+        func restaurar(_ valor: Any?, paraChave chave: String) {
+            if let valor { padrao.set(valor, forKey: chave) }
+            else { padrao.removeObject(forKey: chave) }
+        }
+        let leituraSalva = padrao.object(forKey: Consentimento.chave)
+        let avisoSalvo = padrao.object(forKey: Consentimento.chaveAvisoFatura)
+        let usuarioSalvo = padrao.object(forKey: "user_data")
+        let cacheSalvo = padrao.object(forKey: "ultimo_ciclo_cache")
+        defer {
+            restaurar(leituraSalva, paraChave: Consentimento.chave)
+            restaurar(avisoSalvo, paraChave: Consentimento.chaveAvisoFatura)
+            restaurar(usuarioSalvo, paraChave: "user_data")
+            restaurar(cacheSalvo, paraChave: "ultimo_ciclo_cache")
+            padrao.removeObject(forKey: preferencia)
+        }
+
+        Consentimento.leituraAutomatica = true
+        Consentimento.avisoFatura = true
+        padrao.set("fica", forKey: preferencia)
+
+        let auth = AuthService(limpezasPendentes: .emMemoria())
+        auth.currentUser = UserModel(id: "usuario-a", nome: "A", username: "a", email: "a@x.com")
+        auth.isAuthenticated = true
+        auth.encerrarSync = {}
+        auth.apagarTokensDoKeychain = {}
+        auth.descartarTokensEmMemoria = {}
+        auth.apagarResumoDoWidget = {}
+        auth.apagarLembretes = {}
+        auth.desligarBloqueio = {}
+        auth.lerRefreshTokenParaRevogar = { nil }
+
+        auth.logout()
+
+        #expect(Consentimento.leituraAutomatica == nil)
+        #expect(Consentimento.avisoFatura == false)
+        #expect(padrao.string(forKey: preferencia) == "fica")
+    }
 }
 
 @MainActor
