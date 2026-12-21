@@ -5,7 +5,7 @@ import SwiftData
 
 /// Nota guardada no aparelho que a chave atual não abre (cifrada por outra
 /// chave ou corrompida): o envio falha com o motivo na tela
-/// (`SyncActor.erroNotaNaoAbre`) e backoff — em vez de insistir a cada
+/// (`PoliticaDeReenvio.erroNotaNaoAbre`) e backoff — em vez de insistir a cada
 /// passada sem registro — e o detalhe do gasto oferece "Descartar nota"
 /// (`CiclosViewModel.removerComprovante`), que limpa os bytes e destrava o
 /// gasto na passada seguinte.
@@ -32,7 +32,7 @@ struct DescartarNotaIlegivelTests {
 
     func sync(forcar: Bool = false) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api, crypto: crypto)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Ciclo + dia + gasto criados offline e já salvos, com a nota ilegível
@@ -105,12 +105,12 @@ struct DescartarNotaIlegivelTests {
         #expect(!api.chamadas.contains(.uploadComprovante))
         let falhou = try lerGasto()
         #expect(falhou.syncStatus == .failed)
-        #expect(falhou.syncError == SyncActor.erroNotaNaoAbre)
+        #expect(falhou.syncError == PoliticaDeReenvio.erroNotaNaoAbre)
         #expect(falhou.tentativas == 1)
         #expect(falhou.proximaTentativaEm != nil)
         // Os bytes ficam: a nota pode voltar a abrir — e há o "Descartar nota".
         #expect(falhou.comprovanteDataCriptografado == ilegiveis)
-        #expect(EstadoEnvio.de(falhou) == .falhou(SyncActor.erroNotaNaoAbre))
+        #expect(EstadoEnvio.de(falhou) == .falhou(PoliticaDeReenvio.erroNotaNaoAbre))
 
         // Backoff: sem forçar, a passada seguinte não repete.
         api.limparChamadas()
@@ -151,7 +151,7 @@ struct DescartarNotaIlegivelTests {
         let falhou = try lerGasto()
         #expect(falhou.backendId != nil)
         #expect(falhou.syncStatus == .failed)
-        #expect(falhou.syncError == SyncActor.erroNotaNaoAbre)
+        #expect(falhou.syncError == PoliticaDeReenvio.erroNotaNaoAbre)
 
         try await descartarNota(falhou.id)
         api.limparChamadas()
@@ -205,8 +205,8 @@ struct DescartarNotaIlegivelTests {
         #expect(!api.chamadas.contains(.deleteComprovante))
         let fim = try lerGasto()
         #expect(fim.syncStatus == .failed)
-        #expect(fim.syncError == SyncActor.erroNotaNaoAbre)
+        #expect(fim.syncError == PoliticaDeReenvio.erroNotaNaoAbre)
         #expect(fim.comprovanteDataCriptografado == ilegiveis)
-        #expect(EstadoEnvio.de(fim) == .falhou(SyncActor.erroNotaNaoAbre))
+        #expect(EstadoEnvio.de(fim) == .falhou(PoliticaDeReenvio.erroNotaNaoAbre))
     }
 }

@@ -373,7 +373,35 @@ final class CiclosViewModel: ObservableObject {
             }
 
             do {
-                let ciclos = try await api.fetchCicloResumo(antesDe: antesDeDaPagina, skip: 0, limit: limit)
+                // A viagem local já está na tela e o `backendId` dela não depende da
+                // lista: os dias sobem em paralelo. O resultado só é aplicado se,
+                // depois da lista, ela continuar sendo a viagem aberta; se a lista
+                // a trocou ou apagou, a leitura é descartada.
+                let idCicloAbertoNoInicio = self.atualCiclo.id
+                let backendIdCicloAbertoNoInicio: Int? = append ? nil : self.atualCiclo.backendId
+                // Os candidatos à limpeza (T5) são fotografados na largada da
+                // busca, não depois da lista: um dia/gasto que o sync subir durante
+                // ela não pode ser apagado por ainda não ter vindo na resposta.
+                var idsDiasSincronizadosNoInicio: Set<Int> = []
+                var idsGastosSincronizadosNoInicio: Set<Int> = []
+                if backendIdCicloAbertoNoInicio != nil {
+                    idsDiasSincronizadosNoInicio = idsDeDiasSincronizados(de: self.atualCiclo)
+                    idsGastosSincronizadosNoInicio = idsDeGastosSincronizados(de: self.atualCiclo)
+                }
+                // Copiadas antes do `async let`: assim os dois filhos não precisam
+                // voltar ao MainActor nem capturar o ViewModel para ler estas constantes.
+                let apiDasListas = api
+                let limiteCiclos = limit
+                let limiteDias = diasLimit
+                async let ciclosEmVoo = Self.buscarResumoCiclos(
+                    api: apiDasListas, antesDe: antesDeDaPagina, limite: limiteCiclos
+                )
+                async let diasEmVoo = Self.buscarDiasAntecipados(
+                    cicloId: backendIdCicloAbertoNoInicio, api: apiDasListas, limite: limiteDias
+                )
+
+                let respostaCiclos = try await ciclosEmVoo
+                let ciclos = respostaCiclos.ciclos
 
                 guard !Task.isCancelled else { return }
 
@@ -431,8 +459,30 @@ final class CiclosViewModel: ObservableObject {
                     self.hasMoreDias = true
                     loadMoreDiasTask?.cancel()
                     loadMoreDiasTask = nil
-                    loadMoreDiasTask = Task {
-                        await loadMoreDias(cicloId: cicloId)
+
+                    if let backendIdCicloAbertoNoInicio,
+                       backendIdCicloAbertoNoInicio == cicloId,
+                       cicloParaSalvar.id == idCicloAbertoNoInicio {
+                        // A leitura da lista já terminou; esperar os dias aqui não
+                        // pode deixar `hasLoadedOnce` falso por mais tempo que antes.
+                        isLoading = false
+                        hasLoadedOnce = true
+                        let leituraAntecipada = await diasEmVoo
+                        await carregarDiasDoServidor(
+                            cicloId: cicloId,
+                            diasSincronizadosNaLargada: idsDiasSincronizadosNoInicio,
+                            gastosSincronizadosNaLargada: idsGastosSincronizadosNoInicio
+                        ) { skip, _ in
+                            if let pagina = leituraAntecipada.pagina(noSkip: skip) { return pagina }
+                            if let erro = leituraAntecipada.erro { throw erro }
+                            return []
+                        }
+                    } else {
+                        // Viagem trocada ou apagada pela lista: a leitura em voo
+                        // é da viagem antiga e não entra no banco.
+                        loadMoreDiasTask = Task {
+                            await loadMoreDias(cicloId: cicloId)
+                        }
                     }
                 } else if !append {
                     self.atualCiclo = CicloSoftex.vazio
@@ -609,7 +659,72 @@ final class CiclosViewModel: ObservableObject {
 
         salvarLocal()
     }
-    
+
+    /// Resposta da lista lida no filho paralelo. Como a dos dias, os modelos
+    /// ainda não estão no `ModelContext` e cruzam uma vez para o MainActor.
+    nonisolated private struct LeituraResumoCiclos: @unchecked Sendable {
+        let ciclos: [CicloSoftex]
+    }
+
+    private nonisolated static func buscarResumoCiclos(
+        api: ListasAPI, antesDe: Int?, limite: Int
+    ) async throws -> LeituraResumoCiclos {
+        let ciclos = try await api.fetchCicloResumo(antesDe: antesDe, skip: 0, limit: limite)
+        return LeituraResumoCiclos(ciclos: ciclos)
+    }
+
+    /// Dias baixados antes da lista de viagens responder. `erro` guarda a
+    /// falha da próxima página sem perder as páginas que já tinham chegado:
+    /// ao reexecutar a leitura, o erro vem só depois delas, como na busca
+    /// direta página a página.
+    /// Os modelos das respostas ainda não estão em nenhum `ModelContext`: cruzam
+    /// uma vez do filho da rede para o MainActor, que decide se os insere.
+    nonisolated private struct LeituraAntecipadaDias: @unchecked Sendable {
+        let paginas: [[DiaSoftex]]
+        let erro: (any Error)?
+
+        /// A página cujo começo é este `skip`, mantendo as bordas exatas das
+        /// respostas (sem fatiar de novo nem assumir `limit` itens por página).
+        func pagina(noSkip skip: Int) -> [DiaSoftex]? {
+            var inicio = 0
+            for pagina in paginas {
+                if inicio == skip { return pagina }
+                inicio += pagina.count
+            }
+            return nil
+        }
+    }
+
+    /// Baixa todas as páginas de dias sem tocar no SwiftData. Roda fora do
+    /// MainActor junto com a leitura da lista de viagens; quem decide se o
+    /// resultado entra no banco é o `loadCiclos`, depois que a lista confirma
+    /// qual viagem ficou aberta. O teto de 100 páginas é o mesmo da busca
+    /// direta (proteção contra servidor que ignore o `skip`).
+    private nonisolated static func buscarDiasAntecipados(
+        cicloId: Int?, api: ListasAPI, limite: Int
+    ) async -> LeituraAntecipadaDias {
+        guard let cicloId else { return LeituraAntecipadaDias(paginas: [], erro: nil) }
+        var skip = 0
+        var paginas: [[DiaSoftex]] = []
+        var erro: (any Error)?
+        for _ in 0..<100 {
+            if Task.isCancelled {
+                erro = CancellationError()
+                break
+            }
+            do {
+                let dias = try await api.fetchDias(cicloId: cicloId, skip: skip, limit: limite)
+                paginas.append(dias)
+                skip += dias.count
+                if dias.count < limite { break }
+            } catch {
+                erro = error
+                break
+            }
+        }
+        return LeituraAntecipadaDias(paginas: paginas, erro: erro)
+    }
+
     /// Busca no servidor todas as páginas de dias (viagens com mais de
     /// `diasLimit` dias inclusive); sem conexão, mostra os dias locais.
     func loadMoreDias(cicloId: Int) async {
@@ -625,8 +740,14 @@ final class CiclosViewModel: ObservableObject {
     /// Busca página a página (até uma vir com menos de `diasLimit`), faz o
     /// upsert por `backendId` e tira os dias sincronizados que sumiram do
     /// servidor. `buscar` recebe `skip` e `limit`; injetável nos testes.
+    /// `dias/gastosSincronizadosNaLargada` só vem preenchido quando a rede já
+    /// tinha começado antes (leitura antecipada da abertura): a fotografia dos
+    /// candidatos à limpeza precisa ser da largada da busca, não da hora em que
+    /// ela pôde ser aplicada.
     func carregarDiasDoServidor(
         cicloId: Int,
+        diasSincronizadosNaLargada: Set<Int>? = nil,
+        gastosSincronizadosNaLargada: Set<Int>? = nil,
         buscar: @escaping @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
     ) async {
         guard !Task.isCancelled else { return }
@@ -639,8 +760,8 @@ final class CiclosViewModel: ObservableObject {
         let limite = diasLimit
         // Candidatos à remoção: dias já sincronizados ANTES da busca. Um dia
         // que o SyncActor enviar durante a busca não está aqui e não é apagado.
-        let sincronizadosAntes = idsDeDiasSincronizados(de: ciclo)
-        let gastosSincronizadosAntes = idsDeGastosSincronizados(de: ciclo)
+        let sincronizadosAntes = diasSincronizadosNaLargada ?? idsDeDiasSincronizados(de: ciclo)
+        let gastosSincronizadosAntes = gastosSincronizadosNaLargada ?? idsDeGastosSincronizados(de: ciclo)
         let tarefa = Task {
             isLoadingDias = true
             var precisaSalvar = false
@@ -695,6 +816,10 @@ final class CiclosViewModel: ObservableObject {
                     )
                 }
             } catch {
+                // A leitura antecipada pode trazer o cancelamento guardado:
+                // cancelamento não é falha de rede e nunca vira alerta.
+                if error is CancellationError { return }
+                if let urlError = error as? URLError, urlError.code == .cancelled { return }
                 guard !Task.isCancelled else { return }
                 // Com dias locais na tela, a falha em segundo plano não
                 // interrompe o usuário (offline-first).

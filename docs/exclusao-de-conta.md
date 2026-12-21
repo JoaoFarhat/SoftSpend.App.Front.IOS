@@ -20,12 +20,14 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
 
 | Estado | Quando entra | Quando sai |
 |---|---|---|
-| `aguardandoServidor` | antes do DELETE (se não grava, o DELETE não sai) | vira `confirmada` (abaixo); **sai sem apagar** no 4xx do DELETE (exceto 404/408), no login da mesma conta, num refresh aceito que começou depois do fim do DELETE, ou em qualquer logout comum |
-| `confirmada` | DELETE com 2xx; ou `logoutPorSessaoRecusada` da conta (o servidor recusou o refresh com 401/403) com o marcador `aguardandoServidor` | quando a limpeza termina sem erro |
+| `aguardandoServidor` | antes do DELETE (se não grava, o DELETE não sai), com a hora em `marcadoEmMs` | vira `confirmada` (abaixo); **sai sem apagar** no 4xx do DELETE (exceto 404/408), no login da mesma conta, num refresh aceito que começou depois do fim do DELETE, ou em qualquer logout comum |
+| `confirmada` | DELETE com 2xx; ou `logoutPorSessaoRecusada` da conta (o servidor recusou o refresh com 401/403) com o marcador `aguardandoServidor` gravado há menos de 24 h | quando a limpeza termina sem erro |
 
 - Só duas coisas provam que a conta sumiu: o 2xx do DELETE e a recusa do
   refresh pelo servidor (`refreshRecusadoPeloServidor`: `serverError` 401 ou
-  403). O `NetworkManager.shared` manda essa recusa para o
+  403) **dentro de 24 h da gravação do marcador**. Marcador antigo ou legado
+  sem hora não prova nada: o DELETE pode ter falhado por rede e a conta seguir
+  viva; nesse caso ele sai sem apagar. O `NetworkManager.shared` manda essa recusa para o
   `aoRecusarSessao` (`AuthService.logoutPorSessaoRecusada`); refresh que
   falha por rede, 5xx ou outro 4xx vai para o `aoDeslogar` de sempre
   (`logout(revogandoNoServidor: false)`).
@@ -52,11 +54,11 @@ Marcador por `userId` em `LimpezasDeContaPendentes` (`UserDefaults`, chave
   `.shared`; os testes, `LimpezasDeContaPendentes.emMemoria()`): um
   `AuthService` de teste não lê nem executa os marcadores do aparelho.
 - Entrada ilegível (valor que não é um estado conhecido): a leitura devolve
-  só as válidas e loga a quantidade, nunca o `userId`. Gravar ou remover
-  outra conta mantém a entrada ilegível como estava. Valor inteiro que nem
-  é dicionário vai para `limpezas_de_conta_pendentes.ilegivel` (uma vez só,
-  sem sobrescrever); se já houver um guardado lá, a gravação não acontece e
-  o DELETE não sai.
+  só as válidas e loga a quantidade uma vez por execução, nunca o `userId`.
+  Gravar ou remover outra conta mantém a entrada ilegível como estava. Valor
+  inteiro que nem é dicionário vai para `limpezas_de_conta_pendentes.ilegivel`
+  (uma vez só, sem sobrescrever); se já houver um guardado lá, a gravação não
+  acontece, o log registra e o DELETE não sai.
 - `AuthService.retomarLimpezasPendentes()` apaga as contas `confirmada`, uma a
   uma, e só tira o marcador da que terminou. Roda em todo `logout` e sempre que
   a cena fica `.active` (`SoftexVamoApp`). Nunca apaga a conta logada agora.

@@ -96,6 +96,19 @@ struct PrevisaoViagemTests {
         #expect(frasePrevisao(dec("0.49")) == "No ritmo atual, você gasta o total certinho.")
     }
 
+    /// O cartão usa esta função: a frase não pode sumir e o saldo negativo
+    /// precisa chegar à tela com a cor de estouro.
+    @Test func textoDaPrevisaoJuntaFraseECor() {
+        #expect(textoDaPrevisao(dec("210")) == TextoDaPrevisao(
+            texto: "No ritmo atual, você termina com R$ 210 sobrando.", cor: .normal
+        ))
+        #expect(textoDaPrevisao(dec("-90")) == TextoDaPrevisao(
+            texto: "No ritmo atual, você passa R$ 90 do total.", cor: .estouro
+        ))
+        #expect(textoDaPrevisao(0).texto.hasPrefix("No ritmo atual"))
+        #expect(textoDaPrevisao(0).cor == .normal)
+    }
+
     @Test func arredondamentoDe49CentavosViraCertinho() throws {
         // Média (300 + 366,34) / 2 e um dia pela média: previsão 999,51, saldo 0,49 → 0.
         let saldo = try #require(previsaoDoFim(dias: dias(fim: 3, gastos: [1: "300", 2: "366.34"]), total: dec("1000"), hoje: d(3)))

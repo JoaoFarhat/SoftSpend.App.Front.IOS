@@ -246,6 +246,41 @@ struct ExclusaoDeContaPendenteTests {
         #expect(cartoes.ler(userId: outroUserId).count == 1)
     }
 
+    /// DELETE sem resposta, mas o refresh só é recusado semanas depois: o
+    /// marcador velho não prova mais que a conta sumiu. O logout tira o
+    /// marcador sem apagar os dados que ainda não subiram.
+    @Test func refreshRecusadoSemanasDepoisDoDeleteSemRespostaNaoApagaNada() async throws {
+        try semearTudo(userId: userId, base: 1_000)
+        let service = servicoLogado(cofre: CofreDeTeste())
+        service.deletarContaNoServidor = { throw URLError(.timedOut) }
+        await service.deleteAccount()
+        #expect(limpezas.aguardandoServidorDentroDaValidade(userId))
+
+        // O marcador novo carrega a hora; aqui ele é envelhecido além da
+        // janela de 24 h, como se a recusa chegasse semanas depois.
+        var bruto = try #require(armazem.valor as? [String: Any])
+        bruto[userId] = [
+            "estado": LimpezasDeContaPendentes.Estado.aguardandoServidor.rawValue,
+            "marcadoEmMs": 0,
+        ] as [String: Any]
+        armazem.valor = bruto
+        #expect(!limpezas.aguardandoServidorDentroDaValidade(userId))
+
+        service.logoutPorSessaoRecusada()
+
+        #expect(service.isAuthenticated == false)
+        #expect(limpezas.estado(de: userId) == nil)
+        #expect(try dadosDo(userId) == 7)
+    }
+
+    /// Marcador legado, gravado por uma versão sem carimbo, também não é
+    /// prova bastante para apagar.
+    @Test func marcadorAguardandoSemHoraNaoConfirmaExclusao() {
+        armazem.valor = [userId: LimpezasDeContaPendentes.Estado.aguardandoServidor.rawValue]
+        #expect(limpezas.estado(de: userId) == .aguardandoServidor)
+        #expect(!limpezas.aguardandoServidorDentroDaValidade(userId))
+    }
+
     /// A pessoa toca "Excluir conta" de novo depois da resposta perdida: o
     /// DELETE leva 401, o servidor recusa o refresh, o `NetworkManager`
     /// chama o `logoutPorSessaoRecusada` e o erro que volta é

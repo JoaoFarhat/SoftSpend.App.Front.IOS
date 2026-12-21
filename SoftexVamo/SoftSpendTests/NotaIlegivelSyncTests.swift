@@ -5,7 +5,7 @@ import SwiftData
 
 /// Nota guardada no aparelho que a chave atual não abre (cifrada por outra
 /// chave ou corrompida): o gasto não pode virar `.synced` sem a nota subir.
-/// Fica `.failed` com o motivo na tela (`SyncActor.erroNotaNaoAbre`) e
+/// Fica `.failed` com o motivo na tela (`PoliticaDeReenvio.erroNotaNaoAbre`) e
 /// backoff — o sync não insiste a cada passada — e os bytes ficam guardados
 /// para o caso de a nota voltar a abrir.
 @MainActor
@@ -28,7 +28,7 @@ struct NotaIlegivelSyncTests {
 
     func sync(forcar: Bool = false) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api, crypto: crypto)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Viagem com um gasto já sincronizado (tem `backendId` no servidor).
@@ -71,12 +71,12 @@ struct NotaIlegivelSyncTests {
         #expect(!api.chamadas.contains(.uploadComprovante))
         let falhou = try lerGasto()
         #expect(falhou.syncStatus == .failed)
-        #expect(falhou.syncError == SyncActor.erroNotaNaoAbre)
+        #expect(falhou.syncError == PoliticaDeReenvio.erroNotaNaoAbre)
         #expect(falhou.tentativas == 1)
         #expect(falhou.proximaTentativaEm != nil)
         #expect(falhou.comprovanteDataCriptografado == ilegiveis)
         #expect(falhou.comprovanteUrl == nil)
-        #expect(EstadoEnvio.de(falhou) == .falhou(SyncActor.erroNotaNaoAbre))
+        #expect(EstadoEnvio.de(falhou) == .falhou(PoliticaDeReenvio.erroNotaNaoAbre))
 
         // Backoff: sem forçar, a passada seguinte não tenta de novo.
         api.limparChamadas()

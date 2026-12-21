@@ -80,7 +80,13 @@ enum CarregadorNotasReais {
         guard !fixture.trechos.isEmpty, trechosValidos else {
             throw ErroNotasReais.fixtureInvalida(arquivo)
         }
-        guard fixture.gabarito.valorDecimal != nil else {
+        func textoValido(_ texto: String?) -> Bool {
+            guard let texto else { return false }
+            return !texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard fixture.gabarito.valorDecimal != nil,
+              textoValido(fixture.gabarito.data),
+              textoValido(fixture.gabarito.loja_contem) else {
             throw ErroNotasReais.gabaritoInvalido(arquivo)
         }
 
@@ -151,6 +157,39 @@ struct MedidaNotasReaisCarregadorTests {
             encoding: .utf8
         )
 
+        #expect(throws: (any Error).self) {
+            try CarregadorNotasReais.carregar(de: pasta.path)
+        }
+    }
+
+    /// Sem data ou loja no gabarito, a medição desses campos conferiria o
+    /// vazio contra o vazio — e o número deixaria de medir a leitura.
+    @Test func recusaFixtureComDataOuLojaVazias() throws {
+        let pasta = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = pasta.appendingPathComponent("caso-teste.nota-real.json")
+
+        func json(data: String, loja: String) -> String {
+            """
+            {
+              "nome": "caso-teste",
+              "trechos": [
+                {"texto": "TOTAL", "x": 0.1, "y": 0.4, "largura": 0.13, "altura": 0.02}
+              ],
+              "linhas": ["TOTAL"],
+              "gabarito": {"valor": "45.90", "data": "\(data)", "loja_contem": "\(loja)"}
+            }
+            """
+        }
+
+        try json(data: "", loja: "padaria").write(to: arquivo, atomically: true, encoding: .utf8)
+        #expect(throws: (any Error).self) {
+            try CarregadorNotasReais.carregar(de: pasta.path)
+        }
+
+        try json(data: "2026-07-20", loja: "  ").write(to: arquivo, atomically: true, encoding: .utf8)
         #expect(throws: (any Error).self) {
             try CarregadorNotasReais.carregar(de: pasta.path)
         }

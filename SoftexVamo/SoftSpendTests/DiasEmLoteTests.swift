@@ -55,14 +55,14 @@ struct DiasEmLoteTests {
     }
 
     func sync() async -> Int {
-        await SyncActor(modelContainer: container, api: api).sync(agora: .now, userId: userId)
+        await SyncActor(modelContainer: container, api: api).sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId))
     }
 
     /// Sync em background, para mexer no dia com a requisição parada no `Portao`.
     func iniciarSync() -> Task<Int, Never> {
         let syncActor = SyncActor(modelContainer: container, api: api)
         let usuario = userId
-        return Task { await syncActor.sync(agora: .now, userId: usuario) }
+        return Task { await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: usuario)) }
     }
 
     // MARK: Testes
@@ -285,7 +285,7 @@ struct DiasEmLoteTests {
 
         api.pararDeFalhar(.postDiasLote)
         #expect(await SyncActor(modelContainer: container, api: api).sync(
-            agora: .now, userId: userId, forcar: true) == 0)
+            agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: true) == 0)
         #expect(api.lotesDias.map(\.count) == [5, 5])
         for dia in try diasLocais() {
             #expect(dia.syncStatus == .synced)
@@ -313,7 +313,7 @@ struct DiasEmLoteTests {
         // Segundo sync (forçado): nada foi reenviado — o lote foi descartado.
         api.limparChamadas()
         #expect(await SyncActor(modelContainer: container, api: api).sync(
-            agora: .now, userId: userId, forcar: true) == 0)
+            agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: true) == 0)
         #expect(api.chamadas.isEmpty)
 
         #expect(try diasLocais().isEmpty)

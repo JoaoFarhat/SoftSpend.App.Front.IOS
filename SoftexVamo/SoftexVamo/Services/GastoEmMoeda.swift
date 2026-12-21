@@ -51,14 +51,16 @@ nonisolated enum GastoEmMoeda {
     /// `valorOriginal × cotacao` em reais, com 2 casas e meio centavo para
     /// cima — a mesma conta que o servidor confere. Tudo é `Decimal`: nenhum
     /// trecho passa por ponto flutuante binário. `nil` quando um dos lados
-    /// está vazio ou a cotação não é positiva (zero, por exemplo, dividiria o valor por nada
-    /// na interpretação e não é uma cotação válida).
+    /// está vazio, a cotação não é positiva ou a multiplicação estoura o
+    /// `Decimal` (produto `NaN`): sem um número válido não há o que mostrar.
     static func converter(valorOriginal: Decimal?, cotacao: Decimal?) -> Decimal? {
         guard let valorOriginal, let cotacao, cotacao > 0 else { return nil }
-        var produto = valorOriginal * cotacao
+        let produto = valorOriginal * cotacao
+        guard !produto.isNaN else { return nil }
+        var produtoMutavel = produto
         var convertido = Decimal()
-        NSDecimalRound(&convertido, &produto, 2, .plain)
-        return convertido
+        NSDecimalRound(&convertido, &produtoMutavel, 2, .plain)
+        return convertido.isNaN ? nil : convertido
     }
 
     /// Resumo da conversão ("€ 12,50 a 6,21"): o valor original sempre com 2

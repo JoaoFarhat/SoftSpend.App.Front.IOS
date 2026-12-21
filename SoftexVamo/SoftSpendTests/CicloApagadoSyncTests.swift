@@ -46,7 +46,7 @@ struct CicloApagadoSyncTests {
 
     func sync() async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: true)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: true)
     }
 
     func cicloLocal(_ ctx: ModelContext) throws -> CicloSoftex {
