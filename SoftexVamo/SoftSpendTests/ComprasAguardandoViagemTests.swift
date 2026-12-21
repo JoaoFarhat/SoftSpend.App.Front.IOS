@@ -239,8 +239,8 @@ struct ComprasAguardandoViagemTests {
         #expect(ciclo.gasto_total == 0)
     }
 
-    /// "Lançar" grava o gasto e tira o item da fila **depois** do save.
-    @Test func lancarRemoveODepoisDoSave() throws {
+    /// "Lançar" grava o gasto e tira o item da fila.
+    @Test func lancarGravaETiraDaFila() throws {
         let recebida = Date(timeIntervalSince1970: 1_780_000_000)
         let item = compra(valor: 30, recebidaEm: recebida)
         try fila.adicionar(item)

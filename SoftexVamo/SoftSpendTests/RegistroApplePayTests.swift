@@ -98,6 +98,13 @@ struct RegistroApplePayTests {
         cal.date(from: DateComponents(year: 2026, month: 11, day: n))!
     }
 
+    func compraParaFila(valor: Decimal = 30,
+                        recebidaEm: Date? = nil) -> CompraAguardandoViagem {
+        CompraAguardandoViagem(id: UUID(), userId: userId, valor: valor,
+                               estabelecimento: "Padaria", cartao: nil,
+                               categoria: .OUTROS, recebidaEm: recebidaEm ?? agora)
+    }
+
     // MARK: Gravação
 
     @Test func gravaNoDiaDeHojeESomaNoTotal() throws {
@@ -337,6 +344,138 @@ struct RegistroApplePayTests {
         try FileManager.default.removeItem(at: fila.arquivo)
         try dadosDaFila.write(to: fila.arquivo)
         #expect(fila.ler(userId: userId) == [item])
+    }
+
+    /// A leitura da conferência funciona, mas a remoção não consegue regravar
+    /// o JSON (pasta sem permissão de escrita): como a compra continuaria
+    /// visível na folha, nenhum gasto pode nascer — o segundo toque a
+    /// lançaria de novo.
+    @Test func lancarComFilaQueNaoRegravaNaoGravaGasto() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        let item = compraParaFila()
+        let pasta = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fila-travada-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: pasta.path)
+            try? FileManager.default.removeItem(at: pasta)
+        }
+        let filaTravada = ComprasAguardandoViagem(
+            arquivo: pasta.appendingPathComponent("compras.json"))
+        try filaTravada.adicionar(item)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555], ofItemAtPath: pasta.path)
+
+        #expect(throws: ErroRegistro.filaIlegivel) {
+            try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: filaTravada)
+        }
+        #expect(try gastosNoBanco().isEmpty)
+        #expect(diaHoje.gastos.isEmpty)
+        #expect(ciclo.gasto_total == 0)
+
+        // A remoção não aconteceu: com a pasta gravável de novo, a compra segue na fila.
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: pasta.path)
+        #expect(filaTravada.ler(userId: userId) == [item])
+    }
+
+    /// O `save` falhou depois da remoção: a compra volta à fila e o erro que
+    /// sobe é o do `save`. O gasto não pode ficar pendente no contexto — o
+    /// próximo `save` bom o gravaria junto, duplicando o lançamento quando a
+    /// pessoa tentasse de novo pela fila.
+    @Test func saveQueFalhaRecolocaACompraNaFila() throws {
+        struct ErroSaveFalso: Error {}
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        let item = compraParaFila()
+        try fila.adicionar(item)
+
+        #expect(throws: ErroSaveFalso.self) {
+            try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: fila,
+                                        semEspaco: false,
+                                        salvar: { _ in throw ErroSaveFalso() })
+        }
+        #expect(fila.ler(userId: userId) == [item])
+        #expect(try gastosNoBanco().isEmpty)
+        #expect(diaHoje.gastos.isEmpty)
+        #expect(ciclo.gasto_total == 0)
+
+        // A tentativa seguinte cria um gasto só: nada ficou pendente do save que falhou.
+        try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: fila)
+        #expect(try gastosNoBanco().count == 1)
+        #expect(ciclo.gasto_total == 30)
+        #expect(fila.ler(userId: userId).isEmpty)
+    }
+
+    /// Se nem a recolocação grava, o erro que a pessoa recebe continua sendo
+    /// o do `save` (a falha da fila só vai para o log, sem detalhes da
+    /// compra). A pasta vira um arquivo dentro da costura: a recolocação não
+    /// consegue gravar em qualquer sistema, sem depender de permissão.
+    @Test func falhaAoRecolocarMantemOErroDoSave() throws {
+        struct ErroSaveFalso: Error {}
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        let item = compraParaFila()
+        let pasta = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fila-recolocacao-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let filaTravada = ComprasAguardandoViagem(
+            arquivo: pasta.appendingPathComponent("compras.json"))
+        try filaTravada.adicionar(item)
+
+        #expect(throws: ErroSaveFalso.self) {
+            try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: filaTravada,
+                                        semEspaco: false,
+                                        salvar: { _ in
+                                            try FileManager.default.removeItem(at: pasta)
+                                            try Data("não é pasta".utf8).write(to: pasta)
+                                            throw ErroSaveFalso()
+                                        })
+        }
+        #expect(filaTravada.ler(userId: userId).isEmpty)
+        #expect(try gastosNoBanco().isEmpty)
+        #expect(diaHoje.gastos.isEmpty)
+        #expect(ciclo.gasto_total == 0)
+    }
+
+    /// Caminho normal: um gasto no dia escolhido, com a data da compra, e a
+    /// fila vazia.
+    @Test func lancarCaminhoNormalGravaUmGastoEEsvaziaFila() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        let recebida = agora.addingTimeInterval(-3_600)
+        let item = compraParaFila(valor: 30, recebidaEm: recebida)
+        try fila.adicionar(item)
+
+        try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: fila)
+
+        #expect(fila.ler(userId: userId).isEmpty)
+        let gastos = try gastosNoBanco()
+        try #require(gastos.count == 1)
+        #expect(gastos[0].dia === diaHoje)
+        #expect(gastos[0].valor == 30)
+        #expect(gastos[0].titulo == "Padaria")
+        #expect(gastos[0].criadoEm == recebida)
+        #expect(ciclo.gasto_total == 30)
+    }
+
+    /// A `compras` da folha é uma cópia: o segundo toque encontra o `id` fora
+    /// da fila e vira no-op, sem outro gasto nem outra soma no total.
+    @Test func toqueDuploNoLancarViraNoOp() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        let item = compraParaFila()
+        try fila.adicionar(item)
+
+        try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: fila)
+        try RegistroApplePay.lancar(item, em: diaHoje, contexto: ctx, fila: fila)
+
+        #expect(try gastosNoBanco().count == 1)
+        #expect(ciclo.gasto_total == 30)
+        #expect(fila.ler(userId: userId).isEmpty)
     }
 
     // MARK: Duplicata (janela deslizante de 60 s)
