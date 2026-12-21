@@ -224,7 +224,7 @@ texto claro ("O dia/gasto foi apagado em outro aparelho") e fora do `contarPende
 **Feito e mergeado (11/11, PR #22, `fdc255e`). Pendência: validação no Mac** — build + `FalhaFinal404Tests` + suíte
 completa no simulador, ainda não rodada (o trabalho foi feito no Windows, sem Xcode). Implementação em `SyncActor`
 (`Services/SyncManager.swift`). `isNotFoundError` no catch de
-`syncGastos` e `syncDias` chama `marcarFalhaFinal`: `.failed` + `syncError = SyncActor.erroApagadoEmOutroAparelho`
+`syncGastos` e `syncDias` chama `marcarFalhaFinal`: `.failed` + `syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho`
 ("O dia ou a viagem foi apagado em outro aparelho"), sem tocar em `tentativas`/`proximaTentativaEm`. O texto fixo é o
 identificador (`falhouDefinitivo`) — `syncDias`, `syncGastos`, `syncComprovantes` e `contarPendentes` ignoram esses
 itens em memória; `syncDeletions` não (o DELETE de item apagado pelo usuário continua saindo, 404 lá é sucesso).
@@ -235,7 +235,7 @@ contraste do 500 com backoff.
 **Mudança de 12/11 (decisão do usuário: descartar, sem mover para outro dia).** O 404 deixou de marcar falha final:
 `descartarGasto`/`descartarDia` apagam o item no aparelho (relido por `id` num contexto novo) e tiram do
 `ciclo.gasto_total` o valor do gasto, ou os gastos vivos do dia; nenhuma requisição a mais. `marcarFalhaFinal` e
-`falhouDefinitivo` saíram. Itens antigos com `erroApagadoEmOutroAparelho` são descartados no começo de `sync(agora:)`
+`falhouDefinitivo` saíram. Itens antigos com `erroApagadoEmOutroAparelho` são descartados no começo de `sync(agora:sessao:)`
 (`descartarAntigosApagadosEmOutroAparelho`). `FalhaFinal404Tests` agora espera o item apagado, o total ajustado e só
 a chamada que tomou 404, mais um teste da limpeza dos itens antigos.
 

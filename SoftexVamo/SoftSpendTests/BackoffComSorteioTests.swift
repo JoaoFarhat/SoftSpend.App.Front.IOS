@@ -48,7 +48,7 @@ struct BackoffComSorteioTests {
             relogio: { relogio },
             sorteio: { sorteio }
         )
-        _ = await syncActor.sync(agora: agora, userId: userId, forcar: forcar)
+        _ = await syncActor.sync(agora: agora, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Causa a falha número `tentativa` e devolve quanto o item vai esperar,

@@ -8,7 +8,7 @@ import SwiftData
 /// ou viagem) ou o próprio item foi apagado em outro aparelho. O item é
 /// descartado no aparelho — some do banco e o valor sai do `gasto_total` da
 /// viagem —, sem nenhuma requisição a mais. Itens guardados por versões
-/// anteriores com `SyncActor.erroApagadoEmOutroAparelho` são descartados do
+/// anteriores com `PoliticaDeReenvio.erroApagadoEmOutroAparelho` são descartados do
 /// mesmo jeito no começo do `sync`. Erro 500 segue o backoff normal.
 ///
 /// O descarte só vale para o 404 **da API** (corpo com `request_id`, que vira
@@ -60,14 +60,14 @@ struct FalhaFinal404Tests {
     /// descartado.
     func sync() async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: true)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: true)
     }
 
     /// Sync em background, para mexer no item com a requisição parada no `Portao`.
     func iniciarSync() -> Task<Int, Never> {
         let syncActor = SyncActor(modelContainer: container, api: api)
         let usuario = userId
-        return Task { await syncActor.sync(agora: .now, userId: usuario, forcar: true) }
+        return Task { await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: usuario), forcar: true) }
     }
 
     func cicloLocal(_ ctx: ModelContext) throws -> CicloSoftex {
@@ -256,18 +256,18 @@ struct FalhaFinal404Tests {
         // Gasto antigo num dia que continua valendo.
         let taxi = try novoGasto("Táxi", valor: 30, no: try diaLocal(ctx), ctx: ctx)
         taxi.syncStatus = .failed
-        taxi.syncError = SyncActor.erroApagadoEmOutroAparelho
+        taxi.syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho
 
         // Dia antigo com um gasto comum (R$ 40) e um gasto também antigo (R$ 15).
         let diaAntigo = DiaSoftex(data: .now.addingTimeInterval(86400), saldo: 100)
         ctx.insert(diaAntigo)
         diaAntigo.ciclo = try cicloLocal(ctx)
         diaAntigo.syncStatus = .failed
-        diaAntigo.syncError = SyncActor.erroApagadoEmOutroAparelho
+        diaAntigo.syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho
         _ = try novoGasto("Hotel", valor: 40, no: diaAntigo, ctx: ctx)
         let cafe = try novoGasto("Café", valor: 15, no: diaAntigo, ctx: ctx)
         cafe.syncStatus = .failed
-        cafe.syncError = SyncActor.erroApagadoEmOutroAparelho
+        cafe.syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho
         try ctx.save()
         #expect(try cicloLocal(ModelContext(container)).gasto_total == 110)
 
@@ -297,7 +297,7 @@ struct FalhaFinal404Tests {
         var leitura = ModelContext(container)
         var gasto = try #require(gastosLocais(leitura).first { $0.titulo == "Táxi" })
         #expect(gasto.syncStatus == .failed)
-        #expect(gasto.syncError != SyncActor.erroApagadoEmOutroAparelho)
+        #expect(gasto.syncError != PoliticaDeReenvio.erroApagadoEmOutroAparelho)
         #expect(gasto.tentativas == 1)
         #expect(gasto.proximaTentativaEm != nil)
 

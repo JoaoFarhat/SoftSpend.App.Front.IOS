@@ -173,9 +173,10 @@ struct CartaoPassagem: View {
                 BarrasPorDia(dias: resumo.dias, aoTocar: aoTocarDia)
                     .padding(.top, Espaco.m + 4)
                 if let saldo = resumo.saldoPrevisto {
-                    Text(frasePrevisao(saldo))
+                    let previsao = textoDaPrevisao(saldo)
+                    Text(previsao.texto)
                         .font(.footnote)
-                        .foregroundStyle(saldo < 0 ? Tema.estouro : Tema.textoFraco)
+                        .foregroundStyle(previsao.cor == .estouro ? Tema.estouro : Tema.textoFraco)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, Espaco.p)
                 }

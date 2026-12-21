@@ -70,7 +70,7 @@ struct ServidorForaSyncTests {
     }
 
     func sync(agora: Date = .now, forcar: Bool = false) async -> Int {
-        await SyncActor(modelContainer: container, api: api).sync(agora: agora, userId: userId, forcar: forcar)
+        await SyncActor(modelContainer: container, api: api).sync(agora: agora, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Os três primeiros falharam com backoff normal; o quarto nem foi tentado.

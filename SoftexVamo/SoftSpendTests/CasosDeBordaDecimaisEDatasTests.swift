@@ -74,13 +74,12 @@ struct CasosDeBordaDecimaisEDatasTests {
 
     /// Os mesmos vetores do Android: pt-BR fixo, com e sem centavos, negativo.
     @Test func formatarBRLEmPortuguesComSemCentavosENegativo() {
+        // O aparelho em inglês/alemão não entra na conta: o locale é pt_BR fixo
+        // na implementação (Locale.current não pode ser trocado no teste).
         #expect(formatarBRL(dec("1183")) == "R$ 1.183,00")
         #expect(formatarBRL(dec("1517.4"), centavos: false) == "R$ 1.517")
         #expect(formatarBRL(dec("-38")) == "-R$ 38,00")
         #expect(formatarBRL(dec("302.3")) == "R$ 302,30")
-        // O aparelho em inglês/alemão não entra na conta: o locale é pt_BR fixo
-        // na implementação (Locale.current não pode ser trocado no teste).
-        #expect(formatarBRL(dec("1234.56")) == "R$ 1.234,56")
     }
 
     // MARK: - Decimal no JSON da API

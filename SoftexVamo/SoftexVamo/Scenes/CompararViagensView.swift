@@ -19,6 +19,8 @@ struct CompararViagensView: View {
     @Environment(\.modelContext) private var contexto
     @Environment(\.dismiss) private var dismiss
     @StateObject private var vm = ComparacaoViagensViewModel()
+    @ScaledMetric(relativeTo: .body) private var larguraPorBarra: CGFloat = 76
+    @ScaledMetric(relativeTo: .body) private var alturaDoGrafico: CGFloat = 240
 
     private var dono: String {
         userId ?? AuthService.shared.currentUser?.id ?? UsuarioSalvo.id() ?? ""
@@ -136,7 +138,7 @@ struct CompararViagensView: View {
     /// espremer os rótulos. As cores são os tokens das categorias.
     private func grafico(_ dados: ModeloComparacaoViagens) -> some View {
         GeometryReader { geometria in
-            let largura = max(geometria.size.width, CGFloat(max(dados.viagens.count, 1)) * 76)
+            let largura = max(geometria.size.width, CGFloat(max(dados.viagens.count, 1)) * larguraPorBarra)
             ScrollView(.horizontal, showsIndicators: false) {
                 Chart {
                     ForEach(dados.segmentos) { segmento in
@@ -178,9 +180,9 @@ struct CompararViagensView: View {
                                 guard let plotFrame = proxy.plotFrame else { return }
                                 let moldura = geometriaGrafico[plotFrame]
                                 let x = local.x - moldura.minX
-                                guard x >= 0, x < moldura.width, !dados.viagens.isEmpty else { return }
-                                let indice = min(Int(x / moldura.width * CGFloat(dados.viagens.count)),
-                                                 dados.viagens.count - 1)
+                                guard let indice = ModeloComparacaoViagens.indiceDaBarra(
+                                    x: x, largura: moldura.width, quantidade: dados.viagens.count
+                                ) else { return }
                                 if let chave = dados.chave(noIndice: indice),
                                    let id = dados.id(paraChave: chave) {
                                     vm.alternarSelecao(id)
@@ -191,10 +193,10 @@ struct CompararViagensView: View {
                 // A tabela lê cada viagem com total e média; o gráfico sozinho
                 // leria um segmento por categoria, sem a frase completa.
                 .accessibilityHidden(true)
-                .frame(width: largura, height: 240)
+                .frame(width: largura, height: alturaDoGrafico)
             }
         }
-        .frame(height: 240)
+        .frame(height: alturaDoGrafico)
     }
 
     private func tabela(_ dados: ModeloComparacaoViagens) -> some View {

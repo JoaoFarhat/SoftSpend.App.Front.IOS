@@ -54,7 +54,7 @@ struct SyncActorTests {
 
     func sync(forcar: Bool = false) async -> Int {
         let syncActor = SyncActor(modelContainer: container, api: api)
-        return await syncActor.sync(agora: .now, userId: userId, forcar: forcar)
+        return await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: userId), forcar: forcar)
     }
 
     /// Pronto da T0: tudo criado offline sobe numa única chamada de `sync()`,
@@ -121,7 +121,7 @@ struct SyncActorTests {
         let syncActor = SyncActor(modelContainer: container, api: api)
         let usuario = self.userId
 
-        let tarefa = Task { await syncActor.sync(agora: .now, userId: usuario) }
+        let tarefa = Task { await syncActor.sync(agora: .now, sessao: ControleDeSessao().abrir(userId: usuario)) }
         await portao.aguardarChegada()
 
         #expect(api.chamadas == [.postCiclo])

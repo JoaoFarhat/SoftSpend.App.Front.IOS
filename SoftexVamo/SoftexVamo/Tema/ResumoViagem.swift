@@ -119,6 +119,24 @@ nonisolated func frasePrevisao(_ saldo: Decimal) -> String {
     return "No ritmo atual, você gasta o total certinho."
 }
 
+/// A cor da frase da previsão, como valor de domínio: a tela traduz para o
+/// token do tema e o teste não precisa comparar `Color`.
+nonisolated enum CorDaPrevisao: Equatable, Sendable {
+    case normal
+    case estouro
+}
+
+/// Texto e cor da previsão no cartão, juntos para a frase não sumir nem
+/// ficar sem o vermelho do saldo negativo por uma edição da tela.
+nonisolated struct TextoDaPrevisao: Equatable, Sendable {
+    let texto: String
+    let cor: CorDaPrevisao
+}
+
+nonisolated func textoDaPrevisao(_ saldo: Decimal) -> TextoDaPrevisao {
+    TextoDaPrevisao(texto: frasePrevisao(saldo), cor: saldo < 0 ? .estouro : .normal)
+}
+
 nonisolated struct ResumoViagem {
     let estado: EstadoViagem
     let dias: [DiaResumo]

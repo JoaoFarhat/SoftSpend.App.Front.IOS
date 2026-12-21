@@ -83,7 +83,7 @@ struct RascunhoMoedaTests {
         #expect(r.aviso == nil)
     }
 
-    @Test func sextaDaRespostaApareceQuandoOFormularioAbreNoSabado() async throws {
+    @Test func dataDeSextaDaRespostaApareceNoTextoDeApoio() async throws {
         let (defaults, limpar) = try defaultsDeTeste()
         defer { limpar() }
         let api = FakeCotacaoAPI()
@@ -193,6 +193,7 @@ struct RascunhoMoedaTests {
     @Test func falhasDaBuscaUsamAUltimaCotacaoSemMensagemDeErro() async throws {
         for (nome, erro) in errosDeBusca() {
             let (defaults, limpar) = try defaultsDeTeste()
+            defer { limpar() }
             GastoEmMoeda.gravarUltimaCotacao(dec("6.05"), moeda: "EUR", em: defaults)
             let api = FakeCotacaoAPI()
             api.falhar("EUR", erro: erro)
@@ -209,13 +210,13 @@ struct RascunhoMoedaTests {
             #expect(r.podeSalvar, "\(nome): Salvar")
             #expect(r.aviso == nil, "\(nome): aviso")
             #expect(r.buscandoCotacao == false, "\(nome): busca parada")
-            limpar()
         }
     }
 
     @Test func falhasDaBuscaSemUltimaCotacaoDeixamOCampoVazioEOFormularioUsavel() async throws {
         for (nome, erro) in errosDeBusca() {
             let (defaults, limpar) = try defaultsDeTeste()
+            defer { limpar() }
             let api = FakeCotacaoAPI()
             api.falhar("EUR", erro: erro)
             // A última cotação é por moeda: a do dólar não serve para o euro.
@@ -238,7 +239,6 @@ struct RascunhoMoedaTests {
             r.editarCotacao("6,21")
             #expect(r.podeSalvar, "\(nome): Salvar depois de digitar")
             #expect(textoApoio(r).isEmpty, "\(nome): apoio depois de digitar")
-            limpar()
         }
     }
 

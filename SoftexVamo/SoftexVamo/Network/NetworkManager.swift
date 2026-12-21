@@ -1244,10 +1244,10 @@ final class NetworkManager: Sendable {
         guard let cotacao = resposta.cotacao, cotacao > 0 else {
             throw URLError(.cannotParseResponse)
         }
-        if let moedaResposta = resposta.moeda, moedaResposta.uppercased() != moeda.uppercased() {
+        if let moedaResposta = resposta.moeda, moedaResposta.uppercased() != moeda {
             throw URLError(.cannotParseResponse)
         }
-        return CotacaoSugerida(moeda: resposta.moeda ?? moeda, cotacao: cotacao, data: resposta.data)
+        return CotacaoSugerida(moeda: moeda, cotacao: cotacao, data: resposta.data)
     }
 
     nonisolated func enviarTransacaoAssinatura(jws: String) async throws -> AssinaturaResponse {
