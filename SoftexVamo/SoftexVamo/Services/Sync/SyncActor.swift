@@ -216,7 +216,7 @@ actor SyncActor: ModelActor {
         do {
             try contexto.save()
         } catch {
-            logger.error("Falha ao salvar após \(etapa, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            logger.error("Falha ao salvar após \(etapa, privacy: .public): \(ErrorManager.identificacaoParaLog(de: error), privacy: .public)")
         }
     }
 
@@ -277,6 +277,13 @@ actor SyncActor: ModelActor {
         case .assinaturaNecessaria, .naoEncontrado, .falha:
             return false
         }
+    }
+
+    /// Loga só a identificação técnica do erro (tipo, domínio e código). O
+    /// texto cru — que costuma ser técnico e pode trazer conteúdo do sistema —
+    /// nunca vai ao `syncError`; a tela recebe `PoliticaDeReenvio.textoDaFalha`.
+    private func registrarFalha(_ rotulo: String, _ error: Error) {
+        logger.error("\(rotulo, privacy: .public): \(ErrorManager.identificacaoParaLog(de: error), privacy: .public)")
     }
 
     /// Faz uma chamada à API contando o resultado para o freio "servidor
@@ -533,7 +540,8 @@ actor SyncActor: ModelActor {
                 logger.info("sincronizarEdicaoCiclo: PUT recusado, limite por minuto")
                 return
             }
-            let erro = error.localizedDescription
+            registrarFalha("sincronizarEdicaoCiclo: PUT falhou", error)
+            let erro = PoliticaDeReenvio.textoDaFalha(error)
             gravarCiclo(cicloUUID, etapa: "sincronizarEdicaoCiclo-catch") { atual, _ in
                 aplicar(.falha(erro), em: atual, agora: agora)
             }
@@ -612,11 +620,11 @@ actor SyncActor: ModelActor {
                     logger.info("syncCiclos: POST recusado, limite por minuto")
                     break
                 }
-                let erro = error.localizedDescription
+                let erro = PoliticaDeReenvio.textoDaFalha(error)
                 gravarCiclo(cicloUUID, etapa: "syncCiclos-catch") { atual, _ in
                     aplicar(.falha(erro), em: atual, agora: agora)
                 }
-                logger.error("syncCiclos: POST falhou: \(erro, privacy: .public)")
+                registrarFalha("syncCiclos: POST falhou", error)
             }
         }
     }
@@ -744,7 +752,8 @@ actor SyncActor: ModelActor {
                 }
                 return
             }
-            let erro = error.localizedDescription
+            registrarFalha("syncDias: POST em lote falhou", error)
+            let erro = PoliticaDeReenvio.textoDaFalha(error)
             for envio in envios {
                 gravarDia(envio.uuid, etapa: "syncDias-catch") { atual in
                     aplicar(.falha(erro), em: atual, agora: agora)
@@ -841,7 +850,8 @@ actor SyncActor: ModelActor {
                     // aparelho — o gasto é descartado no aparelho, sem requisição.
                     descartarGasto(gastoUUID, etapa: "syncGastos-404")
                 } else {
-                    let erro = error.localizedDescription
+                    registrarFalha("syncGastos: envio falhou", error)
+                    let erro = PoliticaDeReenvio.textoDaFalha(error)
                     gravarGasto(gastoUUID, etapa: "syncGastos-catch") { atual in
                         aplicar(.falha(erro), em: atual, agora: agora)
                     }
@@ -890,7 +900,8 @@ actor SyncActor: ModelActor {
                     }
                     break
                 }
-                let erro = error.localizedDescription
+                registrarFalha("syncComprovantes: envio falhou", error)
+                let erro = PoliticaDeReenvio.textoDaFalha(error)
                 gravarGasto(gastoUUID, etapa: "syncComprovantes-catch") { atual in
                     aplicar(.falha(erro), em: atual, agora: agora)
                 }
@@ -977,7 +988,8 @@ actor SyncActor: ModelActor {
         let classe = PoliticaDeReenvio.classificar(error)
         if classe == .naoEncontrado || classe == .assinaturaNecessaria { return .naoExiste }
         if freia(classe) { return .aguardandoLimite }
-        return .falhou(error.localizedDescription)
+        registrarFalha("syncDeletions: recuperação do backendId falhou", error)
+        return .falhou(PoliticaDeReenvio.textoDaFalha(error))
     }
 
     /// Repete o POST do gasto com o mesmo `client_id` só para descobrir o
@@ -1160,7 +1172,8 @@ actor SyncActor: ModelActor {
                 return .seguir
             }
             if classe != .naoEncontrado {
-                aplicar(.falha(error.localizedDescription), em: item, agora: agora)
+                registrarFalha("syncDeletions: DELETE falhou", error)
+                aplicar(.falha(PoliticaDeReenvio.textoDaFalha(error)), em: item, agora: agora)
                 return .seguir
             }
         }
