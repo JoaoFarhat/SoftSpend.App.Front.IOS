@@ -37,7 +37,9 @@ struct ExclusaoDeContaPendenteTests {
     /// `AuthService` com os marcadores e o relógio deste teste.
     private func novoServico() -> AuthService {
         let relogio = relogio
-        return AuthService(limpezasPendentes: limpezas, relogio: { relogio.agora })
+        let service = AuthService(limpezasPendentes: limpezas, relogio: { relogio.agora })
+        service.apagarLembretes = {}
+        return service
     }
 
     init() throws {

@@ -77,6 +77,14 @@ final class AuthService: ObservableObject {
         _ = PainelHojeApp.apagar()
     }
 
+    /// Costura de teste: remove todos os lembretes de fim do dia pendentes
+    /// (`lembrete-`). Roda em toda saída de sessão — sair, login ilegível,
+    /// sessão recusada e exclusão de conta —, para o nome da cidade da conta
+    /// que saiu não aparecer à noite.
+    var apagarLembretes: () -> Void = {
+        _ = LembreteFimDoDiaApp.removerTodos()
+    }
+
     /// Costura de teste: desliga "Bloquear o app" (docs/bloqueio-do-app.md,
     /// regra 6). Toda saída de sessão desliga — inclusive o "Sair da conta"
     /// da cortina, para quem perdeu o desbloqueio não ficar preso fora.
@@ -420,6 +428,7 @@ final class AuthService: ObservableObject {
         UserDefaults.standard.removeObject(forKey: userKey)
         UserDefaults.standard.removeObject(forKey: "ultimo_ciclo_cache")
         apagarResumoDoWidget()
+        apagarLembretes()
         currentUser = nil
         isAuthenticated = false
         desligarBloqueio()
