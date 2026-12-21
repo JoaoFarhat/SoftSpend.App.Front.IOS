@@ -19,6 +19,7 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
     private var _antesDeChamados: [Int?] = []
     private var _limitChamados: [Int] = []
     private var _diasBuscados: [Int] = []
+    private var _diasSkipsChamados: [Int] = []
     private var portoes: [Endpoint: Portao] = [:]
     private var errosDias: [Int: any Error] = [:]
 
@@ -51,6 +52,8 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
     var limitChamados: [Int] { lock.lock(); defer { lock.unlock() }; return _limitChamados }
     /// `cicloId` de cada chamada de `fetchDias`, na ordem.
     var diasBuscados: [Int] { lock.lock(); defer { lock.unlock() }; return _diasBuscados }
+    /// `skip` de cada chamada de `fetchDias`, na mesma ordem de `diasBuscados`.
+    var diasSkipsChamados: [Int] { lock.lock(); defer { lock.unlock() }; return _diasSkipsChamados }
 
     func fetchCicloResumo(antesDe: Int?, skip: Int, limit: Int) async throws -> [CicloSoftex] {
         let entrada = lock.withLock { () -> (pagina: [CicloSoftex], portao: Portao?) in
@@ -66,6 +69,7 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
     func fetchDias(cicloId: Int, skip: Int, limit: Int) async throws -> [DiaSoftex] {
         let entrada = lock.withLock { () -> (dias: [DiaSoftex], portao: Portao?, erro: (any Error)?) in
             _diasBuscados.append(cicloId)
+            _diasSkipsChamados.append(skip)
             let dias = _diasPorCiclo[cicloId] ?? _dias
             let pagina = skip < dias.count ? Array(dias[skip..<min(skip + limit, dias.count)]) : []
             return (pagina, portoes[.dias], errosDias[_diasBuscados.count])

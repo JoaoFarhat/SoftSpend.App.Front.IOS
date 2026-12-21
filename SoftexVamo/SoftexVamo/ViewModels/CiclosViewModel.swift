@@ -715,15 +715,22 @@ final class CiclosViewModel: ObservableObject {
         return LeituraResumoCiclos(ciclos: ciclos)
     }
 
-    /// Dias baixados antes da lista de viagens responder. `erro` guarda a
-    /// falha da próxima página sem perder as páginas que já tinham chegado:
-    /// ao reexecutar a leitura, o erro vem só depois delas, como na busca
-    /// direta página a página.
-    /// Os modelos das respostas ainda não estão em nenhum `ModelContext`: cruzam
-    /// uma vez do filho da rede para o MainActor, que decide se os insere.
-    nonisolated private struct LeituraAntecipadaDias: @unchecked Sendable {
+    /// Uma página crua de dias. Os modelos ainda não estão em nenhum
+    /// `ModelContext`: o embrulho `@unchecked Sendable` deixa a página cruzar
+    /// uma vez da leitura para quem decide se a insere no banco.
+    nonisolated private struct PaginaDeDias: @unchecked Sendable {
+        let dias: [DiaSoftex]
+    }
+
+    /// Resultado da leitura paginada. `erro` guarda a falha da próxima página
+    /// sem perder as páginas que já tinham chegado: ao reexecutar a leitura,
+    /// o erro vem só depois delas, como na busca direta página a página.
+    /// `completa` é `true` só quando uma página veio com menos de `limit` —
+    /// no teto de páginas a lista pode estar incompleta e não autoriza limpeza.
+    nonisolated private struct LeituraPaginadaDias: @unchecked Sendable {
         let paginas: [[DiaSoftex]]
         let erro: (any Error)?
+        let completa: Bool
 
         /// A página cujo começo é este `skip`, mantendo as bordas exatas das
         /// respostas (sem fatiar de novo nem assumir `limit` itens por página).
@@ -735,36 +742,58 @@ final class CiclosViewModel: ObservableObject {
             }
             return nil
         }
+
+        var totalLido: Int {
+            paginas.reduce(0) { $0 + $1.count }
+        }
     }
 
-    /// Baixa todas as páginas de dias sem tocar no SwiftData. Roda fora do
-    /// MainActor junto com a leitura da lista de viagens; quem decide se o
-    /// resultado entra no banco é o `loadCiclos`, depois que a lista confirma
-    /// qual viagem ficou aberta. O teto de 100 páginas é o mesmo da busca
-    /// direta (proteção contra servidor que ignore o `skip`).
-    private nonisolated static func buscarDiasAntecipados(
-        cicloId: Int?, api: ListasAPI, limite: Int
-    ) async -> LeituraAntecipadaDias {
-        guard let cicloId else { return LeituraAntecipadaDias(paginas: [], erro: nil) }
+    /// Regra única das páginas por `skip`: pede com `limit`, junta as respostas
+    /// e para na primeira página curta. Erro ou cancelamento conservam as
+    /// páginas já lidas; o teto de 100 protege contra um servidor que ignore
+    /// o `skip`. O que fazer com cada página fica no fechamento recebido —
+    /// aqui só moram o pedido, o ajuntamento e a parada.
+    private nonisolated static func buscarPaginasDeDias(
+        limite: Int,
+        buscar: @Sendable (_ skip: Int, _ limite: Int) async throws -> PaginaDeDias
+    ) async -> LeituraPaginadaDias {
         var skip = 0
         var paginas: [[DiaSoftex]] = []
         var erro: (any Error)?
+        var completa = false
         for _ in 0..<100 {
             if Task.isCancelled {
                 erro = CancellationError()
                 break
             }
             do {
-                let dias = try await api.fetchDias(cicloId: cicloId, skip: skip, limit: limite)
-                paginas.append(dias)
-                skip += dias.count
-                if dias.count < limite { break }
+                let pagina = try await buscar(skip, limite).dias
+                paginas.append(pagina)
+                skip += pagina.count
+                if pagina.count < limite {
+                    completa = true
+                    break
+                }
             } catch {
                 erro = error
                 break
             }
         }
-        return LeituraAntecipadaDias(paginas: paginas, erro: erro)
+        return LeituraPaginadaDias(paginas: paginas, erro: erro, completa: completa)
+    }
+
+    /// Baixa todas as páginas de dias sem tocar no SwiftData. Roda fora do
+    /// MainActor junto com a leitura da lista de viagens; quem decide se o
+    /// resultado entra no banco é o `loadCiclos`, depois que a lista confirma
+    /// qual viagem ficou aberta.
+    private nonisolated static func buscarDiasAntecipados(
+        cicloId: Int?, api: ListasAPI, limite: Int
+    ) async -> LeituraPaginadaDias {
+        guard let cicloId else { return LeituraPaginadaDias(paginas: [], erro: nil, completa: true) }
+        return await buscarPaginasDeDias(limite: limite) { skip, limite in
+            let dias = try await api.fetchDias(cicloId: cicloId, skip: skip, limit: limite)
+            return PaginaDeDias(dias: dias)
+        }
     }
 
     /// Busca no servidor todas as páginas de dias (viagens com mais de
@@ -790,7 +819,7 @@ final class CiclosViewModel: ObservableObject {
         cicloId: Int,
         diasSincronizadosNaLargada: Set<Int>? = nil,
         gastosSincronizadosNaLargada: Set<Int>? = nil,
-        buscar: @escaping @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
+        buscar: @escaping @Sendable @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
     ) async {
         guard !Task.isCancelled else { return }
 
@@ -814,21 +843,20 @@ final class CiclosViewModel: ObservableObject {
                     if atualCiclo.id == ciclo.id { carregarDiasLocais() }
                 }
             }
-            var skip = 0
             var idsServidor = Set<Int>()
             var idsGastosServidor = Set<Int>()
-            var listaCompleta = false
             do {
-                // Teto de páginas: protege contra um servidor que ignore o `skip`.
-                for _ in 0..<100 {
+                let buscarEProcessar: @Sendable @MainActor (Int, Int) async throws -> PaginaDeDias = { skip, limite in
                     let dias = try await buscar(skip, limite)
-                    guard !Task.isCancelled, atualCiclo.id == ciclo.id else { return }
+                    guard !Task.isCancelled, self.atualCiclo.id == ciclo.id else {
+                        throw CancellationError()
+                    }
                     if !dias.isEmpty {
                         let indice: IndiceDiasGastos
                         do {
-                            indice = try carregarIndiceDaPagina(dias)
+                            indice = try self.carregarIndiceDaPagina(dias)
                         } catch {
-                            registrarFalhaLocal("buscar dias e gastos locais", error)
+                            self.registrarFalhaLocal("buscar dias e gastos locais", error)
                             throw ErroLeituraLocal()
                         }
                         for dia in dias {
@@ -836,21 +864,19 @@ final class CiclosViewModel: ObservableObject {
                             // `GET /dias` traz todos os gastos de cada dia (joinedload).
                             // Lidos antes do upsert, que move os objetos para o dia local.
                             idsGastosServidor.formUnion(dia.gastos.compactMap(\.backendId))
-                            salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice)
+                            self.salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice)
                         }
                     }
-                    skip += dias.count
-                    precisaSalvar = true
-                    if dias.count < limite {
-                        listaCompleta = true
-                        break
-                    }
+                    return PaginaDeDias(dias: dias)
                 }
-                diasSkip = skip
+                let leitura = await Self.buscarPaginasDeDias(limite: limite, buscar: buscarEProcessar)
+                precisaSalvar = !leitura.paginas.isEmpty
+                if let erro = leitura.erro { throw erro }
+                diasSkip = leitura.totalLido
                 hasMoreDias = false
-                // Sem a última página (teto atingido), a lista está incompleta:
-                // não dá para saber o que sumiu do servidor.
-                if listaCompleta {
+                // Sem a última página (teto atingido ou erro), a lista está
+                // incompleta: não dá para saber o que sumiu do servidor.
+                if leitura.completa {
                     removerSumidos(
                         de: ciclo,
                         dias: Candidatos(antes: sincronizadosAntes, noServidor: idsServidor),
