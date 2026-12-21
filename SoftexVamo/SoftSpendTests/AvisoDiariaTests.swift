@@ -77,11 +77,12 @@ struct AvisoDiariaTests {
         #expect(AvisoDiaria.decidir(status: .notDetermined, podePedirPermissao: false) == .aindaNaoPerguntado)
     }
 
-    @Test func deveEsquecerSoQuandoAindaNaoPerguntado() {
-        #expect(AvisoDiaria.deveEsquecer(.aindaNaoPerguntado))
-        #expect(!AvisoDiaria.deveEsquecer(.agendar))
-        #expect(!AvisoDiaria.deveEsquecer(.pedirAntes))
-        #expect(!AvisoDiaria.deveEsquecer(.naoAgendar))
+    @Test func registrarSoQuandoOAvisoTeveCaminhoParaSair() {
+        #expect(!AvisoDiaria.deveRegistrar(decisao: .aindaNaoPerguntado, agendou: false))
+        #expect(!AvisoDiaria.deveRegistrar(decisao: .aindaNaoPerguntado, agendou: true))
+        #expect(AvisoDiaria.deveRegistrar(decisao: .agendar, agendou: true))
+        #expect(!AvisoDiaria.deveRegistrar(decisao: .agendar, agendou: false))
+        #expect(AvisoDiaria.deveRegistrar(decisao: .naoAgendar, agendou: false))
     }
 
     @Test func chaves() {
