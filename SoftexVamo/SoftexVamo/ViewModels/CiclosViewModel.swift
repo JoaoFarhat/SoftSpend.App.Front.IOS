@@ -393,10 +393,10 @@ final class CiclosViewModel: ObservableObject {
                 // busca, não depois da lista: um dia/gasto que o sync subir durante
                 // ela não pode ser apagado por ainda não ter vindo na resposta.
                 var idsDiasSincronizadosNoInicio: Set<Int> = []
-                var idsGastosSincronizadosNoInicio: Set<Int> = []
+                var candidatosGastosNoInicio = CandidatosDeGastos.vazio
                 if backendIdCicloAbertoNoInicio != nil {
                     idsDiasSincronizadosNoInicio = idsDeDiasSincronizados(de: self.atualCiclo)
-                    idsGastosSincronizadosNoInicio = idsDeGastosSincronizados(de: self.atualCiclo)
+                    candidatosGastosNoInicio = candidatosDeGastos(de: self.atualCiclo)
                 }
                 // Copiadas antes do `async let`: assim os dois filhos não precisam
                 // voltar ao MainActor nem capturar o ViewModel para ler estas constantes.
@@ -481,7 +481,7 @@ final class CiclosViewModel: ObservableObject {
                         await carregarDiasDoServidor(
                             cicloId: cicloId,
                             diasSincronizadosNaLargada: idsDiasSincronizadosNoInicio,
-                            gastosSincronizadosNaLargada: idsGastosSincronizadosNoInicio
+                            candidatosGastosNaLargada: candidatosGastosNoInicio
                         ) { skip, _ in
                             if let pagina = leituraAntecipada.pagina(noSkip: skip) { return pagina }
                             if let erro = leituraAntecipada.erro { throw erro }
@@ -828,14 +828,14 @@ final class CiclosViewModel: ObservableObject {
     /// Busca página a página (até uma vir com menos de `diasLimit`), faz o
     /// upsert por `backendId` e tira os dias sincronizados que sumiram do
     /// servidor. `buscar` recebe `skip` e `limit`; injetável nos testes.
-    /// `dias/gastosSincronizadosNaLargada` só vem preenchido quando a rede já
+    /// `dias/candidatosGastosNaLargada` só vem preenchido quando a rede já
     /// tinha começado antes (leitura antecipada da abertura): a fotografia dos
     /// candidatos à limpeza precisa ser da largada da busca, não da hora em que
     /// ela pôde ser aplicada.
     func carregarDiasDoServidor(
         cicloId: Int,
         diasSincronizadosNaLargada: Set<Int>? = nil,
-        gastosSincronizadosNaLargada: Set<Int>? = nil,
+        candidatosGastosNaLargada: CandidatosDeGastos? = nil,
         buscar: @escaping @Sendable @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
     ) async {
         guard !Task.isCancelled else { return }
@@ -849,7 +849,7 @@ final class CiclosViewModel: ObservableObject {
         // Candidatos à remoção: dias já sincronizados ANTES da busca. Um dia
         // que o SyncActor enviar durante a busca não está aqui e não é apagado.
         let sincronizadosAntes = diasSincronizadosNaLargada ?? idsDeDiasSincronizados(de: ciclo)
-        let gastosSincronizadosAntes = gastosSincronizadosNaLargada ?? idsDeGastosSincronizados(de: ciclo)
+        let candidatosGastosAntes = candidatosGastosNaLargada ?? candidatosDeGastos(de: ciclo)
         let tarefa = Task {
             isLoadingDias = true
             var precisaSalvar = false
@@ -897,7 +897,8 @@ final class CiclosViewModel: ObservableObject {
                     removerSumidos(
                         de: ciclo,
                         dias: Candidatos(antes: sincronizadosAntes, noServidor: idsServidor),
-                        gastos: Candidatos(antes: gastosSincronizadosAntes, noServidor: idsGastosServidor)
+                        gastos: candidatosGastosAntes,
+                        idsGastosServidor: idsGastosServidor
                     )
                 }
             } catch {
@@ -927,14 +928,54 @@ final class CiclosViewModel: ObservableObject {
         })
     }
 
-    /// Gastos já sincronizados da viagem (por `backendId`), tirados antes da busca (T5).
-    private func idsDeGastosSincronizados(de ciclo: CicloSoftex) -> Set<Int> {
-        Set((ciclo.dias ?? []).flatMap(\.gastos).compactMap { gasto in
-            gasto.syncStatus == .synced && gasto.deletadoEm == nil ? gasto.backendId : nil
-        })
+    /// Fotografia dos gastos candidatos à limpeza na largada da busca.
+    nonisolated struct CandidatosDeGastos: Sendable {
+        /// `backendId`s dos gastos `.synced` ou `.failed` pelo 404 do PUT, sem exclusão local.
+        let antes: Set<Int>
+        /// Subconjunto que na largada estava `.failed` com `erroGastoNaoEncontrado`.
+        /// Ele só pode sair se continuar exatamente assim na hora da remoção.
+        let comFalhaDeNaoEncontrado: Set<Int>
+
+        static let vazio = CandidatosDeGastos(antes: [], comFalhaDeNaoEncontrado: [])
+
+        /// Candidato antes da busca e ausente da lista completa. Quem entrou na
+        /// fotografia pela falha do 404 do PUT só sai se continuar `.failed` com
+        /// o mesmo marcador na hora da remoção: se subiu ou foi editado de novo
+        /// no meio da busca, a fotografia da largada não autoriza apagar.
+        func sumiu(
+            _ backendId: Int?, status: SyncStatus, deletadoEm: Date?,
+            syncError: String?, noServidor: Set<Int>
+        ) -> Bool {
+            guard let backendId, antes.contains(backendId), !noServidor.contains(backendId) else { return false }
+            if comFalhaDeNaoEncontrado.contains(backendId) {
+                return status == .failed
+                    && syncError == PoliticaDeReenvio.erroGastoNaoEncontrado
+                    && deletadoEm == nil
+            }
+            return !CicloSoftex.temAlteracaoLocal(status, deletadoEm: deletadoEm)
+        }
     }
 
-    /// `backendId`s já sincronizados antes da busca e os que vieram na lista do servidor.
+    /// Gastos candidatos à limpeza da viagem, tirados antes da busca (T5): os
+    /// sincronizados e os que falharam pelo 404 do PUT — para estes, a lista
+    /// completa é a confirmação de que o servidor apagou o gasto.
+    private func candidatosDeGastos(de ciclo: CicloSoftex) -> CandidatosDeGastos {
+        var antes = Set<Int>()
+        var comFalha = Set<Int>()
+        for gasto in (ciclo.dias ?? []).flatMap(\.gastos) {
+            guard gasto.deletadoEm == nil, let backendId = gasto.backendId else { continue }
+            if gasto.syncStatus == .synced {
+                antes.insert(backendId)
+            } else if gasto.syncStatus == .failed,
+                      gasto.syncError == PoliticaDeReenvio.erroGastoNaoEncontrado {
+                antes.insert(backendId)
+                comFalha.insert(backendId)
+            }
+        }
+        return CandidatosDeGastos(antes: antes, comFalhaDeNaoEncontrado: comFalha)
+    }
+
+    /// `backendId`s candidatos antes da busca e os que vieram na lista do servidor.
     struct Candidatos {
         let antes: Set<Int>
         let noServidor: Set<Int>
@@ -952,12 +993,21 @@ final class CiclosViewModel: ObservableObject {
     ///   movido para outro dia não sai.
     /// - Dia: só sai se todos os gastos dele também sumiram (o delete em cascata
     ///   nunca leva um gasto que ainda existe ou que tem alteração local).
-    /// Nada com alteração local (`pending`/`failed`/`deletadoEm`) é apagado.
+    /// Nada com alteração local (`pending`/`failed`/`deletadoEm`) é apagado, com
+    /// uma exceção: o gasto `.failed` pelo 404 do PUT que já era candidato na
+    /// largada e continua com o mesmo marcador — a lista completa confirma que
+    /// o servidor o apagou.
     /// Tudo é decidido antes do primeiro delete; o chamador salva uma vez só.
-    private func removerSumidos(de ciclo: CicloSoftex, dias: Candidatos, gastos: Candidatos) {
+    private func removerSumidos(
+        de ciclo: CicloSoftex, dias: Candidatos,
+        gastos: CandidatosDeGastos, idsGastosServidor: Set<Int>
+    ) {
         let todosOsDias = ciclo.dias ?? []
         let gastosSumidos = todosOsDias.flatMap(\.gastos).filter {
-            gastos.sumiu($0.backendId, status: $0.syncStatus, deletadoEm: $0.deletadoEm)
+            gastos.sumiu(
+                $0.backendId, status: $0.syncStatus, deletadoEm: $0.deletadoEm,
+                syncError: $0.syncError, noServidor: idsGastosServidor
+            )
         }
         let idsGastosSumidos = Set(gastosSumidos.map(\.id))
         let diasSumidos = todosOsDias.filter { dia in
@@ -967,6 +1017,14 @@ final class CiclosViewModel: ObservableObject {
         guard !gastosSumidos.isEmpty || !diasSumidos.isEmpty else { return }
         let idsDiasSumidos = Set(diasSumidos.map(\.id))
         for gasto in gastosSumidos {
+            // Como o `descartarGasto` do `SyncActor`: a falha pelo 404 do PUT
+            // impedia o `gasto_total` do servidor de entrar; ao confirmar a
+            // ausência, o valor do gasto sai do total local uma vez.
+            if gasto.deletadoEm == nil,
+               gasto.syncStatus == .failed,
+               gasto.syncError == PoliticaDeReenvio.erroGastoNaoEncontrado {
+                ciclo.gasto_total -= gasto.valor
+            }
             // Os gastos de um dia que sai vão no delete em cascata dele.
             if let diaId = gasto.dia?.id, idsDiasSumidos.contains(diaId) { continue }
             modelContext?.delete(gasto)

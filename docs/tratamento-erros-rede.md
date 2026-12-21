@@ -108,7 +108,7 @@ Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFal
 | `401` | token vencido | Renovar uma vez e reenviar; se o refresh falha de vez, deslogar. Token de outra conta: `sessaoTrocada`, sem renovar nem deslogar | HOJE |
 | `403 subscription_required` | sem assinatura | Esperar (viagem nova); sem logout; sem descarte | HOJE |
 | Outro `403` | recusa de permissão | Falha | HOJE |
-| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** no POST de gasto/dia; **falha** no PUT do gasto (pode ser só o dia de destino que sumiu); exclusão já feita no DELETE | HOJE |
+| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** no POST de gasto/dia; **falha** com `erroGastoNaoEncontrado` no PUT do gasto (pode ser só o dia de destino que sumiu; a leitura completa da viagem confirma); exclusão já feita no DELETE | HOJE |
 | `404` sem `request_id` (`"-"`) | rota inexistente: servidor velho ou deploy quebrado, não prova que o item sumiu | Falha, nunca descartar | HOJE |
 | `409` | conflito (ex.: `email_in_use` no cadastro) | Falha hoje; **P4** | lacuna |
 | `413` / `415` | arquivo grande ou tipo não aceito (nota/foto) | Falha hoje; **P4** | lacuna |
@@ -200,7 +200,9 @@ Com um servidor falso que devolve o status configurado e uma hora controlada:
    outro pedido na mesma rodada, nem com `forcar`.
 5. `429 daily_ai_limit`: segue como falha.
 6. `404` com `request_id`: gasto/dia criados por POST descartados sem pedido extra; PUT de
-   gasto falha com backoff, sem descarte. `404` sem `request_id`: falha, item preservado.
+   gasto falha com backoff e `erroGastoNaoEncontrado`, sem descarte na hora; ausente da
+   leitura completa da viagem, sai do aparelho com o valor descontado do total. `404` sem
+   `request_id`: falha, item preservado.
 7. `403 subscription_required` na viagem nova: `pending`, sem tentativa, sem logout; dias e
    gastos esperam; `forcar` depois da compra sobe tudo.
 8. `5xx` e timeout: falha com backoff; reenviar o `POST` com o mesmo `client_id` não duplica.

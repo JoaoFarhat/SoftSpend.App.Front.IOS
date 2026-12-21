@@ -852,7 +852,9 @@ actor SyncActor: ModelActor {
                     descartarGasto(gastoUUID, etapa: "syncGastos-404")
                 } else {
                     registrarFalha("syncGastos: envio falhou", error)
-                    let erro = PoliticaDeReenvio.textoDaFalha(error)
+                    let erro = classe == .naoEncontrado && estavaNoServidor
+                        ? PoliticaDeReenvio.erroGastoNaoEncontrado
+                        : PoliticaDeReenvio.textoDaFalha(error)
                     gravarGasto(gastoUUID, etapa: "syncGastos-catch") { atual in
                         aplicar(.falha(erro), em: atual, agora: agora)
                     }

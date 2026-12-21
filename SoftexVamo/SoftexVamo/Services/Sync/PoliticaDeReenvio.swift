@@ -8,7 +8,8 @@
 //  (ver `docs/sync-em-partes.md` e `SoftSpendTests/PoliticaDeReenvioTests.swift`).
 //
 //  O motor (`SyncActor`) só decide QUAL desfecho vale em cada etapa (um 404 no
-//  POST do gasto descarta; no DELETE conta como feito) e chama `aplicar`.
+//  POST do gasto descarta; no PUT vira falha com `erroGastoNaoEncontrado`; no
+//  DELETE conta como feito) e chama `aplicar`.
 //
 
 import Foundation
@@ -77,6 +78,11 @@ nonisolated enum PoliticaDeReenvio {
     /// guardavam no aparelho. Hoje o item é descartado na hora; o texto só
     /// serve para achar e descartar os que ficaram de antes.
     static let erroApagadoEmOutroAparelho = "O dia ou a viagem foi apagado em outro aparelho"
+
+    /// `syncError` do 404 da API no PUT de um gasto que já tem `backendId`.
+    /// Como esse 404 também pode ser do dia de destino, o gasto não é descartado
+    /// na hora: a leitura completa da viagem confirma se ele sumiu do servidor.
+    static let erroGastoNaoEncontrado = "O gasto não foi encontrado no servidor"
 
     /// `syncError` da viagem nova recusada com `403 subscription_required`.
     static let erroAssinaturaNecessaria = "Assinatura necessária para enviar esta viagem"

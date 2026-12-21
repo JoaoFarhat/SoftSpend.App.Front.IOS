@@ -452,9 +452,10 @@ Testes em `SoftSpendTests/ApagarEmCascataTests.swift`.
 **Descarte por 404 (T4, decisão de 12/11)**: 404 no POST de `syncGastos`
 ou no POST de `syncDias` (o pai foi apagado em outro aparelho) descarta o
 item no aparelho, sem nenhuma requisição a mais. No PUT de `syncGastos` —
-gasto que já tem `backendId` — o 404 vira falha comum, com backoff: quando só
-o dia de destino foi apagado, o gasto continua no servidor no dia antigo; o
-refresh da viagem decide se ele ainda existe. Em todos os casos o descarte só
+gasto que já tem `backendId` — o 404 vira falha comum, com backoff e
+`syncError = PoliticaDeReenvio.erroGastoNaoEncontrado`: quando só o dia de
+destino foi apagado, o gasto continua no servidor no dia antigo; a leitura
+completa da viagem decide se ele ainda existe. Em todos os casos o descarte só
 vale para o 404 **vindo da API**: `PoliticaDeReenvio.classificar` exige
 `APIError.serverError` com status 404 **e `requestId != "-"`**. Os "não
 encontrado" da API saem pelo handler de `middlewares.py`
@@ -545,10 +546,16 @@ com `ArmazemDeChaveFalso`.
 
 **Exclusão vinda do servidor (T5)**: no `CiclosViewModel`, com a lista completa
 de dias (`listaCompleta`), `removerSumidos` apaga gasto `.synced` com `backendId`
-que não veio em nenhum dia da lista e dia ausente cujos gastos todos saíram. Com
-a lista de ciclos lida até a última página sem buraco (`LeituraDeCiclos`), sai o
-ciclo `.synced` ausente sem nenhuma alteração local na viagem. Candidatos são
-tirados antes da busca; nada `pending`/`failed`/`deletadoEm` sai. Testes em
+que não veio em nenhum dia da lista e dia ausente cujos gastos todos saíram. O
+gasto que já era candidato na largada por estar `.failed` com
+`PoliticaDeReenvio.erroGastoNaoEncontrado` também sai quando não veio na lista —
+mas só se continuar `.failed` com o mesmo marcador na hora da remoção; o valor
+dele sai do `gasto_total`, como no `descartarGasto`. Se a retentativa subir ou
+o usuário editar o gasto durante a busca, ele fica. Com a lista de ciclos lida
+até a última página sem buraco (`LeituraDeCiclos`), sai o ciclo `.synced`
+ausente sem nenhuma alteração local na viagem. Candidatos são tirados antes da
+busca; nada `pending`/`failed`/`deletadoEm` sai, com a única exceção desse 404
+do PUT confirmado pela lista completa. Testes em
 `SoftSpendTests/ExclusaoNoServidorTests.swift`.
 
 **Total da viagem**: a regra de alteração local mora em `CicloSoftex`
