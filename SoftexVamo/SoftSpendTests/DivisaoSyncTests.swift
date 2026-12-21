@@ -154,7 +154,7 @@ struct DivisaoSyncTests {
     func lerDoServidor(_ local: Local, divisao: CampoDaResposta<JSONLivre>? = nil,
                        participantes: CampoDaResposta<JSONLivre>? = nil) async throws {
         try await refreshDias(local, servidor: diasDoServidor(divisao: divisao))
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: participantes))
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: participantes))
         try local.ctx.save()
     }
 
@@ -196,7 +196,7 @@ struct DivisaoSyncTests {
         // A leitura do servidor devolve o mesmo, e nada muda no aparelho.
         var local = try lerLocal()
         try await refreshDias(local, servidor: diasDoServidor())
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor())
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor())
         try local.ctx.save()
 
         local = try lerLocal()
@@ -493,7 +493,7 @@ struct DivisaoSyncTests {
         try local.ctx.save()
 
         try await refreshDias(local, servidor: servidor)
-        viewModel(local).salvarOuAtualizarCicloLocal(cicloServidor)
+        try viewModel(local).salvarOuAtualizarCicloLocal(cicloServidor)
         try local.ctx.save()
 
         local = try lerLocal()
@@ -512,7 +512,7 @@ struct DivisaoSyncTests {
 
         let novoGrupo = Self.grupo + [Participante(id: "caio", nome: "Caio")]
         try await refreshDias(local, servidor: diasDoServidor(divisao: valor(Self.igual)))
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: valor(novoGrupo)))
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: valor(novoGrupo)))
         try local.ctx.save()
 
         local = try lerLocal()
@@ -596,18 +596,18 @@ struct DivisaoSyncTests {
         var local = try lerLocal()
         let novoGrupo = [Participante(id: "caio", nome: "Caio")]
 
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: .ausente))
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: .ausente))
         try local.ctx.save()
         local = try lerLocal()
         #expect(local.ciclo.participantes == Self.grupo)
         #expect(local.ciclo.syncStatus == .synced)
 
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: valor(novoGrupo)))
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: valor(novoGrupo)))
         try local.ctx.save()
         local = try lerLocal()
         #expect(local.ciclo.participantes == novoGrupo)
 
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: .nulo))
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: .nulo))
         try local.ctx.save()
         local = try lerLocal()
         #expect(local.ciclo.participantesJSON == nil)
@@ -664,7 +664,7 @@ struct DivisaoSyncTests {
         ]
         for (divisao, participantes) in respostas {
             try await refreshDias(local, servidor: diasDoServidor(divisao: divisao))
-            viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: participantes))
+            try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(participantes: participantes))
             try local.ctx.save()
 
             local = try lerLocal()

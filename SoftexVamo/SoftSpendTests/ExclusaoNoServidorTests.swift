@@ -238,7 +238,7 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: mantido)
         vm.iniciarLeituraDeCiclos()
-        let removidos = vm.registrarPaginaDeCiclos([cicloDoServidor(2)], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([cicloDoServidor(2)], antesDe: nil, limit: 5)
 
         #expect(removidos == [idApagado])
         #expect(try idsDeCiclos() == [mantido.id])
@@ -263,7 +263,7 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: pendente)
         vm.iniciarLeituraDeCiclos()
-        let removidos = vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
 
         #expect(removidos.isEmpty)
         #expect(try idsDeCiclos() == todos)
@@ -277,13 +277,13 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: antigo)
         vm.iniciarLeituraDeCiclos()
-        let primeira = vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5)
+        let primeira = try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5)
         #expect(primeira.isEmpty)
         #expect(try idsDeCiclos().contains(antigo.id))
 
         // A próxima página teria `antes_de` = 10 (menor id da 1ª): a que chega
         // com outro `antes_de` não bate com a leitura em curso e não serve.
-        let ultima = vm.registrarPaginaDeCiclos([cicloDoServidor(5)], antesDe: 15, limit: 5)
+        let ultima = try vm.registrarPaginaDeCiclos([cicloDoServidor(5)], antesDe: 15, limit: 5)
         #expect(ultima.isEmpty)
         #expect(try idsDeCiclos().contains(antigo.id))
         #expect(vm.leituraDeCiclos == nil)
@@ -295,7 +295,7 @@ struct ExclusaoNoServidorTests {
         try ctx.save()
 
         let vm = viewModel(aberto: antigo)
-        let removidos = vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
 
         #expect(removidos.isEmpty)
         #expect(try idsDeCiclos().contains(antigo.id))
@@ -310,9 +310,9 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: naSegundaPagina)
         vm.iniciarLeituraDeCiclos()
-        #expect(vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
+        #expect(try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
         // `antes_de` = 10: o menor `backendId` da página anterior.
-        let removidos = vm.registrarPaginaDeCiclos([cicloDoServidor(8)], antesDe: 10, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([cicloDoServidor(8)], antesDe: 10, limit: 5)
 
         #expect(removidos == [idApagado])
         let ids = try idsDeCiclos()
@@ -333,19 +333,19 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: daPrimeiraPagina)
         vm.iniciarLeituraDeCiclos()
-        #expect(vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
+        #expect(try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
 
         // `antes_de` errado (o certo seria 10, o menor id da página 1): a
         // leitura em curso não vale mais e o ciclo ausente continua aqui.
-        #expect(vm.registrarPaginaDeCiclos([cicloDoServidor(6)], antesDe: 9, limit: 5).isEmpty)
+        #expect(try vm.registrarPaginaDeCiclos([cicloDoServidor(6)], antesDe: 9, limit: 5).isEmpty)
         #expect(vm.leituraDeCiclos == nil)
         #expect(try idsDeCiclos().contains(apagado.id))
 
         // Leitura refeita do zero: 5 viagens na página 1 e a página 2 com o
         // `antes_de` certo e menos de 5 — é a última e só a sumida sai.
         vm.iniciarLeituraDeCiclos()
-        #expect(vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
-        let removidos = vm.registrarPaginaDeCiclos(
+        #expect(try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
+        let removidos = try vm.registrarPaginaDeCiclos(
             [cicloDoServidor(6), cicloDoServidor(7)], antesDe: 10, limit: 5
         )
 
@@ -365,7 +365,7 @@ struct ExclusaoNoServidorTests {
         vm.iniciarLeituraDeCiclos()
         novo.backendId = 99
         novo.syncStatus = .synced
-        let removidos = vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
 
         #expect(removidos.isEmpty)
         #expect(try idsDeCiclos().contains(novo.id))

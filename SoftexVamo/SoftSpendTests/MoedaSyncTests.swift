@@ -161,7 +161,7 @@ struct MoedaSyncTests {
         // A leitura do servidor devolve o mesmo, e nada muda no aparelho.
         var local = try lerLocal()
         try await refreshDias(local, servidor: diasDoServidor())
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor())
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor())
         try local.ctx.save()
 
         local = try lerLocal()
@@ -369,7 +369,7 @@ struct MoedaSyncTests {
         try local.ctx.save()
 
         try await refreshDias(local, servidor: servidor)
-        viewModel(local).salvarOuAtualizarCicloLocal(cicloServidor)
+        try viewModel(local).salvarOuAtualizarCicloLocal(cicloServidor)
         try local.ctx.save()
 
         local = try lerLocal()
@@ -386,7 +386,7 @@ struct MoedaSyncTests {
         var local = try lerLocal()
 
         try await refreshDias(local, servidor: diasDoServidor(cotacao: dec("5.7")))
-        viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(moeda: "USD"))
+        try viewModel(local).salvarOuAtualizarCicloLocal(try cicloDoServidor(moeda: "USD"))
         try local.ctx.save()
 
         local = try lerLocal()
