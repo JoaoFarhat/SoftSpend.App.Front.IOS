@@ -267,7 +267,7 @@ struct SessaoTrocadaRedeTests {
 
     // MARK: - (iii) renovação de A volta depois de B entrar
 
-    @Test func renovacaoDeAQueVoltaDepoisDeBEntrarNaoGrava() async {
+    @Test func renovacaoDeAQueVoltaDepoisDeBEntrarNaoGrava() async throws {
         let cofre = CofreQueTroca(accessToken: accessA1, refreshToken: "refresh-A1")
         let deslogar = ContadorDeslogar()
         URLProtocolSessaoTrocada.rotear { pedido in
@@ -290,6 +290,18 @@ struct SessaoTrocadaRedeTests {
         // O pedido de A não sai de novo (nem com o token de A, nem com o de B).
         #expect(URLProtocolSessaoTrocada.pedidos(para: "/api/features").count == 1)
         #expect(deslogar.chamadas == 0)
+
+        // O par de A que voltou é descartado e o refresh dele revogado no
+        // servidor (`POST /auth/logout` em segundo plano): A já saiu e B é
+        // outra conta. Espera a revogação para ela não cair no teste seguinte.
+        let revogou = await esperarCondicao {
+            !URLProtocolSessaoTrocada.pedidos(para: "/auth/logout").isEmpty
+        }
+        try #require(revogou)
+        let revogacoes = URLProtocolSessaoTrocada.pedidos(para: "/auth/logout")
+        #expect(revogacoes.count == 1)
+        #expect(revogacoes.first.map(corpoDoPedidoGravado)?.contains("refresh-A2") == true)
+        #expect(cofre.refreshToken == "refresh-B1")
     }
 
     // MARK: - (iv) renovação de A falha depois de B entrar

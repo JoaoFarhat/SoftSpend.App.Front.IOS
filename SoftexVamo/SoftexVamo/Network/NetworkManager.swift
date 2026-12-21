@@ -287,6 +287,15 @@ private actor TokenRefresher {
     /// A renovação em voo e o refresh token que ela enviou.
     private var emVoo: (refreshToken: String, task: Task<AuthResponse, Error>)?
 
+    /// A última renovação que deu certo: o refresh token enviado e a
+    /// resposta. Um pedido que leu o par logo antes dessa renovação gravar
+    /// (com o refresh já trocado) e chega aqui depois de ela sair de
+    /// `emVoo` recebe a mesma resposta — senão renovaria de novo com um
+    /// refresh trocado e cairia num `.sessaoTrocada` falso, na mesma conta.
+    /// Só vale enquanto o cofre ainda tem o refresh dessa resposta (depois
+    /// de um logout ou de outra renovação, não serve mais).
+    private var ultima: (refreshEnviado: String, resposta: AuthResponse)?
+
     /// `manager` é o `NetworkManager` dono do refresher — injetado na chamada
     /// (e não no `init`) porque o refresher é criado junto com o manager,
     /// quando ainda não existe `self` para passar. Antes o refresh ia sempre
@@ -315,6 +324,11 @@ private actor TokenRefresher {
             return try await emVoo.task.value
         }
 
+        if let ultima, ultima.refreshEnviado == refreshToken,
+           manager.buscarRefreshToken() == .achou(ultima.resposta.refreshToken) {
+            return ultima.resposta
+        }
+
         // Todas as tentativas reenviam este mesmo token.
         let task = Task {
             let response: AuthResponse
@@ -332,14 +346,21 @@ private actor TokenRefresher {
                 try conferirMesmaSessao(manager.buscarRefreshToken(), refreshToken: refreshToken)
                 throw error
             }
+            // Costura de teste (no app, não faz nada): o ponto entre a
+            // chegada da resposta e a gravação, onde um "Sair" pode cair.
+            await manager.antesDeGravarParRenovado()
             // Só grava se o cofre ainda é da sessão que renovou: senão os
             // tokens de A iriam por cima dos de B (ou de volta depois do
             // logout de A). Trancado agora, também não daria para gravar.
-            try conferirMesmaSessao(manager.buscarRefreshToken(), refreshToken: refreshToken)
-            manager.gravarParRenovado(ParDeTokensPendente(
-                refreshToken: response.refreshToken,
-                accessToken: response.accessToken
-            ))
+            // A conferência e a gravação são uma região só sob a trava do
+            // par: o `encerrarTokens` do logout não cabe entre as duas.
+            try manager.gravarParRenovado(
+                ParDeTokensPendente(
+                    refreshToken: response.refreshToken,
+                    accessToken: response.accessToken
+                ),
+                seSessaoFor: refreshToken
+            )
             // O servidor aceitou o refresh token: a conta existe
             // (docs/exclusao-de-conta.md — os refresh tokens saem junto com
             // a conta, então esta é a prova que um 2xx comum não dá).
@@ -352,6 +373,7 @@ private actor TokenRefresher {
         do {
             let response = try await task.value
             emVoo = nil
+            ultima = (refreshToken, response)
             return response
         } catch {
             emVoo = nil
@@ -424,12 +446,26 @@ final class NetworkManager: Sendable {
     /// trocado ia sabotar a sessão.
     private nonisolated let parPendente = OSAllocatedUnfairLock<ParDeTokensPendente?>(initialState: nil)
 
-    /// Serializa as gravações de par no Keychain — a do par renovado
-    /// (`gravarParRenovado`) e a retentativa do pendente
-    /// (`tentarGravarParPendente`). Sem ela, uma retentativa que leu o
-    /// pendente velho podia gravá-lo depois do par novo. `NSLock` e não a
-    /// trava do `parPendente`: fica segura durante a chamada ao Keychain.
+    /// Serializa tudo o que lê ou mexe no PAR de tokens de uma vez: a
+    /// conferência + gravação do par renovado (`gravarParRenovado`), a
+    /// retentativa do pendente (`tentarGravarParPendente`), a saída da conta
+    /// (`encerrarTokens`) e a leitura do par no 401 (`lerParDaSessao`). Sem
+    /// ela, uma retentativa que leu o pendente velho podia gravá-lo depois
+    /// do par novo, uma renovação conferida antes do "Sair" gravava o par
+    /// depois dele, e o 401 podia ler o access velho com o refresh novo.
+    /// `NSLock` e não a trava do `parPendente`: fica segura durante a
+    /// chamada ao Keychain. Não é recursiva: nada sob ela chama outra função
+    /// que a pegue.
     private nonisolated let gravacaoDoPar = NSLock()
+
+    /// Revoga no servidor o refresh de um par renovado que foi descartado
+    /// porque a sessão acabou no meio. `nil` (o app): `POST /auth/logout`
+    /// em segundo plano, o mesmo caminho da revogação do logout.
+    private nonisolated let revogarRefreshDescartado: (@Sendable (String) -> Void)?
+
+    /// Costura de teste entre a chegada da resposta do `/auth/refresh` e a
+    /// gravação do par. No app não faz nada.
+    private nonisolated let costuraAntesDeGravarPar: @Sendable () async -> Void
 
     /// Logout local por `.ilegivel` já disparado: vários pedidos em voo não
     /// deslogam várias vezes (§2.2). Zera numa leitura `.achou` — o login
@@ -467,8 +503,12 @@ final class NetworkManager: Sendable {
         },
         aoRecusarSessao: (@Sendable () -> Void)? = nil,
         aoRenovarSessao: (@Sendable (String, Int64) -> Void)? = nil,
-        relogio: @escaping @Sendable () -> Int64 = { RelogioMonotonico.agoraMs() }
+        relogio: @escaping @Sendable () -> Int64 = { RelogioMonotonico.agoraMs() },
+        revogarRefreshDescartado: (@Sendable (String) -> Void)? = nil,
+        antesDeGravarParRenovado: @escaping @Sendable () async -> Void = {}
     ) {
+        self.revogarRefreshDescartado = revogarRefreshDescartado
+        self.costuraAntesDeGravarPar = antesDeGravarParRenovado
         self.session = session
         self.uploadSession = uploadSession
         self.tokens = tokens
@@ -522,30 +562,134 @@ final class NetworkManager: Sendable {
     ///   e a renovação dá certo do mesmo jeito, sem erro e sem logout
     ///   (regra 2). O log leva o `status` — token nunca vai para log.
     ///
-    /// Roda sob `gravacaoDoPar`, a mesma trava do `tentarGravarParPendente`:
-    /// uma retentativa que já tinha lido o pendente velho não o grava depois
-    /// deste par.
-    nonisolated func gravarParRenovado(_ par: ParDeTokensPendente) {
+    /// Conferência e gravação são UMA região sob `gravacaoDoPar` — a mesma
+    /// trava do `tentarGravarParPendente` e do `encerrarTokens`:
+    ///
+    /// - uma retentativa que já tinha lido o pendente velho não o grava
+    ///   depois deste par;
+    /// - um "Sair" não cabe entre a conferência e a gravação: ou a saída
+    ///   vem antes (a conferência falha e nada é gravado) ou depois (ela
+    ///   apaga este par e devolve o refresh dele para o logout revogar).
+    ///
+    /// `refreshEnviado` é o refresh token que a renovação mandou. Se o cofre
+    /// já não o tem, lança como o `conferirMesmaSessao` (`.sessaoTrocada`,
+    /// `.chaveIndisponivel`, `.loginIlegivel`) sem gravar nada. No
+    /// `.sessaoTrocada` o par novo é descartado e o refresh dele revogado no
+    /// servidor (`deveRevogarParDescartado`) — senão valeria 7 dias lá sem
+    /// ninguém no aparelho para usá-lo.
+    nonisolated func gravarParRenovado(_ par: ParDeTokensPendente, seSessaoFor refreshEnviado: String) throws {
+        try gravacaoDoPar.withLock {
+            do {
+                try conferirMesmaSessao(buscarRefreshToken(), refreshToken: refreshEnviado)
+            } catch APIError.sessaoTrocada {
+                if deveRevogarParDescartado(par) {
+                    logger.info("Par renovado descartado: a sessão acabou durante a renovação; revogando no servidor")
+                    revogarNoServidor(par.refreshToken)
+                } else {
+                    logger.info("Par renovado descartado: outra renovação da mesma conta já gravou")
+                }
+                throw APIError.sessaoTrocada
+            }
+            gravarParSemTrava(par)
+        }
+    }
+
+    /// Revogar o refresh do par descartado? Só se ele não é a sessão viva:
+    ///
+    /// - o cofre tem este mesmo refresh: não há o que descartar;
+    /// - o cofre tem um access da MESMA conta (`sub` do JWT): foi outra
+    ///   renovação ou uma réplica dentro da janela do servidor
+    ///   (docs/refresh-token-janela-tolerancia.md), que emite o par na mesma
+    ///   sessão — revogá-lo derrubaria a sessão que está em uso. Fica sem
+    ///   revogar (ele expira sozinho).
+    ///
+    /// Cofre vazio (logout), outra conta ou `sub` ilegível: revoga.
+    /// Chamado já sob `gravacaoDoPar`.
+    nonisolated private func deveRevogarParDescartado(_ par: ParDeTokensPendente) -> Bool {
+        if case .achou(let atual) = buscarRefreshToken(), atual == par.refreshToken {
+            return false
+        }
+        if case .achou(let accessAtual) = buscarAccessToken(),
+           let subAtual = subDoJWT(accessAtual),
+           subAtual == subDoJWT(par.accessToken) {
+            return false
+        }
+        return true
+    }
+
+    /// `POST /auth/logout` com o refresh, em segundo plano e sem esperar a
+    /// resposta — o mesmo caminho da revogação do logout. O token não vai
+    /// para log.
+    nonisolated private func revogarNoServidor(_ refreshToken: String) {
+        if let revogarRefreshDescartado {
+            revogarRefreshDescartado(refreshToken)
+            return
+        }
+        Task.detached { [self] in
+            try? await logout(refreshToken: refreshToken)
+        }
+    }
+
+    /// A costura de teste do `TokenRefresher` (no app, não faz nada).
+    nonisolated func antesDeGravarParRenovado() async {
+        await costuraAntesDeGravarPar()
+    }
+
+    /// Grava o par renovado já conferido. Só chamado sob `gravacaoDoPar`.
+    nonisolated private func gravarParSemTrava(_ par: ParDeTokensPendente) {
+        let gravacaoRefresh = tokens.gravarRefreshToken(par.refreshToken)
+        var gravacaoAccess: ResultadoGravacaoToken = .gravou
+        if gravacaoRefresh == .gravou {
+            gravacaoAccess = tokens.gravarAccessToken(par.accessToken)
+        }
+        if gravacaoRefresh == .gravou && gravacaoAccess == .gravou {
+            parPendente.withLock { $0 = nil }
+            return
+        }
+        let status: OSStatus
+        if case .recusou(let s) = gravacaoRefresh {
+            status = s
+        } else if case .recusou(let s) = gravacaoAccess {
+            status = s
+        } else {
+            status = errSecSuccess
+        }
+        parPendente.withLock { $0 = par }
+        logger.warning("Par de tokens renovado ficou só em memória: status \(status, privacy: .public)")
+    }
+
+    /// A saída da conta (toda saída de sessão do `AuthService`: sair, troca
+    /// de conta, login ilegível, sessão recusada e exclusão de conta). Sob
+    /// `gravacaoDoPar`, numa região só:
+    ///
+    /// 1. lê o refresh token atual (pendente primeiro, §1.1) — é o que o
+    ///    logout revoga no servidor; lido aqui dentro, uma renovação que
+    ///    grava logo antes entrega o refresh NOVO, nunca o antigo já
+    ///    trocado (revogá-lo contaria como reuso);
+    /// 2. descarta o par pendente;
+    /// 3. apaga access e refresh do cofre.
+    ///
+    /// Uma renovação em voo que chegar depois não grava nada: a conferência
+    /// dela acha o cofre vazio, descarta o par e o revoga. Uma retentativa
+    /// do pendente que esperava a trava não acha mais o pendente.
+    /// Devolve o refresh lido (`nil` se não havia um legível).
+    @discardableResult
+    nonisolated func encerrarTokens() -> String? {
         gravacaoDoPar.withLock {
-            let gravacaoRefresh = tokens.gravarRefreshToken(par.refreshToken)
-            var gravacaoAccess: ResultadoGravacaoToken = .gravou
-            if gravacaoRefresh == .gravou {
-                gravacaoAccess = tokens.gravarAccessToken(par.accessToken)
-            }
-            if gravacaoRefresh == .gravou && gravacaoAccess == .gravou {
-                parPendente.withLock { $0 = nil }
-                return
-            }
-            let status: OSStatus
-            if case .recusou(let s) = gravacaoRefresh {
-                status = s
-            } else if case .recusou(let s) = gravacaoAccess {
-                status = s
-            } else {
-                status = errSecSuccess
-            }
-            parPendente.withLock { $0 = par }
-            logger.warning("Par de tokens renovado ficou só em memória: status \(status, privacy: .public)")
+            let refreshToken = buscarRefreshToken().token
+            parPendente.withLock { $0 = nil }
+            tokens.apagarTokens()
+            return refreshToken
+        }
+    }
+
+    /// Access e refresh lidos juntos sob `gravacaoDoPar` (o 401 do
+    /// `execute`): uma renovação gravando no meio (refresh antes do access)
+    /// não entrega o access velho com o refresh novo — o pedido renovaria
+    /// com o refresh trocado e cairia num `.sessaoTrocada` falso.
+    nonisolated private func lerParDaSessao() -> (access: ResultadoLeituraToken, refresh: ResultadoLeituraToken) {
+        gravacaoDoPar.withLock {
+            (buscarAccessToken(), buscarRefreshToken())
         }
     }
 
@@ -570,11 +714,12 @@ final class NetworkManager: Sendable {
         }
     }
 
-    /// Descarta o par pendente: logout, troca de conta e `deleteAccount` —
-    /// ninguém pode seguir usando tokens da sessão anterior (§1.1, regra 5).
-    /// O `AuthService` chama junto com o `deleteAllTokens`.
+    /// Descarta só o par pendente, sob a mesma trava. A saída da conta usa o
+    /// `encerrarTokens`, que também apaga o cofre (§1.1, regra 5).
     nonisolated func descartarParDeTokensPendente() {
-        parPendente.withLock { $0 = nil }
+        gravacaoDoPar.withLock {
+            parPendente.withLock { $0 = nil }
+        }
     }
 
     /// Chamado pelo `TokenRefresher` quando o servidor aceitou o refresh.
@@ -703,10 +848,10 @@ final class NetworkManager: Sendable {
                 throw APIError.authentication
             }
 
-            // Lidos juntos, sem `await` no meio: o refresh token entregue ao
-            // refresher é da mesma sessão do access token comparado.
-            let buscaAccess = buscarAccessToken()
-            let buscaRefresh = buscarRefreshToken()
+            // Lidos juntos, sem `await` no meio e sob a trava do par: o
+            // refresh token entregue ao refresher é da mesma sessão do
+            // access token comparado, mesmo com uma renovação gravando agora.
+            let (buscaAccess, buscaRefresh) = lerParDaSessao()
             // iPhone trancado (ex.: a tela apagou no meio de um envio longo):
             // sem o refresh token não dá para renovar, mas ele continua no
             // Keychain. Não chama o `/auth/refresh` e não desloga — antes o

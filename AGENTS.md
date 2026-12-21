@@ -290,6 +290,33 @@ uma conta nunca é reenviado com o login de outra nem derruba o login dela.
 - Testes em `SoftSpendTests/SessaoTrocadaRedeTests.swift` (JWTs falsos com
   `sub` "A"/"B", `URLProtocol` e cofre próprios do arquivo).
 
+**Sair no meio da renovação** (mesma tarefa no Android): tudo o que lê ou
+mexe no par de tokens passa pela trava `gravacaoDoPar` do `NetworkManager`.
+
+- A conferência da sessão e a gravação do par renovado são uma região só
+  (`gravarParRenovado(_:seSessaoFor:)`): um "Sair" entre as duas não existe
+  mais. O `tentarGravarParPendente` relê o pendente dentro da mesma trava.
+- `NetworkManager.encerrarTokens()` lê o refresh atual (pendente primeiro),
+  descarta o pendente e apaga access e refresh do cofre sob a trava, e
+  devolve o refresh para a revogação. É a costura `encerrarTokens` do
+  `AuthService`, usada em toda saída de sessão (substitui
+  `lerRefreshTokenParaRevogar` + `descartarTokensEmMemoria` +
+  `apagarTokensDoKeychain`, que ficou só no fail-closed da entrada).
+- Se, dentro da região, o cofre não tem mais o refresh enviado
+  (`.sessaoTrocada`), o par novo é descartado e o refresh dele revogado no
+  servidor (`POST /auth/logout` em segundo plano; injetável por
+  `revogarRefreshDescartado`). Exceção: cofre com access da **mesma** conta
+  (`sub`) — outra renovação ou réplica da janela do servidor na mesma
+  sessão; revogar derrubaria a sessão em uso. Token nunca vai para log.
+- O 401 lê access e refresh juntos sob a trava (`lerParDaSessao`): nunca o
+  access velho com o refresh novo. O `TokenRefresher` guarda a última
+  renovação (`ultima`): pedido que leu o par logo antes da gravação recebe a
+  mesma resposta (só se o cofre ainda tem o refresh dela), sem renovar de
+  novo com o refresh trocado.
+- Costura de teste `antesDeGravarParRenovado` (no `init`), entre a chegada
+  da resposta e a gravação. Testes em
+  `SoftSpendTests/LogoutDuranteRenovacaoTests.swift`.
+
 Cada stage só processa itens cujo pai já tem `backendId`. Itens órfãos aguardam
 na fila (`continue`) para a próxima passada.
 

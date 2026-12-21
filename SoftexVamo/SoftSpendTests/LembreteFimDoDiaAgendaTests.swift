@@ -334,9 +334,7 @@ struct LembreteFimDoDiaAgendaTests {
         auth.apagarResumoDoWidget = {}
         auth.desligarBloqueio = {}
         auth.encerrarSync = {}
-        auth.descartarTokensEmMemoria = {}
-        auth.apagarTokensDoKeychain = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
+        auth.encerrarTokens = { nil }
         auth.deletarContaNoServidor = {}
         auth.apagarDadosLocais = { _ in }
 
