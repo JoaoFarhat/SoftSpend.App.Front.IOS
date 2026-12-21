@@ -25,9 +25,9 @@ do actor, não da execução).
 | `Services/Sync/LimpezaDeDadosMortos.swift` | — | apagados há mais de 7 dias |
 
 O motor só decide qual desfecho vale em cada etapa (404 no POST do gasto descarta;
-no DELETE conta como feito; 403 sem assinatura só no POST da viagem) e chama
-`PoliticaDeReenvio.aplicar`. Nenhuma regra de espera ou de contagem de tentativa
-fica no motor.
+no PUT do gasto vira falha comum; no DELETE conta como feito; 403 sem assinatura
+só no POST da viagem) e chama `PoliticaDeReenvio.aplicar`. Nenhuma regra de
+espera ou de contagem de tentativa fica no motor.
 
 ## 3. Tabela de casos da política
 
