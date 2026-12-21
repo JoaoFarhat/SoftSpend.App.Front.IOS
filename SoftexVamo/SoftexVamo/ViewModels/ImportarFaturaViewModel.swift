@@ -97,8 +97,8 @@ nonisolated enum ArquivoFatura {
             }
             dados = lidos
         }
-        let tipo = try validar(dados: dados, nomeArquivo: nome)
-        return (dados, tipo, nome)
+        let tipoValidado = try validar(dados: dados, nomeArquivo: nome)
+        return (dados, tipoValidado, nome)
     }
 }
 
