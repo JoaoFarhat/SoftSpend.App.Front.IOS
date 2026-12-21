@@ -80,9 +80,25 @@ nonisolated enum ArquivoFatura {
     static func abrir(_ url: URL) throws -> (dados: Data, tipo: Tipo, nome: String) {
         let acessou = url.startAccessingSecurityScopedResource()
         defer { if acessou { url.stopAccessingSecurityScopedResource() } }
-        guard let dados = try? Data(contentsOf: url) else { throw Erro.ilegivel }
-        let tipo = try validar(dados: dados, nomeArquivo: url.lastPathComponent)
-        return (dados, tipo, url.lastPathComponent)
+        let nome = url.lastPathComponent
+        let dados: Data
+        if let (_, limite) = tipo(eLimite: nome) {
+            switch ArquivoEscolhido.lerRespeitandoTeto(url, limite: limite) {
+            case .dados(let lidos):
+                dados = lidos
+            case .acimaDoLimite:
+                throw Erro.muitoGrande(limiteMB: limite / (1024 * 1024))
+            case .ilegivel:
+                throw Erro.ilegivel
+            }
+        } else {
+            guard let lidos = ArquivoEscolhido.lerLimitado(url, limite: 0) else {
+                throw Erro.ilegivel
+            }
+            dados = lidos
+        }
+        let tipo = try validar(dados: dados, nomeArquivo: nome)
+        return (dados, tipo, nome)
     }
 }
 
