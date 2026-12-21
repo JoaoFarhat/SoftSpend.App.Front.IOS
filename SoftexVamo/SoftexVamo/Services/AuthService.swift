@@ -435,9 +435,13 @@ final class AuthService: ObservableObject {
 
         if let userIdQueSai,
            limpezasPendentes.estado(de: userIdQueSai) == .aguardandoServidor {
-            if sessaoRecusada {
+            if sessaoRecusada,
+               limpezasPendentes.aguardandoServidorDentroDaValidade(userIdQueSai) {
                 limpezasPendentes.marcarConfirmada(userIdQueSai)
             } else {
+                // Marcador velho não prova a exclusão: o DELETE pode ter
+                // falhado por rede e a conta seguir viva. Tirá-lo é a mesma
+                // proteção do logout comum — nada é apagado.
                 limpezasPendentes.remover(userIdQueSai)
             }
         }
