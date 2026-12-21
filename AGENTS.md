@@ -199,7 +199,9 @@ tabela de `PoliticaDeReenvioTests` e no Android), nunca no motor.
 época, cancela a tarefa, apaga pedidos guardados e zera a faixa. Pedido na
 mesma sessão vira volta a mais da tarefa (T9); sessão nova espera a antiga
 terminar. O motor tem fila própria (`entrarNaFila`): nunca dois `sync` ao
-mesmo tempo. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
+mesmo tempo. A entrada do motor é uma só, `sync(agora:sessao:forcar:)`;
+quem o chama direto num teste abre a sessão com
+`ControleDeSessao().abrir(userId:)`. Testes em `SoftSpendTests/SessaoDoSyncTests.swift`.
 
 O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 `pendentesRestantes` na UI. O trabalho pesado roda no `SyncActor`, um
@@ -208,7 +210,7 @@ O `SyncManager` é `@MainActor` apenas para publicar `isSyncing` e
 ```
 SyncManager (@MainActor, ObservableObject)
   └─ configure(container:) → SyncActor (@ModelActor, background)
-       └─ sync(agora:) → até 5 passadas
+       └─ sync(agora:sessao:) → até 5 passadas
             ├─ syncCiclos    (cria/edita ciclos)
             ├─ syncDias      (cria dias em lote por viagem, reconcilia saldo)
             ├─ syncGastos    (cria/edita gastos, respeita dependência dia)
@@ -461,8 +463,9 @@ apagar no `syncDeletions`. `descartarGasto`/
 `descartarDia` releem por `id` num contexto novo (via `gravar`): o gasto sai
 do `dia.ciclo.gasto_total` e é apagado; o dia tira do total os gastos vivos
 dele (`deletadoEm == nil`) e é apagado (a cascata leva os gastos). Versões
-anteriores guardavam esses itens com `syncError = SyncActor.erroApagadoEmOutroAparelho`;
-o começo de `sync(agora:)` os descarta do mesmo jeito
+anteriores guardavam esses itens com
+`syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho`;
+o começo de `sync(agora:sessao:)` os descarta do mesmo jeito
 (`descartarAntigosApagadosEmOutroAparelho`, gastos antes dos dias). A
 constante existe só para isso (e para `EstadoEnvio`/`podeTerSidoCriadoNoServidor`
 tratarem esses itens antigos até o descarte). Testes em
@@ -480,8 +483,9 @@ o `DELETE`. Nunca enviado: nenhuma requisição. Testes em
 `error == "subscription_required"` no `POST` de ciclo (`APIError.assinaturaNecessaria`,
 lido no erro tipado) chama `marcarAguardandoAssinatura`: `.pending`,
 `tentativas` inalterado, `proximaTentativaEm = nil`,
-`syncError = SyncActor.erroAssinaturaNecessaria`, sem `mudouDuranteEnvio`, sem
-descarte e sem logout (`deveRenovarToken` só aceita `401`). A viagem não é
+`syncError = PoliticaDeReenvio.erroAssinaturaNecessaria`,
+sem `mudouDuranteEnvio`, sem descarte e sem logout (`deveRenovarToken` só
+aceita `401`). A viagem não é
 reenviada nas outras passadas do mesmo `sync` (`aguardandoAssinaturaNesteSync`);
 dias e gastos esperam o `backendId` e sobem juntos no `sync(forcar: true)` da
 compra. Outro `403` segue para `marcarFalha`. Com o servidor corrigido (AS2), o
@@ -497,7 +501,7 @@ predicado. Chama `marcarFalha` em falha (backoff) e `marcarSucesso` apenas se
 guardada contam como pendente, abra ela ou não; olhar o campo cifrado basta). `syncGastos` também só marca `.synced` se não
 há comprovante pendente — o gasto permanece `.pending` até o comprovante ser
 processado. Nota guardada que a chave atual não abre (`sincronizarComprovante`,
-ramo sem bytes legíveis): `syncError = SyncActor.erroNotaNaoAbre` +
+ramo sem bytes legíveis): `syncError = PoliticaDeReenvio.erroNotaNaoAbre` +
 `marcarFalha` — a tela mostra o motivo e o backoff impede insistir a cada
 passada, com os bytes preservados. A saída é o "Descartar nota" do
 `DetalheGastoView` (mostrado quando `comprovanteDataCriptografado != nil`, a
@@ -684,6 +688,46 @@ e nada de `participantes` no envio.
   de tirar); um gasto vivo com divisão ilegível coloca o grupo inteiro
   nessa lista, porque não dá para saber quem ela cita. `paraSalvar` é
   `nil` sem mudança e `[]` quando todos saem.
+  `editCiclo(participantes:)` grava pelo `definirParticipantes` e lança
+  `ErroGrupoComGasto` antes de mexer no banco se alguém com gasto sairia.
+  Grupo gravado numa forma que esta versão não lê
+  (`GrupoDaViagem.grupoIlegivel`) não é editável.
+- "Pagou" e "Dividir entre" (`ConfirmarGastoView.secaoDivisao`, também na
+  edição) só com `GrupoDaViagem.participantes(ciclo) != nil`. Estado em
+  `ViewModels/DivisaoNoLancamento.swift` (`EdicaoDivisao`), guardado em
+  `RascunhoGasto.divisao`. Gasto novo: você pagou, partes iguais entre
+  todos. Edição: abre a divisão guardada; sem divisão, "só seu". "Só seu"
+  (você pagou e é o único marcado) salva sem divisão. Ir para "Valores"
+  preenche as partes iguais. `podeSalvar` exige `divisaoConfere` (soma exata
+  em reais, alguém marcado); o `salvar` também recusa com
+  `ErroDivisaoNaoFecha`. Na edição, `mudancaNaDivisao` é `.manter` quando a
+  divisão não mudou (o texto guardado não é reescrito), `.remover` ao virar
+  "só seu" e `.definir` no resto. Divisão ilegível ou com alguém de fora do
+  grupo: `divisaoIlegivel`, só um aviso, salva com `.manter`.
+- "Dividir a viagem" (`Scenes/DividirViagemView.swift`, rota
+  `.dividirViagem`) abre pelo menu "Ações da viagem" do
+  `DetalheViagemView`, só em viagem com grupo; não pede assinatura (regra 8).
+  `ModeloDividirViagem` (`ViewModels/DividirViagemViewModel.swift`) lê os
+  gastos vivos de dias vivos no `.onAppear` e monta saldos, transferências e
+  pendências como frases ("Ana recebe R$ 40,00", "Beto paga R$ 40,00 a
+  você"); cada linha é um elemento do VoiceOver com a frase inteira. Gasto
+  com divisão ilegível vira pendência (nunca "só do dono"). Com pendência, o
+  acerto mostra só os outros gastos e o "Compartilhar" some; tocar na
+  pendência abre o gasto.
+- Testes em `SoftSpendTests/DivisaoNasTelasTests.swift` (estado puro) e
+  `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
+  `editCiclo`).
+
+**Divisão nas telas** (plano "Dividir a viagem", tarefa das telas). Viagem
+sem grupo fica igual: nenhuma seção nova no gasto, nenhum item novo no menu
+e nada de `participantes` no envio.
+
+- "Grupo" só na edição da viagem (`NewCicloView.secaoGrupo`), com o estado
+  em `ViewModels/GrupoDaViagem.swift` (`EdicaoGrupo`): "Você" fixo + até 20
+  nomes de até 40 letras, sem nome vazio ou repetido (nem "Você"). Nome
+  novo ganha id `"p" + 8 hexadecimais`, que não muda ao renomear. Só sai
+  quem não está em gasto vivo (`GrupoDaViagem.idsEmGasto`, relido na hora
+  de tirar). `paraSalvar` é `nil` sem mudança e `[]` quando todos saem.
   `editCiclo(participantes:)` grava pelo `definirParticipantes` e lança
   `ErroGrupoComGasto` antes de mexer no banco se alguém com gasto sairia.
   Grupo gravado numa forma que esta versão não lê
