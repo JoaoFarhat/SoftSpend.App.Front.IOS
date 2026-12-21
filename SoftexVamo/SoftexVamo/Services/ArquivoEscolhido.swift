@@ -49,14 +49,23 @@ nonisolated enum ArquivoEscolhido {
 
     static func imagemDecodificada(_ dados: Data, ladoMaximo: Int = ladoMaximoDecodificado) -> UIImage? {
         let opcoesFonte: [String: Any] = [kCGImageSourceShouldCache as String: false]
+        guard let fonte = CGImageSourceCreateWithData(dados as CFData, opcoesFonte as CFDictionary)
+        else { return nil }
+
+        var ladoMaximoEfetivo = ladoMaximo
+        if let propriedades = CGImageSourceCopyPropertiesAtIndex(fonte, 0, nil) as? [String: Any],
+           let largura = propriedades[kCGImagePropertyPixelWidth as String] as? NSNumber,
+           let altura = propriedades[kCGImagePropertyPixelHeight as String] as? NSNumber {
+            ladoMaximoEfetivo = min(ladoMaximo, max(largura.intValue, altura.intValue))
+        }
+
         let opcoes: [String: Any] = [
-            kCGImageSourceThumbnailMaxPixelSize as String: ladoMaximo,
+            kCGImageSourceThumbnailMaxPixelSize as String: ladoMaximoEfetivo,
             kCGImageSourceCreateThumbnailFromImageAlways as String: true,
             kCGImageSourceCreateThumbnailWithTransform as String: true,
             kCGImageSourceShouldCacheImmediately as String: true,
         ]
-        guard let fonte = CGImageSourceCreateWithData(dados as CFData, opcoesFonte as CFDictionary),
-              let imagem = CGImageSourceCreateThumbnailAtIndex(fonte, 0, opcoes as CFDictionary)
+        guard let imagem = CGImageSourceCreateThumbnailAtIndex(fonte, 0, opcoes as CFDictionary)
         else { return nil }
         return UIImage(cgImage: imagem)
     }
