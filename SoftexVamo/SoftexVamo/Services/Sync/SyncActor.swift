@@ -337,7 +337,7 @@ actor SyncActor: ModelActor {
         }
     }
 
-    /// 404 no POST/PUT do gasto: o dia (ou o próprio gasto) foi apagado em outro aparelho.
+    /// 404 no POST do gasto: o dia foi apagado em outro aparelho.
     private func descartarGasto(_ uuid: UUID, etapa: String) {
         gravar(FetchDescriptor<GastosDia>(predicate: #Predicate { $0.id == uuid }), etapa: etapa) { gasto, contexto in
             descartar(gasto, em: contexto)
@@ -789,6 +789,7 @@ actor SyncActor: ModelActor {
 
             let gastoUUID = gasto.id
             let foto = FotoGasto(gasto)
+            let estavaNoServidor = gasto.backendId != nil
             guard await mesmoUsuario() else { break }
             do {
                 let response: GastosDia
@@ -845,9 +846,9 @@ actor SyncActor: ModelActor {
                     }
                     break
                 }
-                if classe == .naoEncontrado {
-                    // T4: o dia (POST) ou o gasto (PUT) foi apagado em outro
-                    // aparelho — o gasto é descartado no aparelho, sem requisição.
+                if classe == .naoEncontrado && !estavaNoServidor {
+                    // T4: o dia do POST foi apagado em outro aparelho — o gasto
+                    // novo não existe no servidor e é descartado no aparelho.
                     descartarGasto(gastoUUID, etapa: "syncGastos-404")
                 } else {
                     registrarFalha("syncGastos: envio falhou", error)

@@ -108,7 +108,7 @@ Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFal
 | `401` | token vencido | Renovar uma vez e reenviar; se o refresh falha de vez, deslogar. Token de outra conta: `sessaoTrocada`, sem renovar nem deslogar | HOJE |
 | `403 subscription_required` | sem assinatura | Esperar (viagem nova); sem logout; sem descarte | HOJE |
 | Outro `403` | recusa de permissão | Falha | HOJE |
-| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** (gasto/dia no POST/PUT; exclusão já feita no DELETE) | HOJE |
+| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** no POST de gasto/dia; **falha** no PUT do gasto (pode ser só o dia de destino que sumiu); exclusão já feita no DELETE | HOJE |
 | `404` sem `request_id` (`"-"`) | rota inexistente: servidor velho ou deploy quebrado, não prova que o item sumiu | Falha, nunca descartar | HOJE |
 | `409` | conflito (ex.: `email_in_use` no cadastro) | Falha hoje; **P4** | lacuna |
 | `413` / `415` | arquivo grande ou tipo não aceito (nota/foto) | Falha hoje; **P4** | lacuna |
@@ -144,7 +144,7 @@ de novo conforme o backoff de cada item (ou `forcar`).
 
 ## 5. Lacuna: erro permanente em loop (PROPOSTA P4)
 
-Hoje **todo** erro que não é 401, 404-da-API, 429 por minuto ou 403 de assinatura cai em
+Hoje **todo** erro que não é 401, um 404-da-API dos casos de descarte, 429 por minuto ou 403 de assinatura cai em
 `marcarFalha` e é retentado **para sempre**, no máximo a cada 1 h. Isso é certo para rede,
 timeout e `5xx`, mas errado para `400`/`422`/`413`/`409` (o mesmo corpo vai dar o mesmo erro):
 o item fica para sempre `failed`, tentando de hora em hora, e o contador "N aguardando envio"
@@ -199,8 +199,8 @@ Com um servidor falso que devolve o status configurado e uma hora controlada:
 4. `429` por minuto: item `pending`, `tentativas` igual, `syncError` nulo, +60 s, e nenhum
    outro pedido na mesma rodada, nem com `forcar`.
 5. `429 daily_ai_limit`: segue como falha.
-6. `404` com `request_id`: gasto/dia descartado sem pedido extra. `404` sem `request_id`:
-   falha, item preservado.
+6. `404` com `request_id`: gasto/dia criados por POST descartados sem pedido extra; PUT de
+   gasto falha com backoff, sem descarte. `404` sem `request_id`: falha, item preservado.
 7. `403 subscription_required` na viagem nova: `pending`, sem tentativa, sem logout; dias e
    gastos esperam; `forcar` depois da compra sobe tudo.
 8. `5xx` e timeout: falha com backoff; reenviar o `POST` com o mesmo `client_id` não duplica.
