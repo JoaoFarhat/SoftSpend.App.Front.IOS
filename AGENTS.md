@@ -1073,6 +1073,14 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   do dia" do Perfil (`pedirPermissaoAoLigar`) e salvar um gasto numa viagem
   `.durante` no `ConfirmarGastoView` (`pedirPermissaoDepoisDoGasto`, chave
   ligada); os dois só pedem com `.naoPerguntada` e replanejam depois.
+- O Perfil relê `CentralDeLembretesDoSistema.compartilhada.permissao()` no
+  `.task`, ao voltar para `.active` e depois de mexer em "Avisos de diária"
+  ou na chave do lembrete. `AvisoNotificacoesDesligadas.mostrar` só é verdade
+  com `.negada` e uma das duas ligada; então a tela mostra "As notificações
+  estão desligadas nos Ajustes do iPhone." e "Abrir Ajustes"
+  (`UIApplication.openNotificationSettingsURLString`, alvo de 44 pt).
+  `.naoPerguntada` não mostra, porque os fluxos da regra 7 ainda perguntam.
+  Testes em `SoftSpendTests/AvisoNotificacoesDesligadasTests.swift`.
 - O `CiclosViewModel` lê o usuário por `lerUsuario` (padrão
   `AuthService.shared.currentUser`), injetável nos testes.
 - Testes em `SoftSpendTests/LembreteFimDoDiaAgendaTests.swift`
