@@ -118,6 +118,17 @@ struct ViagensView: View {
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // Viagem compartilhada: entrar na viagem de outra conta.
+                Button { abrirRota(.entrarComCodigo) } label: {
+                    Label("Entrar com código", systemImage: "person.badge.plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Tema.marcaTexto)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, Espaco.g + 10)
+                .padding(.top, Espaco.p)
+                .accessibilityHint("Entra na viagem de outra pessoa com o código que ela mandou")
                 if carregandoObservador {
                     HStack {
                         Spacer()
@@ -227,6 +238,12 @@ struct ViagensView: View {
                     .font(.subheadline)
                     .foregroundStyle(Tema.textoFraco)
                     .padding(.top, 2)
+                if let compartilhada = MembrosNaTela.textoDoCartao(pessoas: viagem.pessoas) {
+                    Text(compartilhada)
+                        .font(.footnote)
+                        .foregroundStyle(Tema.textoFraco)
+                        .padding(.top, 2)
+                }
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Tema.barraDia)
@@ -255,7 +272,8 @@ struct ViagensView: View {
         .buttonStyle(.plain)
         .padding(.horizontal, Espaco.g + 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(cidadeEPeriodo(viagem)), \(estadoAcessivel). Gastou \(gasto)")
+        .accessibilityLabel("\(cidadeEPeriodo(viagem)), \(estadoAcessivel). Gastou \(gasto)"
+                            + (MembrosNaTela.textoDoCartao(pessoas: viagem.pessoas).map { ". \($0)" } ?? ""))
         .accessibilityAddTraits(.isButton)
         .contextMenu { acoes(viagem) }
     }
@@ -290,12 +308,18 @@ struct ViagensView: View {
                         .font(.subheadline)
                         .foregroundStyle(Tema.textoFraco)
                         .lineLimit(2)
+                    if let compartilhada = MembrosNaTela.textoDoCartao(pessoas: viagem.pessoas) {
+                        Text(compartilhada)
+                            .font(.footnote)
+                            .foregroundStyle(Tema.textoFraco)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(cidadeEPeriodo(viagem)), \(futura ? "total de" : "gastou") \(formatarBRLCurto(valor))")
+            .accessibilityLabel("\(cidadeEPeriodo(viagem)), \(futura ? "total de" : "gastou") \(formatarBRLCurto(valor))"
+                                + (MembrosNaTela.textoDoCartao(pessoas: viagem.pessoas).map { ". \($0)" } ?? ""))
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(formatarBRLCurto(valor))
@@ -351,12 +375,27 @@ struct DetalheViagemView: View {
     @State private var lancando: CicloSoftex?
     @State private var importandoFatura: CicloSoftex?
     @State private var confirmarExclusao = false
+    @State private var confirmarSaida = false
+    /// Ainda havia alterações não enviadas ao sair: quantas (pergunta "Sair assim mesmo?").
+    @State private var pendenciasAoSair: Int?
+    @StateObject private var participantes = ParticipantesDaViagemViewModel()
+    @ObservedObject private var rede = NetworkMonitor.shared
 
     private var ciclo: CicloSoftex? { viewModel.ciclo(id: cicloId) }
 
     var body: some View {
         TodosGastosView(cicloId: cicloId)
             .toolbar {
+                // Viagem compartilhada: só o dono convida.
+                if let ciclo, ConviteDaViagem.podeConvidar(ciclo) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { abrirRota(.convidar(ciclo.id)) } label: {
+                            Image(systemName: "person.badge.plus")
+                        }
+                        .tint(Tema.marcaTexto)
+                        .accessibilityLabel("Convidar")
+                    }
+                }
                 if let ciclo {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
@@ -373,9 +412,31 @@ struct DetalheViagemView: View {
                                     Label("Dividir a viagem", systemImage: "person.2")
                                 }
                             }
-                            Button { editando = ciclo } label: { Label("Editar viagem", systemImage: "pencil") }
-                            Button(role: .destructive) { confirmarExclusao = true } label: {
-                                Label("Excluir viagem", systemImage: "trash")
+                            let acoes = AcoesDaViagem(ciclo)
+                            // Viagem compartilhada: a lista de quem está nela.
+                            if acoes.quemEsta {
+                                Button { abrirRota(.quemEstaNaViagem(ciclo.id)) } label: {
+                                    Label(MembrosNaTela.tituloLista, systemImage: "person.3")
+                                }
+                            }
+                            // Convidado não edita nem apaga a viagem (o
+                            // `CiclosViewModel` recusaria com "Só quem criou...")
+                            // e, no lugar, sai dela. O dono nunca vê "Sair".
+                            if acoes.editarEApagar {
+                                Button { editando = ciclo } label: { Label("Editar viagem", systemImage: "pencil") }
+                                Button(role: .destructive) { confirmarExclusao = true } label: {
+                                    Label("Excluir viagem", systemImage: "trash")
+                                }
+                            }
+                            if acoes.sair {
+                                Button(role: .destructive) { confirmarSaida = true } label: {
+                                    // Desligado sem internet, com o motivo embaixo.
+                                    Label("Sair da viagem", systemImage: "rectangle.portrait.and.arrow.right")
+                                    if let motivo = AcoesDaViagem.motivoDesligada(conectado: rede.isConnected) {
+                                        Text(motivo)
+                                    }
+                                }
+                                .disabled(!AcoesDaViagem.ligada(conectado: rede.isConnected) || participantes.ocupado)
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -419,6 +480,39 @@ struct DetalheViagemView: View {
             } message: {
                 Text("A viagem e todos os gastos dela serão apagados.")
             }
+            .confirmationDialog("Sair da viagem?", isPresented: $confirmarSaida, titleVisibility: .visible) {
+                Button("Sair da viagem", role: .destructive) { sair(aceitarPendencias: false) }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text(MembrosNaTela.mensagemSair)
+            }
+            .confirmationDialog("Sair assim mesmo?",
+                                isPresented: Binding(get: { pendenciasAoSair != nil },
+                                                     set: { if !$0 { pendenciasAoSair = nil } }),
+                                titleVisibility: .visible) {
+                Button("Sair assim mesmo", role: .destructive) { sair(aceitarPendencias: true) }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text(MembrosNaTela.mensagemPendenciasAoSair(pendenciasAoSair ?? 0))
+            }
+    }
+
+    private func sair(aceitarPendencias: Bool) {
+        guard let ciclo else { return }
+        pendenciasAoSair = nil
+        Task {
+            switch await participantes.sair(de: ciclo, ciclos: viewModel, aceitarPendencias: aceitarPendencias) {
+            case .saiu:
+                dismiss()
+            case .pendencias(let n):
+                pendenciasAoSair = n
+            case .naoSaiu:
+                if let erro = participantes.erro {
+                    errorManager.show(title: "Não deu certo", message: erro)
+                    participantes.limparErro()
+                }
+            }
+        }
     }
 
     private func excluir() {

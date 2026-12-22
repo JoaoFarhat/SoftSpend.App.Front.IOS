@@ -19,6 +19,10 @@ nonisolated protocol SyncAPI: Sendable {
     func postCiclo(request: CicloCreateRequest) async throws -> CicloSoftex
     func putCiclo(cicloId: Int, request: CicloUpdateRequest) async throws -> CicloSoftex
     func deleteCiclo(cicloId: Int) async throws
+    /// `GET /ciclos/{id}`: relê a viagem. Usado só na viagem compartilhada,
+    /// para desfazer a alteração que o convidado não pode fazer e para
+    /// confirmar, num 404, que a pessoa saiu ou foi removida da viagem.
+    func fetchCicloById(cicloId: Int) async throws -> CicloSoftex
 
     /// `POST /ciclos/{id}/dias/lote`: só cria (deduplica por `client_id`).
     func postDiasLote(cicloId: Int, dias: [DiaLoteRequest]) async throws -> [DiaSoftex]

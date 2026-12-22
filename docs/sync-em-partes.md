@@ -45,7 +45,8 @@ tabela (`PoliticaDeReenvioTest.kt`); diferença entre as duas é defeito de um d
 | 429 (com ou sem `request_id`) | `limitePorMinuto` | sim |
 | 429 `daily_ai_limit` | `falha` | não |
 | 403 `subscription_required` | `assinaturaNecessaria` | não |
-| 403 outro | `falha` | não |
+| 403 outro com `request_id` ("Só quem criou a viagem pode fazer isso") | `semPermissao` | não |
+| 403 outro sem `request_id` (proxy) | `falha` | não |
 | 404 com `request_id` | `naoEncontrado` | não |
 | 404 sem `request_id` (rota inexistente) | `falha` | não |
 | 500 | `falha` | não |
@@ -77,6 +78,11 @@ Item de partida: `tentativas` 2, `.failed`, `syncError` "antigo".
 | aguardando limite (429, token trancado) | `pending` | 2 | nenhum | início do sync + 60 s | não |
 | aguardando desbloqueio (nota trancada) | `pending` | 2 | nenhum | início do sync + 60 s | não |
 | aguardando assinatura | `pending` | 2 | `erroAssinaturaNecessaria` | nenhuma | não |
+| desfeito (viagem compartilhada, só o dono pode) | `synced` | 2 | nenhum | nenhuma | não |
+
+`semPermissao` (iOS, 22/12/2026; o Android ainda não tem a linha): o motor desfaz a
+alteração (relê a viagem, tira o dia novo, devolve o dia ou a viagem apagados) e aplica
+`desfeito`. No `POST` de viagem nova não há convidado, e o 403 segue como `falha`.
 
 ### 3.3 Espera crescente
 

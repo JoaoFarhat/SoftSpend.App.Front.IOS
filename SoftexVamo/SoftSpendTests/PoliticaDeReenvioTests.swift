@@ -55,6 +55,10 @@ struct PoliticaDeReenvioTests {
         CasoErro(nome: "403 sem assinatura", erro: APIError.serverError(message: APIError.codigoAssinaturaNecessaria, requestId: "r1", statusCode: 403),
                  classe: .assinaturaNecessaria, paraOSync: false),
         CasoErro(nome: "403 outro", erro: APIError.serverError(message: "forbidden", requestId: "r1", statusCode: 403),
+                 classe: .semPermissao, paraOSync: false),
+        CasoErro(nome: "403 só o dono", erro: APIError.serverError(message: "Só quem criou a viagem pode fazer isso", requestId: "r1", statusCode: 403),
+                 classe: .semPermissao, paraOSync: false),
+        CasoErro(nome: "403 sem request_id (proxy)", erro: APIError.serverError(message: "forbidden", requestId: "-", statusCode: 403),
                  classe: .falha(""), paraOSync: false),
         CasoErro(nome: "404 da API", erro: APIError.serverError(message: "Não encontrado", requestId: "r1", statusCode: 404),
                  classe: .naoEncontrado, paraOSync: false),
@@ -157,6 +161,10 @@ struct PoliticaDeReenvioTests {
         CasoDesfecho(desfecho: .aguardandoDesbloqueio, status: .pending, tentativas: 2, syncError: nil, espera: 60, contaTentativa: false),
         CasoDesfecho(desfecho: .aguardandoAssinatura, status: .pending, tentativas: 2,
                      syncError: PoliticaDeReenvio.erroAssinaturaNecessaria, espera: nil, contaTentativa: false),
+        // Viagem compartilhada: a alteração que só o dono pode fazer é
+        // desfeita — volta a `.synced`, sem mensagem, sem prazo e sem
+        // contar tentativa.
+        CasoDesfecho(desfecho: .desfeito, status: .synced, tentativas: 2, syncError: nil, espera: nil, contaTentativa: false),
     ]
 
     @Test(arguments: casosDesfecho)

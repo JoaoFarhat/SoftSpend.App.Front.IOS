@@ -236,7 +236,10 @@ struct InicioView: View {
     private func botoesRodape(ciclo: CicloSoftex, estado: EstadoViagem) -> some View {
         switch estado {
         case .antes:
-            BotaoSecundario("Editar viagem") { viagemEmEdicao = ciclo }
+            // Convidado da viagem compartilhada não edita a viagem.
+            if !ciclo.ehConvidado {
+                BotaoSecundario("Editar viagem") { viagemEmEdicao = ciclo }
+            }
         case .encerrada:
             BotaoPrincipal("Fechar viagem") { abrirRota(.fecharViagem(ciclo.id)) }
         default:
