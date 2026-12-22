@@ -29,8 +29,23 @@ struct ValorDaCompraTests {
         #expect(ValorDaCompra.interpretar("-1,234.56") == d("1234.56"))
     }
 
-    /// Duas vírgulas ou mais sem ponto são milhar ("1,234,567" em inglês).
-    /// O valor passa do teto e é recusado — não vira "1,23" como antes.
+    /// Separador seguido de exatamente 3 dígitos, com 1 a 3 dígitos antes e
+    /// sem zero à esquerda, é milhar nos dois formatos. Com zero à esquerda
+    /// é decimal: "0,500" é meio real, não quinhentos.
+    @Test func separadorComTresDigitos() {
+        #expect(ValorDaCompra.interpretar("1,234") == d("1234"))
+        #expect(ValorDaCompra.interpretar("12,345") == d("12345"))
+        #expect(ValorDaCompra.interpretar("1.234") == d("1234"))
+        #expect(ValorDaCompra.interpretar("R$ 1,234") == d("1234"))
+        #expect(ValorDaCompra.interpretar("0,50") == d("0.5"))
+        #expect(ValorDaCompra.interpretar("0,500") == d("0.5"))
+        #expect(ValorDaCompra.interpretar("0.500") == d("0.5"))
+        #expect(ValorDaCompra.interpretar("1,5") == d("1.5"))
+    }
+
+    /// Duas vírgulas ou mais sem ponto, em grupos de 3, são milhar
+    /// ("1,234,567" em inglês). O valor passa do teto e é recusado — não
+    /// vira "1,23" como antes.
     @Test func virgulasRepetidasSaoMilhar() {
         #expect(ValorDaCompra.interpretar("1,234,567") == nil)
         #expect(ValorDaCompra.interpretar("R$ 0,99") == d("0.99"))
