@@ -1,7 +1,7 @@
 # Cartão sem Open Finance
 
 Decisão do usuário (12/11): ligar o cartão ao SoftSpend **sem pagar o piso dos agregadores** (Pluggy e parecidos).
-No servidor, o código do Open Finance continua no repositório, desligado (`OPEN_FINANCE_ENABLED=false`). No app iOS, a tela antiga saiu; ficam só os modelos e campos que o banco local e a conciliação da fatura ainda usam.
+No servidor, o código do Open Finance continua no repositório, desligado (`OPEN_FINANCE_ENABLED=false`). No app iOS, a tela antiga saiu; ficam os modelos exigidos pelo banco local e os campos do gasto que a conciliação da fatura usa.
 Dois caminhos, que se completam:
 
 1. **§1 (este documento, parte 1):** registrar o gasto na hora, pelo atalho do Apple Pay.
