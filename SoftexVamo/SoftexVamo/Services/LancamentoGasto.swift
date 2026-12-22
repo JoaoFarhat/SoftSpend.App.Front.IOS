@@ -46,6 +46,13 @@ enum Consentimento {
     static func gravarAvisoFatura(_ valor: Bool, em defaults: UserDefaults) {
         defaults.set(valor, forKey: chaveAvisoFatura)
     }
+
+    /// Apaga só a escolha da leitura e o aviso da fatura; as demais
+    /// preferências do aparelho ficam como estão.
+    static func apagar(em defaults: UserDefaults) {
+        defaults.removeObject(forKey: chave)
+        defaults.removeObject(forKey: chaveAvisoFatura)
+    }
 }
 
 // MARK: - Cálculo
@@ -70,6 +77,7 @@ enum NotaFiscal {
     /// Teto de upload da nota: 9 MB, um passo abaixo dos 10 MB que o
     /// servidor aceita na rota do comprovante (o mesmo teto do PDF).
     static let tamanhoMaximo = 9 * 1024 * 1024
+    static let limiteLeituraImagem = 48 * 1024 * 1024
 
     /// Codifica a nota garantindo o `tamanhoMaximo`.
     ///
@@ -138,16 +146,28 @@ enum NotaFiscal {
     static func abrir(_ url: URL) -> Arquivo {
         let acessou = url.startAccessingSecurityScopedResource()
         defer { if acessou { url.stopAccessingSecurityScopedResource() } }
-        guard let dados = try? Data(contentsOf: url) else {
-            return .erro("Não foi possível ler o arquivo escolhido.")
-        }
         let ext = url.pathExtension.lowercased()
         let tipo = UTType(filenameExtension: ext) ?? .data
-        if tipo.conforms(to: .pdf) || ext == "pdf" {
-            guard dados.count <= tamanhoMaximo else { return .erro("O PDF passa do tamanho máximo permitido.") }
-            return .pdf(dados)
+        let ehPdf = tipo.conforms(to: .pdf) || ext == "pdf"
+        let limite = ehPdf ? tamanhoMaximo : limiteLeituraImagem
+        let erroTamanho = ehPdf
+            ? "O PDF passa do tamanho máximo permitido."
+            : "Arquivo de imagem não reconhecido."
+
+        let dados: Data
+        switch ArquivoEscolhido.lerRespeitandoTeto(url, limite: limite) {
+        case .dados(let lidos):
+            dados = lidos
+        case .acimaDoLimite:
+            return .erro(erroTamanho)
+        case .ilegivel:
+            return .erro("Não foi possível ler o arquivo escolhido.")
         }
-        guard let imagem = UIImage(data: dados) else { return .erro("Arquivo de imagem não reconhecido.") }
+
+        if ehPdf { return .pdf(dados) }
+        guard let imagem = ArquivoEscolhido.imagemDecodificada(dados) else {
+            return .erro("Arquivo de imagem não reconhecido.")
+        }
         return .imagem(imagem)
     }
 }
@@ -353,7 +373,8 @@ final class RascunhoGasto {
 
     var podeSalvar: Bool {
         !titulo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !faltaCotacao && valor > 0 && valor <= LimiteValor.maximo && dia != nil && !salvando
+            && !faltaCotacao && valor > 0 && valor <= LimiteValor.maximo
+            && valorDigitado <= LimiteValor.maximoOriginal && dia != nil && !salvando
             && divisaoConfere
     }
 
@@ -361,7 +382,10 @@ final class RascunhoGasto {
     /// sem ele, o Salvar ficava desligado sem explicação e, se o valor
     /// entrasse por outro caminho, o gasto retentava o 422 para sempre.
     var erroValor: String? {
-        valor > LimiteValor.maximo ? LimiteValor.mensagem : nil
+        if !emReais && valorDigitado > LimiteValor.maximoOriginal {
+            return LimiteValor.mensagemOriginal
+        }
+        return valor > LimiteValor.maximo ? LimiteValor.mensagem : nil
     }
 
     /// `moeda`: a que vem marcada; o padrão é a da viagem do dia (regra 5).

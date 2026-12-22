@@ -28,13 +28,15 @@ extension LimpezasDeContaPendentes {
 extension AuthService {
     /// `AuthService` de teste com marcadores em memória. O logout de teste
     /// não toca nos lembretes agendados de verdade no simulador
-    /// (`apagarLembretes` vazio; `LembreteFimDoDiaAgendaTests` liga a central falsa).
+    /// (`apagarLembretes` vazio; `LembreteFimDoDiaAgendaTests` liga a central falsa)
+    /// nem no consentimento real de leitura (`apagarConsentimentosDeLeitura` vazio).
     static func deTeste(
         limpezas: LimpezasDeContaPendentes = .emMemoria(),
         relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs
     ) -> AuthService {
         let service = AuthService(limpezasPendentes: limpezas, relogio: relogio)
         service.apagarLembretes = {}
+        service.apagarConsentimentosDeLeitura = {}
         return service
     }
 }

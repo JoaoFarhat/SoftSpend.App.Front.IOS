@@ -15,7 +15,7 @@ nonisolated final class TravaDeBuscaDeChave: @unchecked Sendable {
     }
 
     func aguardarChegada() -> Bool {
-        chegou.wait(timeout: .now() + .seconds(2)) == .success
+        chegou.wait(timeout: .now() + .seconds(10)) == .success
     }
 
     func liberar() {

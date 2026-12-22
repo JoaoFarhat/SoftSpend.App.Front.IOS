@@ -108,7 +108,7 @@ Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFal
 | `401` | token vencido | Renovar uma vez e reenviar; se o refresh falha de vez, deslogar. Token de outra conta: `sessaoTrocada`, sem renovar nem deslogar | HOJE |
 | `403 subscription_required` | sem assinatura | Esperar (viagem nova); sem logout; sem descarte | HOJE |
 | Outro `403` | recusa de permissão | Falha | HOJE |
-| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** (gasto/dia no POST/PUT; exclusão já feita no DELETE) | HOJE |
+| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** (viagem no PUT; gasto/dia no POST/PUT; exclusão já feita no DELETE) | HOJE |
 | `404` sem `request_id` (`"-"`) | rota inexistente: servidor velho ou deploy quebrado, não prova que o item sumiu | Falha, nunca descartar | HOJE |
 | `409` | conflito (ex.: `email_in_use` no cadastro) | Falha hoje; **P4** | lacuna |
 | `413` / `415` | arquivo grande ou tipo não aceito (nota/foto) | Falha hoje; **P4** | lacuna |
