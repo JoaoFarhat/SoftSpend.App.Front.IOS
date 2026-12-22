@@ -923,6 +923,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   pessoa); se ela ainda não foi perguntada, a chave não é gravada e o próximo
   lançamento com tela pode perguntar e avisar. `chavesEmAgendamento` evita
   duplicar o aviso entre o lançamento e a resposta assíncrona da permissão.
+  A central de notificações entra pela porta injetável `CentralDeAvisos`
+  (`Services/CentralDeAvisos.swift`; a real é `CentralDeAvisosDoSistema`),
+  como a `CentralDeLembretes` do lembrete; os caminhos ponta a ponta estão em
+  `SoftSpendTests/AvisoDiariaAgendaTests.swift`.
   Fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
