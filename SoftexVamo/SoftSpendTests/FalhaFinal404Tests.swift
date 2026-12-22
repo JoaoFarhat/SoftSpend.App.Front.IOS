@@ -4,24 +4,15 @@ import SwiftData
 @testable import SoftSpend
 
 /// T4 de `docs/revisao-sync-offline-ios.md` (R4), com a decisão do usuário de
-<<<<<<< HEAD
-/// 12/11: 404 no POST de gasto ou no POST de dia quer dizer que o pai (dia
-/// ou viagem) foi apagado em outro aparelho. O item é descartado no aparelho —
-/// some do banco e o valor sai do `gasto_total` da viagem —, sem nenhuma
+/// 12/11: 404 no POST de gasto, no POST de dia ou no PUT da viagem quer dizer
+/// que o pai (dia ou viagem) ou o próprio item foi apagado em outro aparelho.
+/// Gasto ou dia descartado some do banco e o valor sai do `gasto_total` da
+/// viagem; viagem descartada some com os dias e gastos. Não vai nenhuma
 /// requisição a mais. No PUT de gasto o 404 é falha comum, com backoff: pode
 /// ser só o dia de destino que sumiu, enquanto o gasto continua no servidor no
 /// dia antigo. Itens guardados por versões anteriores com
 /// `PoliticaDeReenvio.erroApagadoEmOutroAparelho` são descartados do mesmo
 /// jeito no começo do `sync`. Erro 500 segue o backoff normal.
-=======
-/// 12/11: 404 no POST/PUT de gasto, no POST de dia ou no PUT da viagem quer
-/// dizer que o pai (dia ou viagem) ou o próprio item foi apagado em outro
-/// aparelho. Gasto ou dia descartado some do banco e o valor sai do
-/// `gasto_total` da viagem; viagem descartada some com os dias e gastos. Não
-/// vai nenhuma requisição a mais. Itens guardados por versões
-/// anteriores com `PoliticaDeReenvio.erroApagadoEmOutroAparelho` são descartados do
-/// mesmo jeito no começo do `sync`. Erro 500 segue o backoff normal.
->>>>>>> origin/main
 ///
 /// O descarte só vale para o 404 **da API** (corpo com `request_id`, que vira
 /// `requestId != "-"` no `APIError.serverError`). Um 404 sem `request_id` —
