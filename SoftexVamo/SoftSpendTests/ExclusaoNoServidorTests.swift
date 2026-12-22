@@ -22,7 +22,8 @@ extension UsuarioGlobalTests {
 
 /// T5 de `docs/revisao-sync-offline-ios.md` (R5): o que foi apagado em outro
 /// aparelho some deste quando a lista do servidor vem completa. Nunca sai item
-/// com alteração local (`pending`/`failed`/`deletadoEm`) nem com lista incompleta.
+/// com alteração local (`pending`/`failed`/`deletadoEm`) nem com lista incompleta;
+/// a exceção é a falha pelo 404 do PUT que a lista completa confirma.
 @MainActor
 struct ExclusaoNoServidorTests {
     let container: ModelContainer
@@ -132,7 +133,128 @@ struct ExclusaoNoServidorTests {
         #expect(try idsDeDias().contains(d.id))
     }
 
-    /// Gasto com edição pendente, com falha ou com exclusão pendente nunca sai,
+    /// O gasto `.failed` pelo 404 do PUT que não veio na lista completa foi
+    /// apagado no servidor de verdade: sai do aparelho e o valor dele sai do
+    /// `gasto_total` local. O gasto sincronizado que veio na lista fica.
+    @Test func gastoComFalhaDeNaoEncontradoAusenteSaiEDescontaDoTotal() async throws {
+        let c = ciclo(7)
+        let d = dia(50, em: c)
+        let falhou = gasto(5, em: d, status: .failed)
+        falhou.syncError = PoliticaDeReenvio.erroGastoNaoEncontrado
+        let mantido = gasto(6, em: d).id
+        c.gasto_total = 20
+        try ctx.save()
+        let idFalhou = falhou.id
+
+        let vm = viewModel(aberto: c)
+        await vm.carregarDiasDoServidor(cicloId: 7) { _, _ in [self.diaDoServidor(d, gastos: [6])] }
+
+        let ids = try idsDeGastos()
+        #expect(!ids.contains(idFalhou))
+        #expect(ids.contains(mantido))
+        #expect(c.gasto_total == 10)
+    }
+
+    /// O caso do PUT para um dia apagado: o gasto continua no servidor no dia
+    /// antigo e veio na lista completa. Mesmo com o marcador, ele nunca sai.
+    @Test func gastoComFalhaDeNaoEncontradoQueVeioNaListaFica() async throws {
+        let c = ciclo(7)
+        let diaAntigo = dia(50, em: c)
+        let diaDestinoApagado = dia(51, em: c, offset: 1)
+        let g = gasto(5, em: diaDestinoApagado, status: .failed)
+        g.syncError = PoliticaDeReenvio.erroGastoNaoEncontrado
+        c.gasto_total = 10
+        try ctx.save()
+
+        let vm = viewModel(aberto: c)
+        await vm.carregarDiasDoServidor(cicloId: 7) { _, _ in
+            [self.diaDoServidor(diaAntigo, gastos: [5])]
+        }
+
+        #expect(try idsDeGastos() == [g.id])
+        #expect(g.dia?.id == diaDestinoApagado.id)
+        #expect(c.gasto_total == 10)
+    }
+
+    /// Outra falha (por exemplo 500) não é prova de que o gasto sumiu: mesmo
+    /// ausente da lista completa, ele fica no aparelho.
+    @Test func gastoComOutraFalhaAusenteFica() async throws {
+        let c = ciclo(7)
+        let d = dia(50, em: c)
+        let g = gasto(5, em: d, status: .failed)
+        g.syncError = "Erro no servidor"
+        try ctx.save()
+
+        let vm = viewModel(aberto: c)
+        await vm.carregarDiasDoServidor(cicloId: 7) { _, _ in [self.diaDoServidor(d)] }
+
+        #expect(try idsDeGastos() == [g.id])
+    }
+
+    /// Editado de novo durante a busca, o gasto sai do estado `.failed` com o
+    /// marcador: a alteração nova ainda não foi para o servidor e ele fica.
+    @Test func gastoNaoEncontradoEditadoDuranteABuscaFica() async throws {
+        let c = ciclo(7)
+        let d = dia(50, em: c)
+        let g = gasto(5, em: d, status: .failed)
+        g.syncError = PoliticaDeReenvio.erroGastoNaoEncontrado
+        try ctx.save()
+
+        let vm = viewModel(aberto: c)
+        await vm.carregarDiasDoServidor(cicloId: 7) { _, _ in
+            g.syncStatus = .pending
+            g.syncError = nil
+            return [self.diaDoServidor(d)]
+        }
+
+        #expect(try idsDeGastos() == [g.id])
+    }
+
+    /// Se a retentativa subiu durante a busca, a fotografia da largada não
+    /// autoriza apagar: a resposta pode ter saído do servidor antes do PUT.
+    /// O gasto só sai se continuar `.failed` com o mesmo marcador na remoção.
+    @Test func gastoNaoEncontradoSincronizadoDuranteABuscaFica() async throws {
+        let c = ciclo(7)
+        let d = dia(50, em: c)
+        let g = gasto(5, em: d, status: .failed)
+        g.syncError = PoliticaDeReenvio.erroGastoNaoEncontrado
+        try ctx.save()
+
+        let vm = viewModel(aberto: c)
+        await vm.carregarDiasDoServidor(cicloId: 7) { _, _ in
+            g.syncStatus = .synced
+            g.syncError = nil
+            return [self.diaDoServidor(d)]
+        }
+
+        #expect(try idsDeGastos() == [g.id])
+    }
+
+    /// Lista incompleta não confirma ausência nenhuma: nem o gasto com a falha
+    /// pelo 404 do PUT sai.
+    @Test func listaDeDiasIncompletaNaoApagaGastoComFalhaDeNaoEncontrado() async throws {
+        let c = ciclo(7)
+        let d = dia(50, em: c)
+        let g = gasto(5, em: d, status: .failed)
+        g.syncError = PoliticaDeReenvio.erroGastoNaoEncontrado
+        c.gasto_total = 10
+        try ctx.save()
+
+        let vm = viewModel(aberto: c)
+        // Servidor que ignora o `skip`: sempre a mesma página cheia, sem o dia 50.
+        await vm.carregarDiasDoServidor(cicloId: 7) { _, limit in
+            (0..<limit).map { i in
+                let dia = DiaSoftex(data: .now, saldo: 100)
+                dia.backendId = 1 + i
+                return dia
+            }
+        }
+
+        #expect(try idsDeGastos() == [g.id])
+        #expect(c.gasto_total == 10)
+    }
+
+    /// Gasto com edição pendente, com falha comum ou com exclusão pendente nunca sai,
     /// mesmo ausente da lista do servidor; nem o gasto ainda sem `backendId`.
     @Test func gastoComAlteracaoLocalEhPreservado() async throws {
         let c = ciclo(7)

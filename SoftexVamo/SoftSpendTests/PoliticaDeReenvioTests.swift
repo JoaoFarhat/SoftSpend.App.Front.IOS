@@ -84,6 +84,10 @@ struct PoliticaDeReenvioTests {
         #expect(PoliticaDeReenvio.mensagemGenericaDeEnvio == "Não foi possível enviar. O app tenta de novo sozinho.")
     }
 
+    @Test func marcadorDo404DoPutEhODoAndroid() {
+        #expect(PoliticaDeReenvio.erroGastoNaoEncontrado == "O gasto não foi encontrado no servidor")
+    }
+
     @Test func erroDeTransporteViraFraseDeConexao() {
         let timeout = URLError(.timedOut)
         #expect(PoliticaDeReenvio.textoDaFalha(timeout) == PoliticaDeReenvio.mensagemSemConexao)
@@ -119,6 +123,7 @@ struct PoliticaDeReenvioTests {
         let frases = [PoliticaDeReenvio.mensagemSemConexao, PoliticaDeReenvio.mensagemGenericaDeEnvio]
         let marcadores = [
             PoliticaDeReenvio.erroApagadoEmOutroAparelho,
+            PoliticaDeReenvio.erroGastoNaoEncontrado,
             PoliticaDeReenvio.erroAssinaturaNecessaria,
             PoliticaDeReenvio.erroNotaNaoAbre,
         ]

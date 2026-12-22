@@ -158,6 +158,7 @@ struct FalhaFinal404Tests {
         #expect(local.titulo == "Almoço caro")
         #expect(local.valor == 50)
         #expect(local.syncStatus == .failed)
+        #expect(local.syncError == PoliticaDeReenvio.erroGastoNaoEncontrado)
         #expect(local.tentativas == 1)
         #expect(local.proximaTentativaEm != nil)
         #expect(try diasLocais(leitura).count == 1)
@@ -208,6 +209,7 @@ struct FalhaFinal404Tests {
         let leitura = ModelContext(container)
         let local = try #require(gastosLocais(leitura).first)
         #expect(local.syncStatus == .failed)
+        #expect(local.syncError == PoliticaDeReenvio.erroGastoNaoEncontrado)
         #expect(local.tentativas == 1)
         #expect(local.proximaTentativaEm != nil)
         #expect(local.dia?.backendId == diaApagadoRemoto.id)
@@ -253,6 +255,7 @@ struct FalhaFinal404Tests {
         #expect(local.titulo == "Almoço caro")
         #expect(local.valor == 50)
         #expect(local.syncStatus == .failed)
+        #expect(local.syncError == PoliticaDeReenvio.erroGastoNaoEncontrado)
         #expect(local.tentativas == 1)
         #expect(try cicloLocal(leitura).gasto_total == 50)
     }

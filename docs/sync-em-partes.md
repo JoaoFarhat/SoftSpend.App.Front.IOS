@@ -26,9 +26,11 @@ do actor, não da execução).
 
 O motor só decide qual desfecho vale em cada etapa (404 da API descarta a viagem
 no PUT dela, os dias no POST em lote e o gasto no POST dele; no PUT do gasto vira
-falha comum; no DELETE conta como feito; 403 sem assinatura só no POST da viagem)
-e chama `PoliticaDeReenvio.aplicar`. Nenhuma regra de espera ou de contagem de
-tentativa fica no motor.
+falha comum com `erroGastoNaoEncontrado`; no DELETE conta
+como feito; 403 sem assinatura só no POST da viagem) e chama
+`PoliticaDeReenvio.aplicar`. Nenhuma regra de espera ou de contagem de tentativa
+fica no motor. O marcador do PUT não é falha final: como o 404 pode ser só do dia
+de destino, a leitura completa da viagem confirma se o gasto sumiu do servidor.
 
 ## 3. Tabela de casos da política
 
@@ -59,7 +61,8 @@ transporte (`URLError`) vira "Sem conexão com o servidor. O app tenta de novo s
 `APIError` com frase não vazia mantém a própria frase; qualquer outro erro vira
 "Não foi possível enviar. O app tenta de novo sozinho.". As duas frases são constantes,
 letra por letra iguais às do Android, e não podem coincidir com os marcadores fixos
-(`erroApagadoEmOutroAparelho`, `erroAssinaturaNecessaria`, `erroNotaNaoAbre`). O tipo,
+(`erroApagadoEmOutroAparelho`, `erroGastoNaoEncontrado`,
+`erroAssinaturaNecessaria`, `erroNotaNaoAbre`). O tipo,
 o domínio e o código do erro original vão só ao log.
 
 ### 3.2 Estado do item
