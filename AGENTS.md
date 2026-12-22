@@ -998,7 +998,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Services/CentralDeLembretes.swift`: protocolo `CentralDeLembretes`
   (`idsPendentes`, `adicionar`, `remover(ids:)`, `permissao`,
   `pedirPermissao`) e a real `CentralDeLembretesDoSistema`
-  (`UNCalendarNotificationTrigger`, sem `repeats`; mesmo `id` substitui).
+  (`UNCalendarNotificationTrigger` com `DateComponents` sem `timeZone`, sem
+  `repeats`; mesmo `id` substitui — as 20h seguem o fuso do iPhone).
 - `Services/LembreteFimDoDiaApp.swift`: `replanejar(ciclos:userId:agora:)`
   sai sem mexer com `BancoLocal.semEspacoNoDisco`; com a chave
   `lembreteFimDoDiaAtivo` desligada, `userId` vazio ou permissão que não é
@@ -1015,7 +1016,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   e depois do save de `createNewGasto`, `editGasto` e `deleteGasto`, numa
   leitura só junto com o `PainelHojeApp`; costura `replanejarLembretes`),
   `RegistroApplePay.registrar` (costura `replanejarLembretes`), `MainView`
-  (`onAppear`, `.active` e `.background`), a chave do Perfil e o
+  (`onAppear`, `.active`, `.background` e `NSSystemTimeZoneDidChange`, que
+  também recalcula o "agora" da tela), a chave do Perfil e o
   `BloqueioDoApp.aoMudarAtivo`.
 - Toda saída de sessão (`AuthService.encerrarSessao`: sair, login ilegível,
   sessão recusada e a exclusão de conta) chama `apagarLembretes`
