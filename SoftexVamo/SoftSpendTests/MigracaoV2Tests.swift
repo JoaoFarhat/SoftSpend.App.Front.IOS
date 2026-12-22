@@ -122,11 +122,12 @@ struct MigracaoV2Tests {
         #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).first?.moeda == "BRL")
     }
 
-    @Test func planoTemV1AV4EmOrdem() {
+    @Test func planoTemV1AV6EmOrdem() {
         let versoes = SoftSpendMigrationPlan.schemas.map { $0.versionIdentifier }
         #expect(versoes == [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0),
-                            Schema.Version(3, 0, 0), Schema.Version(4, 0, 0)])
-        #expect(SoftSpendMigrationPlan.stages.count == 3)
+                            Schema.Version(3, 0, 0), Schema.Version(4, 0, 0),
+                            Schema.Version(5, 0, 0), Schema.Version(6, 0, 0)])
+        #expect(SoftSpendMigrationPlan.stages.count == 5)
     }
 
     /// As cópias aninhadas guardam as entidades com o nome curto (o do banco),
