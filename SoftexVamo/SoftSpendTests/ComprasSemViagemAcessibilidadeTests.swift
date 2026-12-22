@@ -15,7 +15,7 @@ struct ComprasSemViagemAcessibilidadeTests {
     private func destinoRecife() -> DestinoCompraSemViagem {
         let ciclo = CicloSoftex(userId: "u1", valor_total: 700, gasto_total: 0,
                                 periodo: "21/07 - 23/07", diaria: 100, titulo: "Recife")
-        let dia = DiaSoftex(dia: DiaCivil.de("2026-07-21"), saldo: 100)
+        let dia = DiaSoftex(dia: DiaCivil(ano: 2026, mes: 7, dia: 21)!, saldo: 100)
         return (ciclo: ciclo, dia: dia)
     }
 
