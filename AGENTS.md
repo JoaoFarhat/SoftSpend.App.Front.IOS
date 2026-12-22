@@ -968,7 +968,10 @@ nem item de menu.
   servidor), com "Dono"/"Convidado" e o nome de usuário — o
   `MembroDaViagem` não tem e-mail. Para o dono, cada convidado tem
   "Remover", com a confirmação "Remover NOME da viagem?" + "Os gastos que
-  a pessoa lançou ficam nela.".
+  a pessoa lançou ficam nela.". Quando o dono remove o último convidado com
+  a tela aberta, `MembrosNaTela.lista` mantém o dono na lista e mostra "Só
+  você está nesta viagem."; o cartão da lista de viagens volta a não mostrar
+  "Compartilhada · N pessoas".
 - Menu da viagem (`AcoesDaViagem`): o dono vê "Editar viagem"/"Excluir
   viagem" e nunca "Sair"; o convidado vê "Sair da viagem" no lugar (criar e
   apagar dia só existem pela edição das datas, então somem junto).
@@ -978,7 +981,10 @@ nem item de menu.
   (`ViagemCompartilhadaAPI.removerMembro`; sair = o próprio id). Sem fila:
   sem internet ficam desligados com "Precisa de conexão."
   (`AcoesDaViagem.ligada`/`motivoDesligada`, lido do `NetworkMonitor`) e o
-  ViewModel recusa sem chamar nada. 404 da API vale como feito (a pessoa já
+  ViewModel recusa sem chamar nada. Sem `backendId` ou sem o id da conta
+  logada (sessão sendo encerrada ou usuário ainda não lido), sair mostra
+  "Não foi possível concluir agora. Tente de novo." sem chamar a rede e sem
+  tirar a viagem do aparelho. 404 da API vale como feito (a pessoa já
   não estava). Remover tira a conta do `membrosJSON` guardado
   (`CicloSoftex.tirarMembro`, sem mexer no `syncStatus`); sair tira a
   viagem do aparelho (`CiclosViewModel.saiuDaViagem`: lista, viagem aberta,

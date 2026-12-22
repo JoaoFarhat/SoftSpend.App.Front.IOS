@@ -217,6 +217,39 @@ struct ParticipantesDaViagemTests {
         #expect(MembrosNaTela.mensagemRemover == "Os gastos que a pessoa lançou ficam nela.")
     }
 
+    /// O dono tira a única convidada: a tela já aberta fica com o dono e a
+    /// explicação, e o resumo da viagem volta a ser o de uma viagem só sua.
+    @Test func removerOUltimoConvidadoMostraSoVoceECartaoSemCompartilhada() async throws {
+        let donoEBia = JSONLivre.lista([
+            Self.membro(Self.bia, "bia", "convidado", "2026-12-20T09:00:00+00:00"),
+            Self.membro(Self.dona, "ana", "dono", nil),
+        ])
+        let ciclo = try viagem(papel: .dono, membros: donoEBia, userId: Self.dona)
+        let vm = ciclosVM(conta: Self.dona)
+        vm.allCiclos = [ciclo]
+        let api = FakeConviteAPI()
+        let modelo = participantes(api)
+        let calendario = Calendar(identifier: .gregorian)
+
+        let antes = MembrosNaTela.lista(membros: ciclo.membros, papelDeQuemVe: .dono, userIdLogado: Self.dona)
+        #expect(antes.linhas.count == 2)
+        #expect(antes.aviso == nil)
+        #expect(ViagemObservada(ciclo: ciclo, calendario: calendario).pessoas == 2)
+
+        let removeu = await modelo.remover(membroId: Self.bia, de: ciclo, ciclos: vm)
+
+        #expect(removeu)
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia)])
+        #expect(ciclo.membros?.map(\.id) == [Self.dona])
+        let lista = MembrosNaTela.lista(membros: ciclo.membros, papelDeQuemVe: .dono, userIdLogado: Self.dona)
+        #expect(lista.linhas.map(\.id) == [Self.dona])
+        #expect(lista.linhas.first?.ehVoce == true)
+        #expect(lista.aviso == "Só você está nesta viagem.")
+        let observada = ViagemObservada(ciclo: ciclo, calendario: calendario)
+        #expect(observada.pessoas == nil)
+        #expect(MembrosNaTela.textoDoCartao(pessoas: observada.pessoas) == nil)
+    }
+
     // MARK: Sair
 
     @Test func convidadoSaiEAViagemSomeDoAparelho() async throws {
@@ -329,6 +362,43 @@ struct ParticipantesDaViagemTests {
         #expect(resultado == .naoSaiu)
         #expect(modelo.erro == ConviteDaViagem.fraseSemConexao)
         #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).count == 1)
+    }
+
+    /// Referência da frase: uma falha comum do `DELETE` da saída usa a frase
+    /// inesperada já conhecida da tela.
+    @Test func sairComFalhaComumDoDeleteUsaFraseInesperada() async throws {
+        let ciclo = try viagem(papel: .convidado, membros: Self.membrosTres, userId: Self.bia)
+        let vm = ciclosVM(conta: Self.bia)
+        vm.allCiclos = [ciclo]
+        let api = FakeConviteAPI()
+        api.falhar(com: APIError.serverError(message: "erro interno", requestId: "r1", statusCode: 500))
+        let modelo = participantes(api)
+
+        let resultado = await modelo.sair(de: ciclo, ciclos: vm)
+
+        #expect(resultado == .naoSaiu)
+        #expect(modelo.erro == "Não foi possível concluir agora. Tente de novo.")
+        #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).count == 1)
+    }
+
+    /// Sessão sendo encerrada (ou usuário ainda não lido): sem id não há
+    /// como montar o `DELETE`; a saída falha visível, sem rede e sem tirar a
+    /// viagem do aparelho.
+    @Test func sairComIdDaContaNuloMostraErroSemChamarNemTirar() async throws {
+        let ciclo = try viagem(papel: .convidado, membros: Self.membrosTres, userId: Self.bia)
+        let vm = ciclosVM(conta: Self.bia)
+        vm.lerUsuario = { nil }
+        vm.allCiclos = [ciclo]
+        let api = FakeConviteAPI()
+        let modelo = participantes(api)
+
+        let resultado = await modelo.sair(de: ciclo, ciclos: vm)
+
+        #expect(resultado == .naoSaiu)
+        #expect(modelo.erro == "Não foi possível concluir agora. Tente de novo.")
+        #expect(api.chamadas.isEmpty)
+        #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).count == 1)
+        #expect(vm.allCiclos.map(\.id) == [ciclo.id])
     }
 
     // MARK: "Lançado por"

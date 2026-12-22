@@ -10,7 +10,9 @@
 //  `ParticipantesDaViagemViewModel`.
 //
 //  Viagem só do dono (sem convidados, ou `membros` ainda não carregado)
-//  não ganha nada daqui: nenhuma linha nova, nenhum item novo no menu.
+//  não ganha item novo no menu nem selo no cartão. Se a tela "Quem está na
+//  viagem" já está aberta quando o último convidado sai, o dono fica na
+//  lista com a explicação "Só você está nesta viagem.".
 //
 
 import Foundation
@@ -26,6 +28,8 @@ nonisolated enum MembrosNaTela {
     static let fraseDonoNaoSai = "Quem criou a viagem não pode sair dela."
     static let mensagemSair = "Você deixa de ver esta viagem. Os gastos que você lançou ficam nela."
     static let mensagemRemover = "Os gastos que a pessoa lançou ficam nela."
+    /// O dono removeu o último convidado na tela "Quem está na viagem".
+    static let fraseSoVoce = "Só você está nesta viagem."
     /// Nome que o servidor mandou vazio (não deveria acontecer).
     static let nomeSemUsername = "Pessoa da viagem"
 
@@ -74,6 +78,14 @@ nonisolated enum MembrosNaTela {
         let podeRemover: Bool
     }
 
+    /// O que a tela "Quem está na viagem" mostra.
+    nonisolated struct Lista: Equatable, Sendable {
+        let linhas: [Linha]
+        /// Explicação quando só resta o dono; `nil` com convidado ou sem
+        /// membros carregados.
+        let aviso: String?
+    }
+
     /// Dono primeiro, depois os convidados por ordem de entrada (`entrou_em`;
     /// sem data, depois dos que têm; empate na ordem em que vieram).
     static func ordenar(_ membros: [MembroDaViagem]) -> [MembroDaViagem] {
@@ -96,17 +108,40 @@ nonisolated enum MembrosNaTela {
     static func linhas(membros: [MembroDaViagem]?, papelDeQuemVe: PapelNaViagem,
                        userIdLogado: String?) -> [Linha] {
         guard compartilhada(membros), let membros else { return [] }
-        return ordenar(membros).map { membro in
-            let convidado = membro.papelNaViagem == .convidado
-            let ehVoce = membro.id == userIdLogado
-            return Linha(
-                id: membro.id,
-                nome: nome(membro),
-                papel: convidado ? rotuloConvidado : rotuloDono,
-                ehVoce: ehVoce,
-                podeRemover: papelDeQuemVe == .dono && convidado && !ehVoce
-            )
+        return ordenar(membros).map {
+            linha(de: $0, papelDeQuemVe: papelDeQuemVe, userIdLogado: userIdLogado)
         }
+    }
+
+    /// A lista da tela "Quem está na viagem". Com convidado, é a mesma de
+    /// `linhas` e não tem aviso. Quando o último convidado sai, o dono fica
+    /// na lista e o aviso explica que só ele restou — a tela já aberta não
+    /// fica vazia nem mostra o dono sem explicação.
+    static func lista(membros: [MembroDaViagem]?, papelDeQuemVe: PapelNaViagem,
+                      userIdLogado: String?) -> Lista {
+        let normais = linhas(membros: membros, papelDeQuemVe: papelDeQuemVe, userIdLogado: userIdLogado)
+        guard normais.isEmpty else { return Lista(linhas: normais, aviso: nil) }
+        guard papelDeQuemVe == .dono, let membros, membros.count == 1,
+              let dono = membros.first, dono.papelNaViagem == .dono else {
+            return Lista(linhas: [], aviso: nil)
+        }
+        return Lista(
+            linhas: [linha(de: dono, papelDeQuemVe: papelDeQuemVe, userIdLogado: userIdLogado)],
+            aviso: fraseSoVoce
+        )
+    }
+
+    private static func linha(de membro: MembroDaViagem, papelDeQuemVe: PapelNaViagem,
+                              userIdLogado: String?) -> Linha {
+        let convidado = membro.papelNaViagem == .convidado
+        let ehVoce = membro.id == userIdLogado
+        return Linha(
+            id: membro.id,
+            nome: nome(membro),
+            papel: convidado ? rotuloConvidado : rotuloDono,
+            ehVoce: ehVoce,
+            podeRemover: papelDeQuemVe == .dono && convidado && !ehVoce
+        )
     }
 
     static func nome(_ membro: MembroDaViagem) -> String {

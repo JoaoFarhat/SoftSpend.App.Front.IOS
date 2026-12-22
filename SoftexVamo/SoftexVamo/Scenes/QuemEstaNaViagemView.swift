@@ -23,10 +23,11 @@ struct QuemEstaNaViagemView: View {
     private var ciclo: CicloSoftex? { viewModel.ciclo(id: cicloId) }
 
     var body: some View {
-        let linhas = ciclo.map {
-            MembrosNaTela.linhas(membros: $0.membros, papelDeQuemVe: $0.papelNaViagem,
-                                 userIdLogado: viewModel.idDoUsuarioLogado)
-        } ?? []
+        let lista = ciclo.map {
+            MembrosNaTela.lista(membros: $0.membros, papelDeQuemVe: $0.papelNaViagem,
+                                userIdLogado: viewModel.idDoUsuarioLogado)
+        }
+        let linhas = lista?.linhas ?? []
 
         ScrollView {
             VStack(alignment: .leading, spacing: Espaco.g) {
@@ -39,6 +40,13 @@ struct QuemEstaNaViagemView: View {
                     }
                 }
                 .background(Tema.superficie, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+
+                if let aviso = lista?.aviso {
+                    Text(aviso)
+                        .font(.subheadline)
+                        .foregroundStyle(Tema.textoFraco)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if linhas.contains(where: \.podeRemover),
                    let motivo = AcoesDaViagem.motivoDesligada(conectado: rede.isConnected) {
