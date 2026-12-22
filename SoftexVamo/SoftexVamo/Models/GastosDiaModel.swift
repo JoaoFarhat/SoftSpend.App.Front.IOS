@@ -370,6 +370,12 @@ nonisolated extension DivisaoDoGasto {
     }
 }
 
+nonisolated struct GastoApagado: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        "Este gasto foi apagado. A edição não foi salva."
+    }
+}
+
 /// A divisão por valores pedida tem partes que não somam o valor do gasto
 /// (regra 4 do plano: "só salva quando a soma bate"). Lançado pelo
 /// `CiclosViewModel` antes de mexer no banco; a tela mostra o

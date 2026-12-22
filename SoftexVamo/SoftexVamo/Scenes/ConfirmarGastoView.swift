@@ -830,6 +830,8 @@ struct ConfirmarGastoView: View {
                     }
                 }
                 aoSalvar()
+            } catch let erro as GastoApagado {
+                rascunho.aviso = erro.localizedDescription
             } catch is FalhaComprovante {
                 rascunho.aviso = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."
             } catch let erro as CotacaoFaltando {
