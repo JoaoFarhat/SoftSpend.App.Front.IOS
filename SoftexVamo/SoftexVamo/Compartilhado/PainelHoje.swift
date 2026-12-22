@@ -22,6 +22,45 @@ nonisolated struct DiaPainel: Codable, Equatable, Sendable {
     var gasto: Decimal
 }
 
+/// Uma viagem no painel: a parte do resumo que vale para a viagem atual e
+/// para a próxima, quando ela começa logo depois.
+nonisolated struct ViagemPainel: Codable, Equatable, Sendable {
+    var cicloId: UUID
+    var cidade: String
+    var diaria: Decimal
+    var dias: [DiaPainel]
+
+    /// Situação de `agora` nesta viagem. A data de hoje é a data em que
+    /// `agora` cai no fuso do `calendario` — o de quem chama, sem padrão
+    /// (`docs/fuso-horario.md`); os dias da viagem são datas de calendário.
+    func situacao(em agora: Date, calendario: Calendar) -> SituacaoHoje {
+        let hoje = DiaCivil(instante: agora, fuso: calendario.timeZone).texto
+
+        let ordenados = dias.sorted { $0.data < $1.data }
+        guard let primeiro = ordenados.first, let ultimo = ordenados.last else { return .semViagem }
+
+        if hoje < primeiro.data {
+            return .antes(diasFaltando: Self.diasEntre(hoje, e: primeiro.data))
+        }
+        if hoje > ultimo.data { return .encerrada }
+
+        if let i = ordenados.firstIndex(where: { $0.data == hoje }) {
+            let gasto = ordenados[i].gasto
+            return .durante(livre: diaria - gasto, gasto: gasto, dia: i + 1, de: ordenados.count)
+        }
+        // Buraco no meio (dia fora da lista): hoje conta como dia sem gasto.
+        let posicao = ordenados.filter { $0.data < hoje }.count + 1
+        return .durante(livre: diaria, gasto: 0, dia: posicao, de: ordenados.count)
+    }
+
+    /// Dias de calendário entre duas datas `"yyyy-MM-dd"`; 0 se algum texto
+    /// não é uma data nesse formato.
+    private static func diasEntre(_ de: String, e ate: String) -> Int {
+        guard let ini = DiaCivil(texto: de), let fim = DiaCivil(texto: ate) else { return 0 }
+        return ini.dias(ate: fim)
+    }
+}
+
 /// O que o widget mostra para "hoje".
 nonisolated enum SituacaoHoje: Equatable, Sendable {
     /// Sem resumo gravado ou viagem sem dias.
@@ -52,6 +91,10 @@ nonisolated struct PainelHoje: Codable, Equatable, Sendable {
     var cidade: String
     var diaria: Decimal
     var dias: [DiaPainel]
+    /// A próxima viagem quando começa até 2 dias depois do fim da atual. JSON
+    /// gravado antes desta chave decodifica `nil` — a adição é compatível e a
+    /// `versao` continua 1.
+    var proxima: ViagemPainel? = nil
 
     /// App Group compartilhado entre o app e o widget.
     static let suite = "group.br.com.softspend.app"
@@ -60,27 +103,28 @@ nonisolated struct PainelHoje: Codable, Equatable, Sendable {
     /// `kind` do widget que lê o resumo.
     static let kindWidget = "SoftSpendHoje"
 
-    /// Situação de `agora` na viagem do resumo. A data de hoje é a data em que
-    /// `agora` cai no fuso do `calendario` — o de quem chama, sem padrão
-    /// (`docs/fuso-horario.md`); os dias do resumo são datas de calendário.
+    /// A viagem principal do resumo, na mesma forma da `proxima`.
+    var viagemAtual: ViagemPainel {
+        ViagemPainel(cicloId: cicloId, cidade: cidade, diaria: diaria, dias: dias)
+    }
+
+    /// A viagem que vale em `agora`: a atual enquanto o dia de `agora` não
+    /// passa do último dia dela; depois disso, a `proxima` gravada (quando há).
+    /// É o que permite a virada de viagem sem o app regravar o resumo.
+    func vigente(em agora: Date, calendario: Calendar) -> ViagemPainel {
+        let atual = viagemAtual
+        guard let proxima,
+              let ultimo = atual.dias.map(\.data).max(),
+              DiaCivil(instante: agora, fuso: calendario.timeZone).texto > ultimo else {
+            return atual
+        }
+        return proxima
+    }
+
+    /// Situação de `agora` na viagem principal do resumo — sem a troca para a
+    /// próxima. Quem responde ou desenha "hoje" deve usar `vigente` primeiro.
     func situacao(em agora: Date, calendario: Calendar) -> SituacaoHoje {
-        let hoje = DiaCivil(instante: agora, fuso: calendario.timeZone).texto
-
-        let ordenados = dias.sorted { $0.data < $1.data }
-        guard let primeiro = ordenados.first, let ultimo = ordenados.last else { return .semViagem }
-
-        if hoje < primeiro.data {
-            return .antes(diasFaltando: Self.diasEntre(hoje, e: primeiro.data))
-        }
-        if hoje > ultimo.data { return .encerrada }
-
-        if let i = ordenados.firstIndex(where: { $0.data == hoje }) {
-            let gasto = ordenados[i].gasto
-            return .durante(livre: diaria - gasto, gasto: gasto, dia: i + 1, de: ordenados.count)
-        }
-        // Buraco no meio (dia fora da lista): hoje conta como dia sem gasto.
-        let posicao = ordenados.filter { $0.data < hoje }.count + 1
-        return .durante(livre: diaria, gasto: 0, dia: posicao, de: ordenados.count)
+        viagemAtual.situacao(em: agora, calendario: calendario)
     }
 
     // MARK: Bloqueio do app (docs/bloqueio-do-app.md)
@@ -136,12 +180,5 @@ nonisolated struct PainelHoje: Codable, Equatable, Sendable {
         guard defaults.object(forKey: chave) != nil else { return false }
         defaults.removeObject(forKey: chave)
         return true
-    }
-
-    /// Dias de calendário entre duas datas `"yyyy-MM-dd"`; 0 se algum texto
-    /// não é uma data nesse formato.
-    private static func diasEntre(_ de: String, e ate: String) -> Int {
-        guard let ini = DiaCivil(texto: de), let fim = DiaCivil(texto: ate) else { return 0 }
-        return ini.dias(ate: fim)
     }
 }

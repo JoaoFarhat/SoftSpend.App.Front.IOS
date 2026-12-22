@@ -330,6 +330,19 @@ actor SyncActor: ModelActor {
         contexto.delete(dia)
     }
 
+    /// Apaga a viagem no aparelho. A cascata leva os dias, e os dias levam os
+    /// gastos — inclusive os que ainda não tinham subido.
+    private func descartar(_ ciclo: CicloSoftex, em contexto: ModelContext) {
+        contexto.delete(ciclo)
+    }
+
+    /// 404 no PUT da viagem: ela foi apagada em outro aparelho.
+    private func descartarCiclo(_ uuid: UUID, etapa: String) {
+        gravar(FetchDescriptor<CicloSoftex>(predicate: #Predicate { $0.id == uuid }), etapa: etapa) { ciclo, contexto in
+            descartar(ciclo, em: contexto)
+        }
+    }
+
     /// 404 no POST do dia: a viagem foi apagada em outro aparelho.
     private func descartarDia(_ uuid: UUID, etapa: String) {
         gravar(FetchDescriptor<DiaSoftex>(predicate: #Predicate { $0.id == uuid }), etapa: etapa) { dia, contexto in
@@ -533,11 +546,18 @@ actor SyncActor: ModelActor {
             }
         } catch {
             guard await mesmoUsuario() else { return }
-            if freia(PoliticaDeReenvio.classificar(error)) {
+            let classe = PoliticaDeReenvio.classificar(error)
+            if freia(classe) {
                 gravarCiclo(cicloUUID, etapa: "sincronizarEdicaoCiclo-limite") { atual, _ in
                     aplicar(.aguardandoLimite, em: atual, agora: agora)
                 }
                 logger.info("sincronizarEdicaoCiclo: PUT recusado, limite por minuto")
+                return
+            }
+            if classe == .naoEncontrado {
+                // T4: a viagem foi apagada em outro aparelho — ela é
+                // descartada no aparelho com os dias e gastos, sem requisição.
+                descartarCiclo(cicloUUID, etapa: "sincronizarEdicaoCiclo-404")
                 return
             }
             registrarFalha("sincronizarEdicaoCiclo: PUT falhou", error)

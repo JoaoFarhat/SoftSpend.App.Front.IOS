@@ -47,6 +47,10 @@ nonisolated enum LimiteValor {
     /// R$ 99.999.999,99.
     static let maximo = Decimal(string: "99999999.99")!
 
+    static let maximoOriginal = Decimal(string: "9999999999.99")!
+
     /// Frase única do teto, mostrada no formulário da viagem e no do gasto.
     static let mensagem = "O valor máximo é R$ 99.999.999,99"
+
+    static let mensagemOriginal = "O valor máximo é 9.999.999.999,99"
 }

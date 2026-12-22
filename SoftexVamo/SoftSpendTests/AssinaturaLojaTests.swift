@@ -43,6 +43,13 @@ struct AssinaturaLojaTests {
         )
     }
 
+    private func estado(token: UUID, status: String = "none") -> AssinaturaResponse {
+        AssinaturaResponse(
+            status: status, temAcesso: true, expiraEm: nil, produto: nil,
+            appAccountToken: token.uuidString
+        )
+    }
+
     /// Espera uma condição que depende de uma `Task` em segundo plano.
     private func esperar(_ condicao: () -> Bool) async throws {
         for _ in 0..<200 {
@@ -111,6 +118,22 @@ struct AssinaturaLojaTests {
         await vm.comprar(mensal)
         #expect(loja.compras.isEmpty)
         #expect(vm.mensagem?.ehFalha == true)
+    }
+
+    @Test func comprarRecarregaEstadoGuardadoDeOutraConta() async {
+        let tokenA = UUID()
+        let tokenB = UUID()
+        api.estado = estado(token: tokenA)
+        await vm.carregarEstado()
+        #expect(api.leituras == 1)
+
+        sessao.userId = "usuario-2"
+        api.estado = estado(token: tokenB)
+        await vm.comprar(mensal)
+
+        #expect(api.leituras == 2)
+        #expect(loja.compras.count == 1)
+        #expect(loja.compras.first?.token == tokenB)
     }
 
     @Test func compraDeOutraContaNaoFinalizaNemRepete() async {
@@ -206,6 +229,51 @@ struct AssinaturaLojaTests {
         await vm.trocouUsuario()
         #expect(vm.estado == nil)
         #expect(vm.jaAssina == false)
+    }
+
+    @Test func leituraDaContaAnteriorNaoSobrescreveOEstadoDaContaNova() async {
+        let tokenA = UUID()
+        let tokenB = UUID()
+        api.estado = estado(token: tokenA)
+        let portao = api.segurarProximaLeitura()
+        async let leituraA: Void = vm.carregarEstado()
+        await portao.aguardarChegada()
+
+        sessao.userId = "usuario-2"
+        api.estado = estado(token: tokenB)
+        await vm.trocouUsuario()
+        #expect(vm.estado?.appAccountToken == tokenB.uuidString)
+
+        await portao.liberar()
+        await leituraA
+
+        #expect(vm.estado?.appAccountToken == tokenB.uuidString)
+        #expect(api.leituras == 2)
+    }
+
+    @Test func envioDaContaAnteriorNaoSobrescreveOEstadoDaContaNova() async {
+        let tokenA = UUID()
+        let tokenB = UUID()
+        api.estado = estado(token: tokenA)
+        await vm.carregarEstado()
+        api.depoisDeAceitar = estado(token: tokenA, status: "active")
+        let transacao = loja.transacao(id: 60, token: tokenA)
+        let portao = api.segurarProximoEnvio()
+        async let resultadoA = vm.enviar(transacao)
+        await portao.aguardarChegada()
+
+        sessao.userId = "usuario-2"
+        api.estado = estado(token: tokenB)
+        await vm.trocouUsuario()
+        #expect(vm.estado?.appAccountToken == tokenB.uuidString)
+
+        await portao.liberar()
+        let resultado = await resultadoA
+
+        #expect(resultado == .aceita)
+        #expect(vm.estado?.appAccountToken == tokenB.uuidString)
+        #expect(api.jwsRecebidos == ["jws-60"])
+        #expect(linha.passos.contains("finish:60"))
     }
 
     // MARK: Restaurar
