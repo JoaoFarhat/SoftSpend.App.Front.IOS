@@ -182,6 +182,7 @@ struct RegisterView: View {
                     .larguraLegivel()
             }
             .background(Tema.fundo.ignoresSafeArea())
+            .anunciarErro(authService.errorMessage)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
