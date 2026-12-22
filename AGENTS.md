@@ -608,12 +608,20 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
 
-Apagar ou editar gasto é idempotente diante da exclusão local: se o id não
-aparece nos dias da viagem aberta ou o gasto já tem `deletadoEm`,
-`deleteGasto` e `editGasto` terminam sem gravar nada — o segundo toque não
-desconta o valor de novo, não troca a data da exclusão nem faz um gasto
-`.synced` voltar a `.pending`, e a edição não muda campo, total ou saldo.
-Testes em `SoftSpendTests/ApagarGastoDuasVezesTests.swift`.
+Apagar gasto é idempotente diante da exclusão local: se o id não aparece nos
+dias da viagem aberta ou o gasto já tem `deletadoEm`, `deleteGasto` termina
+sem gravar nada — o segundo toque não desconta o valor de novo, não troca a
+data da exclusão nem faz um gasto `.synced` voltar a `.pending`. Editar o
+gasto ou mexer na nota dele avisa sem gravar nada: `editGasto` lança
+`GastoApagado` ("Este gasto foi apagado. A edição não foi salva.") quando o id
+não aparece nos dias da viagem aberta ou o gasto já tem `deletadoEm`;
+`anexarComprovante` e `removerComprovante` lançam o mesmo erro quando o gasto
+não está no aparelho ou já tem `deletadoEm`. `editGasto` também lança quando
+o dia de destino tem `deletadoEm`. `LancamentoGasto.salvar` relança esse erro
+sem embrulhar em `FalhaComprovante`, e `ConfirmarGastoView` mostra a frase no
+formulário sem fechar a tela. Testes em
+`SoftSpendTests/ApagarGastoDuasVezesTests.swift`, `CiclosViewModelTests.swift`
+e `LancamentoGastoTests.swift`.
 
 **Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`

@@ -1714,8 +1714,8 @@ final class CiclosViewModel: ObservableObject {
         guard let modelContext else {
             throw Self.erroDeGravacaoLocal()
         }
-        guard let gasto = encontrarGasto(id: gastoId) else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
+        guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
+            throw GastoApagado()
         }
         try gasto.gravarComprovante(imageData, crypto: crypto)
         gasto.comprovanteMime = mime
@@ -1732,8 +1732,8 @@ final class CiclosViewModel: ObservableObject {
         guard let modelContext else {
             throw Self.erroDeGravacaoLocal()
         }
-        guard let gasto = encontrarGasto(id: gastoId) else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
+        guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
+            throw GastoApagado()
         }
         gasto.removerComprovante()
         gasto.comprovanteParaRemover = true
@@ -1815,16 +1815,17 @@ final class CiclosViewModel: ObservableObject {
             throw APIError.serverError(message: "Ciclo atual não possui dias", requestId: "-", statusCode: 404)
         }
         guard let oldDiaIndex = dias.firstIndex(where: { $0.gastos.contains(where: { $0.id == gastoId }) }) else {
-            return
+            throw GastoApagado()
         }
         guard let oldGastoIndex = dias[oldDiaIndex].gastos.firstIndex(where: { $0.id == gastoId }) else {
-            return
+            throw GastoApagado()
         }
         let gastoLocal = dias[oldDiaIndex].gastos[oldGastoIndex]
-        guard gastoLocal.deletadoEm == nil else { return }
+        guard gastoLocal.deletadoEm == nil else { throw GastoApagado() }
         guard let newDiaIndex = dias.firstIndex(where: { $0.id == novoDia.id }) else {
             throw APIError.serverError(message: "Dia de destino não encontrado", requestId: "-", statusCode: 404)
         }
+        guard dias[newDiaIndex].deletadoEm == nil else { throw GastoApagado() }
 
         if case .definir(let nova) = divisao, !nova.fecha(com: value) {
             throw ErroDivisaoNaoFecha()

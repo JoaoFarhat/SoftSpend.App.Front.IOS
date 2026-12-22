@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import UIKit
+import SwiftData
 @testable import SoftSpend
 
 /// `.serialized` porque os testes de leitura mexem na chave real de
@@ -222,5 +223,83 @@ struct LancamentoGastoTests {
         let decodificada = try #require(UIImage(data: dados))
 
         #expect(decodificada.size == original.size)
+    }
+
+    // MARK: - Gasto apagado no meio da edição
+
+    private func cenarioDeEdicao() throws -> (
+        container: ModelContainer, ctx: ModelContext, dia: DiaSoftex,
+        gasto: GastosDia, vm: CiclosViewModel
+    ) {
+        let container = try ModelContainer(
+            for: CicloSoftex.self, DiaSoftex.self, GastosDia.self,
+            configurations: ModelConfiguration(UUID().uuidString, isStoredInMemoryOnly: true)
+        )
+        let ctx = ModelContext(container)
+        let ciclo = CicloSoftex(
+            valor_total: 200, gasto_total: 25,
+            periodo: "01/09 - 02/09", diaria: 100, titulo: "Cuiabá, MT", dias: []
+        )
+        ciclo.backendId = 7
+        ciclo.syncStatus = .synced
+        ctx.insert(ciclo)
+        let dia = DiaSoftex(dia: DiaCivil.de("2026-09-01"), saldo: 75)
+        dia.backendId = 50
+        dia.syncStatus = .synced
+        ctx.insert(dia)
+        dia.ciclo = ciclo
+        let gasto = GastosDia(valor: 25, titulo: "Almoço", categoria: .ALIMENTACAO, dia: dia)
+        gasto.backendId = 60
+        gasto.syncStatus = .synced
+        ctx.insert(gasto)
+        try ctx.save()
+
+        let vm = CiclosViewModel(
+            estaConectado: { false },
+            observarRede: false,
+            crypto: ComprovanteCrypto(armazem: ArmazemDeChaveFalso())
+        )
+        vm.modelContext = ctx
+        vm.pedirEnvio = {}
+        vm.allCiclos = [ciclo]
+        vm.atualCiclo = ciclo
+        return (container, ctx, dia, gasto, vm)
+    }
+
+    private func rascunhoDeEdicao(_ gasto: GastosDia) -> RascunhoGasto {
+        let rascunho = RascunhoGasto(editando: gasto)
+        rascunho.titulo = "Jantar"
+        rascunho.valorTexto = "40,00"
+        rascunho.dadosComprovante = Data([1, 2, 3])
+        return rascunho
+    }
+
+    /// A leitura da viagem tirou o gasto enquanto o formulário estava aberto:
+    /// o Salvar avisa em vez de fechar como se tivesse gravado.
+    @Test func salvarEdicaoDeGastoJaApagadoLancaGastoApagado() async throws {
+        let cenario = try cenarioDeEdicao()
+        let rascunho = rascunhoDeEdicao(cenario.gasto)
+        cenario.ctx.delete(cenario.gasto)
+        try cenario.ctx.save()
+
+        await #expect(throws: GastoApagado.self) {
+            try await rascunho.salvar(em: cenario.vm)
+        }
+    }
+
+    /// A exclusão chega na estreita janela depois do `editGasto` e antes da
+    /// nota: mesmo assim o erro não vira `FalhaComprovante`.
+    @Test func salvarComGastoApagadoAntesDaNotaLancaGastoApagado() async throws {
+        let cenario = try cenarioDeEdicao()
+        var apagou = false
+        cenario.vm.replanejarLembretes = { _, _ in
+            guard !apagou else { return }
+            apagou = true
+            cenario.gasto.deletadoEm = .now
+        }
+
+        await #expect(throws: GastoApagado.self) {
+            try await rascunhoDeEdicao(cenario.gasto).salvar(em: cenario.vm)
+        }
     }
 }

@@ -684,6 +684,8 @@ final class RascunhoGasto {
                 } else if removerSalvo {
                     try await viewModel.removerComprovante(gastoId: gastoId)
                 }
+            } catch let erro as GastoApagado {
+                throw erro
             } catch {
                 // O gasto já foi salvo; só o comprovante falhou.
                 throw FalhaComprovante(causa: error)
