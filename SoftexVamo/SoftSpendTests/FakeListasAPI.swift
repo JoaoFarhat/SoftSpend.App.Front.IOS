@@ -18,6 +18,7 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
     private var _diasPorCiclo: [Int: [DiaSoftex]]
     private var _antesDeChamados: [Int?] = []
     private var _limitChamados: [Int] = []
+    private var _compartilhadasChamados: [Bool] = []
     private var _diasBuscados: [Int] = []
     private var _diasSkipsChamados: [Int] = []
     private var portoes: [Endpoint: Portao] = [:]
@@ -50,15 +51,18 @@ nonisolated final class FakeListasAPI: ListasAPI, @unchecked Sendable {
     /// `antes_de` de cada chamada de `fetchCicloResumo`, na ordem.
     var antesDeChamados: [Int?] { lock.lock(); defer { lock.unlock() }; return _antesDeChamados }
     var limitChamados: [Int] { lock.lock(); defer { lock.unlock() }; return _limitChamados }
+    /// `compartilhadas` de cada chamada de `fetchCicloResumo`, na ordem.
+    var compartilhadasChamados: [Bool] { lock.lock(); defer { lock.unlock() }; return _compartilhadasChamados }
     /// `cicloId` de cada chamada de `fetchDias`, na ordem.
     var diasBuscados: [Int] { lock.lock(); defer { lock.unlock() }; return _diasBuscados }
     /// `skip` de cada chamada de `fetchDias`, na mesma ordem de `diasBuscados`.
     var diasSkipsChamados: [Int] { lock.lock(); defer { lock.unlock() }; return _diasSkipsChamados }
 
-    func fetchCicloResumo(antesDe: Int?, skip: Int, limit: Int) async throws -> [CicloSoftex] {
+    func fetchCicloResumo(antesDe: Int?, skip: Int, limit: Int, compartilhadas: Bool) async throws -> [CicloSoftex] {
         let entrada = lock.withLock { () -> (pagina: [CicloSoftex], portao: Portao?) in
             _antesDeChamados.append(antesDe)
             _limitChamados.append(limit)
+            _compartilhadasChamados.append(compartilhadas)
             let pagina = _paginas.isEmpty ? [] : _paginas.removeFirst()
             return (pagina, portoes[.resumo])
         }

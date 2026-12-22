@@ -20,6 +20,10 @@ enum Rota: Hashable {
     case fecharViagem(UUID)
     /// "Dividir a viagem" (saldos e acerto), só em viagem com grupo.
     case dividirViagem(UUID)
+    /// "Convidar": o dono gera o código da viagem compartilhada.
+    case convidar(UUID)
+    /// "Entrar com código", aberta em Viagens.
+    case entrarComCodigo
     case perfil
 }
 

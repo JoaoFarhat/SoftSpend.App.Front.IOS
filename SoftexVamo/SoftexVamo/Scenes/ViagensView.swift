@@ -118,6 +118,17 @@ struct ViagensView: View {
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // Viagem compartilhada: entrar na viagem de outra conta.
+                Button { abrirRota(.entrarComCodigo) } label: {
+                    Label("Entrar com código", systemImage: "person.badge.plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Tema.marcaTexto)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, Espaco.g + 10)
+                .padding(.top, Espaco.p)
+                .accessibilityHint("Entra na viagem de outra pessoa com o código que ela mandou")
                 if carregandoObservador {
                     HStack {
                         Spacer()
@@ -357,6 +368,16 @@ struct DetalheViagemView: View {
     var body: some View {
         TodosGastosView(cicloId: cicloId)
             .toolbar {
+                // Viagem compartilhada: só o dono convida.
+                if let ciclo, ConviteDaViagem.podeConvidar(ciclo) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { abrirRota(.convidar(ciclo.id)) } label: {
+                            Image(systemName: "person.badge.plus")
+                        }
+                        .tint(Tema.marcaTexto)
+                        .accessibilityLabel("Convidar")
+                    }
+                }
                 if let ciclo {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
@@ -373,9 +394,13 @@ struct DetalheViagemView: View {
                                     Label("Dividir a viagem", systemImage: "person.2")
                                 }
                             }
-                            Button { editando = ciclo } label: { Label("Editar viagem", systemImage: "pencil") }
-                            Button(role: .destructive) { confirmarExclusao = true } label: {
-                                Label("Excluir viagem", systemImage: "trash")
+                            // Convidado não edita nem apaga a viagem (o
+                            // `CiclosViewModel` recusaria com "Só quem criou...").
+                            if !ciclo.ehConvidado {
+                                Button { editando = ciclo } label: { Label("Editar viagem", systemImage: "pencil") }
+                                Button(role: .destructive) { confirmarExclusao = true } label: {
+                                    Label("Excluir viagem", systemImage: "trash")
+                                }
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
