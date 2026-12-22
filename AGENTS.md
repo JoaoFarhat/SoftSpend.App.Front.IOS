@@ -922,11 +922,17 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   compila também no widget): resumo `Codable` gravado no `UserDefaults` do
   App Group `group.br.com.softspend.app` (chave `painelHoje`) — o banco
   SwiftData fica fora do grupo, por isso o resumo vai por defaults.
-  `gravar` devolve `true` só na mudança; `situacao(em:calendario:)` acha hoje
+  `gravar` devolve `true` só na mudança. `ViagemPainel` é a forma comum da
+  viagem (cicloId, cidade, diária e dias); o painel guarda a atual nos campos
+  de sempre e pode guardar `proxima` (opcional: JSON antigo sem a chave lê
+  `nil`, sem subir a `versao`). `vigente(em:calendario:)` devolve a atual ou,
+  depois do último dia dela, a próxima; `situacao(em:calendario:)` acha hoje
   pela data em que o instante cai no fuso do `calendario` (sem padrão;
   `DiaCivil`, que também compila no widget).
 - `Services/PainelHojeApp.swift` (só app): `montar` usa `cicloDoInicio` +
-  `ResumoViagem`; `atualizar` grava (ou apaga, sem viagem) e chama
+  `ResumoViagem` e preenche `proxima` com a viagem viva do mesmo usuário mais
+  próxima que começa depois do fim da atual, em até 2 dias; `atualizar` grava
+  (ou apaga, sem viagem) e chama
   `WidgetCenter.reloadTimelines(ofKind: "SoftSpendHoje")` só na mudança.
 - `atualizar` é chamado depois do save em `CiclosViewModel.salvarLocal` (e
   no de `createNewGasto`/`editGasto`/`deleteGasto`), no
@@ -952,7 +958,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   frase a partir do `PainelHoje` já gravado: só responde se `painel.userId`
   for o usuário salvo; `.semViagem`, resumo ausente/ilegível ou conta
   diferente caem na neutra "Não achei uma viagem em andamento. Abra o
-  SoftSpend." Usa `painel.situacao(em:)`, `nomeCidade` e `formatarBRL`.
+  SoftSpend." Usa `painel.vigente(em:calendario:)` — depois do último dia da
+  viagem atual, a `proxima` gravada — e dele tira cidade, diária e situação,
+  com `nomeCidade` e `formatarBRL`.
 - `Intents/QuantoPossoGastarIntent.swift` só lê
   `PainelHoje.ler(de: PainelHojeApp.userDefaults)` e `UsuarioSalvo.id()` e
   devolve `.result(dialog:)`; não abre o app, o banco, o cofre nem chama rede
