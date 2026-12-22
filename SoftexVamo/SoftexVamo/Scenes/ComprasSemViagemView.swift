@@ -202,9 +202,10 @@ struct ComprasSemViagemView: View {
 
     // MARK: Ações
 
-    /// "Lançar": grava o gasto no dia da compra (o item sai da fila só depois
-    /// do `save`, dentro de `RegistroApplePay.lancar`) e sobe para o servidor
-    /// como qualquer gasto. Com o iPhone sem espaço (`ErroRegistro.semEspaco`)
+    /// "Lançar": grava o gasto no dia da compra (o item sai da fila antes do
+    /// `save`, dentro de `RegistroApplePay.lancar`; se o save falha, ele volta)
+    /// e sobe para o servidor como qualquer gasto. Com o iPhone sem espaço
+    /// (`ErroRegistro.semEspaco`)
     /// a compra fica na fila e o aviso pede para liberar espaço e tentar de novo.
     /// Fila ilegível (`ErroRegistro.filaIlegivel`) também não tira a compra da
     /// tela: a pessoa vê o aviso e pode tentar de novo.

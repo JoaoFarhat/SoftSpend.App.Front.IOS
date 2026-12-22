@@ -889,13 +889,15 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   "Lançar em …" nem "Crie a viagem desta data para lançar". Sem viagem para
   a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
   para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
-  duplo vira no-op), tira o item da fila depois do `save` e grava
-  `criadoEm = recebidaEm`. Se essa conferência não consegue ler a fila,
-  `ErroRegistro.filaIlegivel` sai antes de gravar e a folha mostra "Não foi
+  duplo vira no-op), tira o item da fila **antes** do `save` e grava
+  `criadoEm = recebidaEm`; se a remoção não regrava o arquivo,
+  `ErroRegistro.filaIlegivel` sai antes de gravar, e a folha mostra "Não foi
   possível ler esta compra agora. Tente de novo." — sem recarregar a lista,
-  para a compra não sumir como se tivesse sido lançada. O `CiclosLocais.vivos`
-  segue trocando falha por lista vazia para o registro do Apple Pay guardar
-  a compra na fila.
+  para a compra não sumir como se tivesse sido lançada. Se o `save` falha, a
+  compra volta para a fila antes de o erro subir, e o gasto que ficou
+  pendente no contexto é descartado para não subir num `save` posterior.
+  O `CiclosLocais.vivos` segue trocando falha por lista vazia para o
+  registro do Apple Pay guardar a compra na fila.
 - `Scenes/ComoLigarApplePayView.swift` — tela de ajuda na seção Preferências
   de `PerfilView` (linha "Apple Pay (atalho)"); a automação é criada pelo
   usuário no app Atalhos (a Apple não permite criar pelo app). O passo a

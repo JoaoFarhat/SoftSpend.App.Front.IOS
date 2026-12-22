@@ -37,9 +37,9 @@ nonisolated enum ErroRegistro: Error, Equatable {
     /// sairia da fila para sempre. A recusa vem antes de gravar e sem tirar
     /// da fila: liberado o espaço, a compra ainda está lá para lançar.
     case semEspaco
-    /// A fila existe mas não lê nem para conferir o `id` antes do "Lançar".
-    /// A recusa vem antes de gravar e sem mexer na fila — criar o gasto sem
-    /// conseguir tirar a compra depois abriria caminho para lançá-la de novo.
+    /// A fila existe mas não lê para conferir o `id` antes do "Lançar", ou
+    /// não regrava ao tirar a compra. A recusa vem antes de gravar — criar o
+    /// gasto sem conseguir tirar a compra abriria caminho para lançá-la de novo.
     case filaIlegivel
 }
 
@@ -258,21 +258,25 @@ enum RegistroApplePay {
     }
 
     /// Lança um item da fila "sem viagem" no dia escolhido (§1.5, usado pela
-    /// folha do aviso do Início). O item sai da fila só **depois** do `save`:
-    /// falhou o save, o item fica. E só grava se o `id` ainda estiver na fila —
+    /// folha do aviso do Início). Só grava se o `id` ainda estiver na fila —
     /// a `compras` da folha é uma cópia e um toque duplo em "Lançar" não pode
-    /// criar o gasto duas vezes (o segundo toque vira no-op). Falha dessa
-    /// leitura lança `ErroRegistro.filaIlegivel` antes de qualquer gravação:
-    /// nenhum gasto nasce e a fila não é mexida.
+    /// criar o gasto duas vezes (o segundo toque vira no-op). O item sai da
+    /// fila **antes** do `save`: se essa remoção não consegue ler ou regravar
+    /// o arquivo, `ErroRegistro.filaIlegivel` sai antes de qualquer gravação;
+    /// se o `save` falha depois, a compra volta para a fila e o erro do `save`
+    /// é lançado. Assim a compra nunca fica lançada e ao mesmo tempo visível
+    /// para um segundo toque criar o gasto de novo.
     ///
     /// `semEspaco` espelha `BancoLocal.semEspacoNoDisco` e entra por parâmetro
     /// para o teste: `true` recusa com `ErroRegistro.semEspaco` **antes** de
     /// gravar e sem tirar da fila — com o banco só em memória, o gasto e a
-    /// compra se perderiam ao fechar o app.
+    /// compra se perderiam ao fechar o app. `salvar` é a costura que deixa o
+    /// teste simular a falha do `save` sem depender de erro real do SwiftData.
     static func lancar(_ compra: CompraAguardandoViagem, em dia: DiaSoftex,
                        contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
-                       semEspaco: Bool = BancoLocal.semEspacoNoDisco) throws {
+                       semEspaco: Bool = BancoLocal.semEspacoNoDisco,
+                       salvar: @MainActor (ModelContext) throws -> Void = { try $0.save() }) throws {
         guard !semEspaco else { throw ErroRegistro.semEspaco }
         guard dia.ciclo != nil else { throw ErroRegistro.diaSemViagem }
         let estaNaFila: Bool
@@ -286,11 +290,22 @@ enum RegistroApplePay {
             logger.info("Lançar ignorado: a compra \(compra.id, privacy: .public) já saiu da fila")
             return
         }
-        // `criadoEm` guarda quando a compra aconteceu, não quando foi lançada.
-        try gravarGasto(valor: compra.valor, titulo: compra.estabelecimento,
-                        categoria: compra.categoria, dia: dia,
-                        agora: compra.recebidaEm, em: contexto)
-        fila.remover(id: compra.id)
+        guard fila.remover(id: compra.id) else {
+            throw ErroRegistro.filaIlegivel
+        }
+        do {
+            // `criadoEm` guarda quando a compra aconteceu, não quando foi lançada.
+            try gravarGasto(valor: compra.valor, titulo: compra.estabelecimento,
+                            categoria: compra.categoria, dia: dia,
+                            agora: compra.recebidaEm, em: contexto, salvar: salvar)
+        } catch let erroDeGravacao {
+            do {
+                try fila.adicionar(compra)
+            } catch let erroDeRecolocacao {
+                logger.error("Não recolocou a compra na fila depois da falha ao gravar: \(String(describing: type(of: erroDeRecolocacao)), privacy: .public)")
+            }
+            throw erroDeGravacao
+        }
     }
 
     /// Destino de cada compra da fila, com a busca das viagens injetada.
@@ -418,16 +433,31 @@ enum RegistroApplePay {
     /// Gravação igual à de `createNewGasto`, sem passar pelo ViewModel (que
     /// depende de `atualCiclo`, estado de tela): `GastosDia` + `insert`, **sem**
     /// `dia.gastos.append` (pegadinha 3 do AGENTS.md), `gasto_total +=` e save.
-    /// O `syncStatus` fica `.pending` e o sync sobe como qualquer gasto.
+    /// O `syncStatus` fica `.pending` e o sync sobe como qualquer gasto. Um
+    /// `save` que falha deixa as alterações pendentes no `ModelContext`; sem
+    /// desfazer as deste gasto, o próximo `save` bem-sucedido o gravaria mesmo
+    /// com o erro já mostrado (e, no "Lançar", com a compra recolocada na
+    /// fila). Desfazer a relação tira o gasto do `dia.gastos` em memória, e
+    /// gasto novo nunca persistido é simplesmente descartado pelo `delete`,
+    /// então a volta é só a desta operação — não um `rollback` que apagaria
+    /// alterações alheias ainda não salvas.
     private static func gravarGasto(valor: Decimal, titulo: String,
                                     categoria: Categoria, dia: DiaSoftex,
                                     agora: Date = .now,
-                                    em contexto: ModelContext) throws {
+                                    em contexto: ModelContext,
+                                    salvar: @MainActor (ModelContext) throws -> Void = { try $0.save() }) throws {
         guard let ciclo = dia.ciclo else { throw ErroRegistro.diaSemViagem }
         let gasto = GastosDia(valor: valor, titulo: titulo, categoria: categoria, dia: dia)
         gasto.criadoEm = agora
         contexto.insert(gasto)
         ciclo.gasto_total += valor
-        try contexto.save()
+        do {
+            try salvar(contexto)
+        } catch {
+            ciclo.gasto_total -= valor
+            gasto.dia = nil
+            contexto.delete(gasto)
+            throw error
+        }
     }
 }

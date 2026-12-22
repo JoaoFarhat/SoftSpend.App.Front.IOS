@@ -115,7 +115,7 @@ struct CompraAguardandoViagem: Codable, Identifiable {
 **Perguntar depois (tela curta, sem pedir nada na hora):**
 - No Início, quando há itens na fila do usuário, um aviso discreto com o padrão de `AlertaPendencia`: "N compras do Apple Pay esperando uma viagem".
 - Toque abre uma folha com a lista. Cada item mostra estabelecimento, valor, cartão e data, e tem **"Lançar em …"** (a viagem aberta ou, se a compra é de outro dia, a viagem cujo intervalo contém o dia da compra, no dia da compra) e **"Descartar"**. Sem viagem possível para aquela data, só "Descartar" e o texto "Crie a viagem desta data para lançar".
-- "Lançar" usa a mesma gravação do §1.4 (com o dia escolhido) e tira o item da fila só **depois** do `save()`. Falhou o save, o item fica.
+- "Lançar" usa a mesma gravação do §1.4 (com o dia escolhido) e tira o item da fila **antes** do `save()` — assim ele não continua na folha para um segundo toque duplicar o gasto. Se a remoção não regrava o arquivo, nada é gravado; se o `save()` falha, o item volta para a fila e o gasto pendente é descartado do contexto.
 - O `userId` do item precisa ser o do usuário logado: itens de outro usuário ficam intocados e escondidos.
 
 ### 1.6 Tela "Como ligar o Apple Pay"
@@ -160,7 +160,7 @@ Arquivos: `Services/RegistroApplePay.swift` (regra), `Services/UsuarioSalvo.swif
 Testes (Swift Testing, banco em memória, como `GastoDuplicadoTests`):
 - `ValorDaCompraTests`: `R$ 12,34`, `12.34`, `1.234,56`, `1.234`, `1,234`, `0,500`, `12,5`, `-12,34`, `0`, `abc`, `US$ 10,00`, `€ 5`, acima do teto.
 - `RegistroApplePayTests`: grava no dia de hoje da viagem aberta e soma no `gasto_total`; não duplica a relação `dia.gastos`; `syncStatus == .pending`; categoria sugerida (`Uber` → Transporte, `Cinemark` → Lazer, desconhecido → Outros); viagem encerrada ou futura não conta; viagem apagada não conta; viagem de outro usuário não conta; duas viagens que se sobrepõem usam a de primeiro dia mais recente; sem viagem vai para a fila; viagem sem dia local de hoje vai para a fila; duplicata em 30 s (barrada), em 61 s (grava), com título em outra caixa ou com acento (barrada), valor diferente (grava), contra item da fila (barrada); gasto apagado (`deletadoEm`) não conta para duplicata.
-- `ComprasAguardandoViagemTests`: ler e gravar o JSON, teto de 50, isolamento por usuário, lançar remove só depois do `save`, arquivo corrompido vira lista vazia sem derrubar o app.
+- `ComprasAguardandoViagemTests`: ler e gravar o JSON, teto de 50, isolamento por usuário, lançar grava e esvazia a fila, arquivo corrompido vira lista vazia sem derrubar o app.
 - `UsuarioSalvoTests`: com `user_data` no `UserDefaults` e **sem token no Keychain**, `UsuarioSalvo.id()` devolve o id e o registro grava o gasto; sem `user_data`, recusa (`.semUsuario`) e não grava.
 - `BancoLocal` e a ação: um teste de fumaça que a ação existe e que o container compartilhado não é criado duas vezes.
 
