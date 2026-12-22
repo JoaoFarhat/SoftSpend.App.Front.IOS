@@ -38,24 +38,29 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
   `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0),
-  `SoftSpendSchemaV4` (4.0.0) e `SoftSpendMigrationPlan`
-  (`schemas = [V1, V2, V3, V4]`, stages `.lightweight` V1 → V2, V2 → V3 e
-  V3 → V4), todos `nonisolated`. O `BancoLocal` abre com o V4.
-- O V1, o V2 e o V3 estão **congelados** em 7 classes aninhadas cada (só
-  propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
-  mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
+  `SoftSpendSchemaV4` (4.0.0), `SoftSpendSchemaV5` (5.0.0),
+  `SoftSpendSchemaV6` (6.0.0) e `SoftSpendMigrationPlan`
+  (`schemas = [V1 … V6]`, stages `.lightweight` V1 → V2, V2 → V3, V3 → V4,
+  V4 → V5 e V5 → V6), todos `nonisolated`. O `BancoLocal` abre com o V6.
+- O V1 ao V5 estão **congelados** em 7 classes aninhadas cada
+  (só propriedades armazenadas, nome de entidade curto, igual ao do banco).
+  Não mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
   `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`); o V3 acrescenta
   `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem"
+  abaixo); o V4, a divisão da viagem (`CicloSoftex.participantesJSON` e
+  `GastosDia.divisaoJSON`, texto opcional; ver "Divisão da viagem" abaixo);
+  o V5, quem pagou o gasto (`GastosDia.pagoPor`, `String?`, e
+  `GastosDia.pagoPorMexido`, `Bool` default `false`; ver "Quem pagou"
   abaixo). Logo depois de abrir, `BancoLocal.migrarDias` →
   `DiaSoftex.preencherDataLocal` preenche os dias antigos (idempotente, não
   mexe em `syncStatus`).
-- O V4 aponta para as classes vivas e acrescenta a divisão da viagem:
-  `CicloSoftex.participantesJSON` e `GastosDia.divisaoJSON` (texto opcional;
-  ver "Divisão da viagem" abaixo). **Qualquer mudança em um `@Model` exige,
-  antes, congelar o V4** em cópias aninhadas e criar o V5 (seção 5 da
-  spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift`,
-  `MigracaoV3Tests.swift` e `MigracaoV4Tests.swift` (este compara o V3
-  congelado com as classes vivas).
+- O V6 aponta para as classes vivas e acrescenta a viagem compartilhada:
+  `CicloSoftex.papel` (`String`, default `"dono"`),
+  `CicloSoftex.membrosJSON` (`String?`) e `GastosDia.lancadoPor`
+  (`String?`; ver "Viagem compartilhada" abaixo). **Qualquer mudança em um
+  `@Model` exige, antes, congelar o V6** em cópias aninhadas e criar o V7
+  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift` a
+  `MigracaoV6Tests.swift` (este compara o V5 congelado com as classes vivas).
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -804,6 +809,203 @@ e nada de `participantes` no envio.
 - Testes em `SoftSpendTests/DivisaoNasTelasTests.swift` (estado puro) e
   `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
   `editCiclo`).
+
+**Quem pagou (envio e leitura, V5; sem tela ainda)**: a marca de pagamento
+do gasto, chave `pago_por` do servidor (desde 21/12; contrato em
+`docs/quem-pagou.md` do servidor). Não confundir com o `pago_por` de dentro
+da `divisao`.
+
+- `QuemPagou` (`Models/Enums/QuemPagouEnum.swift`): `proprio`, `empresa`,
+  `adiantamento`, com o texto cru (`PROPRIO`, `EMPRESA`, `ADIANTAMENTO`) e
+  os rótulos do relatório ("Do próprio bolso", "Cartão da empresa",
+  "Adiantamento"). Sem marca = "Não informado". `QuemPagou(texto:)` devolve
+  `nil` para valor desconhecido.
+- Banco: `GastosDia.pagoPor` (texto, sempre um valor conhecido ou `nil`;
+  leia pelo `@Transient quemPagou`) e `pagoPorMexido` (a pessoa mexeu e o
+  envio ainda não levou a marca).
+- Escrita: `createNewGasto(quemPagou:)`/`editGasto(quemPagou:)` recebem
+  `MudancaNoQuemPagou`: `.manter` (padrão) não mexe em nada; `.definir(_:)`
+  grava a marca (`nil` = "não informado") e liga `pagoPorMexido`, mesmo que
+  a marca seja a mesma.
+- Fio: o `POST` manda `pago_por` só com marca. O `PUT` só manda a chave com
+  `pagoPorMexido` (`GastoUpdateRequest.enviarPagoPor`), com `null` quando a
+  marca foi limpa; sem a chave o servidor mantém a dele (a posta em outro
+  aparelho). Depois do `POST`/`PUT` aceito, `pagoPorMexido` volta a `false`
+  se a `FotoGasto` (que inclui `pagoPor` e `pagoPorMexido`) ainda bate;
+  marcar durante o envio deixa `.pending` e o próximo `PUT` leva a marca.
+- Leitura: `GastosDiaResponse.pago_por` em três estados
+  (`CampoDaResposta<String>`, `campoDeTexto`): sem a chave (ou com tipo
+  errado) mantém a marca do aparelho (`pagoPorAusenteNaResposta`,
+  `receberPagoPorDoServidor`), `null` tira, valor conhecido troca e valor
+  desconhecido vira "não informado" — e não volta ao servidor, porque o
+  `PUT` só manda a chave quando a pessoa mexe. Só entra sem alteração
+  local, como o resto.
+- "A reembolsar": `Services/ReembolsoDaViagem.swift` (`nonisolated`, só
+  conta, `Decimal`) soma o `valor` em reais (nunca o `valorOriginal`) dos
+  gastos `PROPRIO` vivos de dias vivos. Calculado no aparelho, vale offline
+  e com gasto não enviado; o `a_reembolsar` do servidor não é guardado. Sem
+  log de título, valor ou marca.
+- Testes em `SoftSpendTests/QuemPagouSyncTests.swift` (o `FakeSyncAPI`
+  guarda o `pago_por`: `definirPagoPorNoServidor` põe a marca "de outro
+  aparelho", `responderSemPagoPor` responde sem a chave),
+  `ReembolsoDaViagemTests.swift` e `MigracaoV5Tests.swift`.
+
+**Viagem compartilhada (dados, rede e sync; telas em outra tarefa)**.
+Contrato do servidor: `docs/viagem-compartilhada.md` do
+`SoftSpend.App.Backend` (depois da troca de `participantes` por `membros`
+na resposta da viagem). Tipos em `Models/ViagemCompartilhada.swift`.
+
+- Banco (V6): `CicloSoftex.papel` (`"dono"`/`"convidado"`, lido pelo
+  `papelNaViagem`; texto desconhecido vira `dono`; `ehConvidado`),
+  `CicloSoftex.membrosJSON` (lista `{id, username, papel, entrou_em}`, só
+  leitura, lida pelo `membros` → `[MembroDaViagem]`) e
+  `GastosDia.lancadoPor` (id da conta que lançou). **`membrosJSON` nunca é
+  o `participantesJSON`** (o grupo "Dividir com amigos" do aparelho): um
+  nunca mexe no outro. A viagem compartilhada fica no aparelho com o
+  `userId` de quem está logado; o dono se distingue pelo `papel`.
+- Leitura: `CicloResponse.papel` (`nil` = servidor antigo → `dono`) e
+  `CicloResponse.membros` (`CampoDaResposta`; `null` e ausente querem dizer
+  "não carregado" e mantêm o que o aparelho tem); `GastosDiaResponse.
+  lancado_por` (ausente mantém, `null` tira). Papel, membros e quem lançou
+  são só do servidor: entram pelo `receberCompartilhamentoDoServidor`/
+  `receberLancadoPorDoServidor` mesmo com alteração local (o app nunca os
+  envia). Gasto lançado por outra conta entra como qualquer outro.
+- Lista: `fetchCicloResumo(…, compartilhadas: true)` (`ListasAPI`;
+  `NetworkManager.urlResumoCiclos` monta a URL). O cursor `antes_de` e o
+  `removerCiclosSumidos` não mudam: viagem de que a conta saiu (ou foi
+  removida) some na leitura completa seguinte, se não tiver alteração
+  local.
+- Rede (`ViagemCompartilhadaAPI`, `NetworkManager`): `gerarConvite`
+  (`POST /ciclos/{id}/convites` → `ConviteResponse`), `cancelarConvites`,
+  `aceitarConvite(codigo:)` (devolve a viagem), `fetchMembros`
+  (`GET /ciclos/{id}/participantes`) e `removerMembro`. O `SyncAPI` ganhou
+  `fetchCicloById` (releitura da viagem).
+- `PoliticaDeReenvio`: todo `403` da API (com `request_id`, como o 404 do
+  T4) que não é `subscription_required` é `ClasseDoErro.semPermissao` ("Só quem criou a viagem pode fazer isso") e
+  vira `Desfecho.desfeito` (`.synced`, sem `syncError`, sem prazo,
+  `tentativas` como estava): não conta tentativa nem vira falha. Exceção:
+  o `POST` de viagem nova segue como falha comum (não há convidado aí).
+- `SyncActor`, convidado: o `PUT`/`DELETE` da viagem, o `POST` de dia e o
+  `DELETE` de dia **nunca saem**. Edição da viagem: `desfazerEdicaoDaViagem`
+  relê pelo `fetchCicloById` e volta os campos; dia novo sai do aparelho
+  (`desfazerDiasDeConvidado`); dia ou viagem apagados voltam
+  (`desfazerExclusao`, os gastos que saíram com o dia voltam ao total). O
+  mesmo vale para o 403 vindo do servidor em qualquer dessas chamadas e
+  no gasto (gasto novo sai; editado fica `.desfeito` até a próxima
+  leitura). Fica o aviso "Só quem criou a viagem pode fazer isso." (uma vez
+  por viagem e `sync`).
+- 404 de gasto ou nota numa viagem de convidado: o `fetchCicloById`
+  confirma (`saidaDaViagem`, uma pergunta por viagem e `sync`; sem
+  resposta — rede, limite, troca de conta — o item espera 60 s, sem
+  descarte e sem contar tentativa).
+  404 da API = a conta saiu ou foi removida → a viagem inteira sai do
+  aparelho (`descartarViagemDeQuemSaiu`) e fica "Você não participa mais
+  desta viagem." com a contagem dos gastos que não tinham subido
+  (`AvisoDaViagem.naoParticipaMais`); os outros itens dela na mesma etapa
+  não são tocados (`viagensDescartadasNesteSync`). Viagem lida (só o dia foi
+  apagado pelo dono) ou viagem do dono: a regra do T4 de sempre.
+- Avisos para a tela: `CaixaDeAvisosDaViagem` (`AvisosDaViagem.shared`,
+  `UserDefaults` por conta; `tirar(userId:)` mostra uma vez), injetável no
+  `SyncActor` (`avisos:`) e no `CiclosViewModel` (`avisosDaViagem`). A
+  exclusão de conta os apaga (`ApagarDadosLocais`).
+- `CiclosViewModel`: `editCiclo`/`deleteCiclo` de convidado lançam
+  `SoODonoPodeFazerIsso` antes de mexer no banco. `releerViagemAberta()`
+  relê os dias da viagem aberta (o `MainView` chama ao voltar ao primeiro
+  plano; a abertura já relê) — não há push. 404 da API nessa leitura numa
+  viagem de convidado tira a viagem com o mesmo aviso
+  (`sairDaViagemCompartilhada`).
+- Testes: `SoftSpendTests/ViagemCompartilhadaSyncTests.swift` (extensão do
+  `SyncActorTests`; `FakeSyncAPI.semearViagem`, `removerViagem`,
+  `contaLogada`, 403 do convidado no servidor falso),
+  `ViagemCompartilhadaListaTests.swift` (extensão do
+  `CiclosViewModelTests`; `FakeListasAPI.compartilhadasChamados`) e
+  `MigracaoV6Tests.swift`.
+
+**Convidar e entrar com código (telas)**. Estado e frases em
+`ViewModels/ConviteDaViagem.swift`; telas em `Scenes/ConviteView.swift`,
+abertas por rota (`.convidar(UUID)`, `.entrarComCodigo`), não por folha — a
+folha de planos do `MainView` precisa abrir por cima.
+
+- "Convidar" (ícone na barra da `DetalheViagemView`) só com
+  `ConviteDaViagem.podeConvidar` (papel `dono`, viagem não apagada). O
+  convidado também não vê "Editar viagem"/"Excluir viagem" (nem o "Editar
+  viagem" do Início).
+- `ConvidarViewModel`: `gerarAoAbrir` gera uma vez por tela (voltar do
+  "Compartilhar" não gera outro, o que cancelaria o código enviado);
+  "Gerar outro código" pede confirmação com "Gerar um novo código cancela o
+  anterior."; "Cancelar convite" é o `DELETE` (sem assinatura). O código
+  só fica no `@Published` da tela: nunca é gravado nem vai para log. Sem
+  `backendId`, não chama a API.
+- `EntrarComCodigoViewModel`: `editar` normaliza (`ConviteDaViagem.normalizar`:
+  maiúsculas, sem espaço, até 8); `entrar(receber:)` chama o
+  `POST /convites/aceitar` e passa a viagem a
+  `CiclosViewModel.receberViagemDoConvite` (upsert de sempre, entra na
+  lista, relê os dias antes de devolver). Quem já participa ou é dono
+  recebe a viagem e ela abre sem erro. A viagem toma o lugar da tela do
+  código na pilha (`MainView.abrir`).
+- Erros (`ConviteDaViagem.classificar`, frases iguais às do Android): 400
+  `invalid_invite_code` (e 422) → "Código inválido, vencido ou já usado.";
+  409 `trip_full` → "Esta viagem já tem 5 convidados."; 403
+  `subscription_required` → `tratarErroDeAcesso` (planos, sem frase); 429
+  → a frase de `RedefinirSenhaViewModel.Texto.muitasTentativas`; sem
+  internet (antes de chamar, ou `ErroDeConexao`) → "Sem conexão. Tente de
+  novo quando voltar." Nada entra na fila de envio.
+- Testes em `SoftSpendTests/ConviteDaViagemTests.swift`, com
+  `SoftSpendTests/FakeConviteAPI.swift`.
+
+**Participantes, sair e "lançado por" (telas)**. Regras e frases puras em
+`Services/MembrosNaTela.swift`; rede em
+`ViewModels/ParticipantesDaViagemViewModel.swift`. Tudo sai dos `membros`
+que já vêm na viagem (nenhuma consulta extra). Viagem "compartilhada" =
+`membros` com pelo menos um convidado (`MembrosNaTela.compartilhada`); a
+viagem só do dono (ou com `membros` não carregado) não ganha nenhuma linha
+nem item de menu.
+
+- "Quem está na viagem" (`Scenes/QuemEstaNaViagemView.swift`, rota
+  `.quemEstaNaViagem(UUID)`, item do menu "Ações da viagem" só com
+  `AcoesDaViagem.quemEsta`): `MembrosNaTela.linhas` põe o dono primeiro e
+  os convidados por `entrou_em` (sem data por último; empate na ordem do
+  servidor), com "Dono"/"Convidado" e o nome de usuário — o
+  `MembroDaViagem` não tem e-mail. Para o dono, cada convidado tem
+  "Remover", com a confirmação "Remover NOME da viagem?" + "Os gastos que
+  a pessoa lançou ficam nela.". Quando o dono remove o último convidado com
+  a tela aberta, `MembrosNaTela.lista` mantém o dono na lista e mostra "Só
+  você está nesta viagem."; o cartão da lista de viagens volta a não mostrar
+  "Compartilhada · N pessoas".
+- Menu da viagem (`AcoesDaViagem`): o dono vê "Editar viagem"/"Excluir
+  viagem" e nunca "Sair"; o convidado vê "Sair da viagem" no lugar (criar e
+  apagar dia só existem pela edição das datas, então somem junto).
+  Confirmação: "Você deixa de ver esta viagem. Os gastos que você lançou
+  ficam nela.".
+- "Remover" e "Sair" são o `DELETE /ciclos/{id}/participantes/{user_id}`
+  (`ViagemCompartilhadaAPI.removerMembro`; sair = o próprio id). Sem fila:
+  sem internet ficam desligados com "Precisa de conexão."
+  (`AcoesDaViagem.ligada`/`motivoDesligada`, lido do `NetworkMonitor`) e o
+  ViewModel recusa sem chamar nada. Sem `backendId` ou sem o id da conta
+  logada (sessão sendo encerrada ou usuário ainda não lido), sair mostra
+  "Não foi possível concluir agora. Tente de novo." sem chamar a rede e sem
+  tirar a viagem do aparelho. 404 da API vale como feito (a pessoa já
+  não estava). Remover tira a conta do `membrosJSON` guardado
+  (`CicloSoftex.tirarMembro`, sem mexer no `syncStatus`); sair tira a
+  viagem do aparelho (`CiclosViewModel.saiuDaViagem`: lista, viagem aberta,
+  widget e lembretes pelo `salvarLocal`), sem o aviso "Você não participa
+  mais".
+- Sair com alteração da viagem ainda não enviada: o envio é tentado antes
+  (`alteracoesAntesDeSair`, sync forçado com teto `tetoSyncAntesDeSair`, 20
+  s; injetável em `sincronizarAntesDeSair`); se ainda sobrar, o
+  `sair` devolve `.pendencias(n)` sem chamar o servidor e a tela pergunta
+  "Sair assim mesmo?" (`mensagemPendenciasAoSair`).
+- "Lançado por" (`MembrosNaTela.textoLancadoPor`, só no
+  `DetalheGastoView`): "Lançado por você" quando `lancadoPor` é a conta
+  logada (`CiclosViewModel.idDoUsuarioLogado`), "Lançado por NOME" pelo
+  `membros`; nada sem `lancadoPor`, com conta que saiu (não está mais em
+  `membros`) ou em viagem não compartilhada. A linha do gasto na lista não
+  muda.
+- Cartão da lista de viagens: "Compartilhada · N pessoas" (dono +
+  convidados), pelo `ViagemObservada.pessoas`.
+- "A reembolsar" e "quem pagou" não mudam: somam todos os gastos da viagem
+  que o aparelho tem, de quem quer que tenha lançado.
+- Testes em `SoftSpendTests/ParticipantesDaViagemTests.swift`.
 
 ### Comparar viagens e sugestão de diária
 

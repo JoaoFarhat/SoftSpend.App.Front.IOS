@@ -245,7 +245,30 @@ Testes em `SoftSpendTests/MigracaoV4Tests.swift` (banco gravado com o V3
 congelado abre no V4 intacto; o V3 congelado é fiel às classes vivas fora
 os dois campos). Os testes do V2 e do V3 abrem agora no V4.
 
-**O V5 repete o passo** (o texto abaixo foi escrito para o V3; troque os
+**O V5 existe (22/12/2026).** Motivo: quem pagou o gasto (`pago_por`). O
+V4 foi congelado em cópias aninhadas em `SoftSpendSchemaV4` (as do V3 mais
+`CicloSoftex.participantesJSON` e `GastosDia.divisaoJSON`); o
+`SoftSpendSchemaV5` aponta para as classes vivas e acrescenta
+`GastosDia.pagoPor: String?` (`nil` nos gastos antigos) e
+`GastosDia.pagoPorMexido: Bool = false` (stage `.lightweight` V4 → V5).
+`schemas = [V1, V2, V3, V4, V5]`, quatro stages leves. Testes em
+`SoftSpendTests/MigracaoV5Tests.swift` (banco gravado com o V4 congelado
+abre no V5 intacto; o V4 congelado é fiel às classes vivas fora os dois
+campos). Os testes do V2, do V3 e do V4 abrem agora no V5; o
+`MigracaoV4Tests` compara o V3 congelado com o V4 congelado.
+
+**O V6 existe (22/12/2026).** Motivo: a viagem compartilhada (convite). O
+V5 foi congelado em cópias aninhadas em `SoftSpendSchemaV5` (as do V4 mais
+`GastosDia.pagoPor` e `GastosDia.pagoPorMexido`); o `SoftSpendSchemaV6`
+aponta para as classes vivas e acrescenta `CicloSoftex.papel: String =
+"dono"`, `CicloSoftex.membrosJSON: String?` e `GastosDia.lancadoPor:
+String?` (stage `.lightweight` V5 → V6). `schemas = [V1 … V6]`, cinco stages
+leves. Testes em `SoftSpendTests/MigracaoV6Tests.swift` (banco gravado com
+o V5 congelado abre no V6 intacto; o V5 congelado é fiel às classes vivas
+fora os três campos). Os testes do V2 ao V5 abrem agora no V6; o
+`MigracaoV5Tests` compara o V4 congelado com o V5 congelado.
+
+**O V7 repete o passo** (o texto abaixo foi escrito para o V3; troque os
 números): congelar o V2 em cópias aninhadas dentro de
 `SoftSpendSchemaV2` (copiando as classes vivas como estão antes da mudança),
 criar `SoftSpendSchemaV3` apontando para as vivas, `schemas = [V1, V2, V3]` e

@@ -98,6 +98,9 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
     let dias: [DiaObservado]
     /// Participantes lidos do grupo da viagem; `nil` sem grupo ou numa forma ilegível.
     let participantes: [Participante]?
+    /// Viagem compartilhada: dono + convidados ("Compartilhada · N pessoas"
+    /// no cartão). `nil` na viagem só do dono ou com `membros` não carregado.
+    let pessoas: Int?
     let criadoEm: Date
     /// Primeira e última data da viagem, já resolvidas pelos dias ou pelo `periodo`.
     let inicio: DiaCivil?
@@ -105,7 +108,8 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
 
     init(id: UUID, titulo: String, valorTotal: Decimal, gastoTotalGravado: Decimal,
          gastoTotal: Decimal, criadoEm: Date, inicio: DiaCivil?, fim: DiaCivil?,
-         diaria: Decimal = 0, dias: [DiaObservado] = [], participantes: [Participante]? = nil) {
+         diaria: Decimal = 0, dias: [DiaObservado] = [], participantes: [Participante]? = nil,
+         pessoas: Int? = nil) {
         self.id = id
         self.titulo = titulo
         self.valorTotal = valorTotal
@@ -114,6 +118,7 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
         self.diaria = diaria
         self.dias = dias
         self.participantes = participantes
+        self.pessoas = pessoas
         self.criadoEm = criadoEm
         self.inicio = inicio
         self.fim = fim
@@ -147,7 +152,8 @@ nonisolated struct ViagemObservada: Identifiable, Equatable, Sendable {
             fim: intervalo?.fim,
             diaria: ciclo.diaria,
             dias: diasObservados,
-            participantes: ciclo.participantes
+            participantes: ciclo.participantes,
+            pessoas: MembrosNaTela.pessoas(ciclo.membros)
         )
     }
 }

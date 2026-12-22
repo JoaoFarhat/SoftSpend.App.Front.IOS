@@ -27,6 +27,20 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
     /// conhece o campo — aí o aparelho mantém a divisão que tem
     /// (`GastosDia.divisaoAusenteNaResposta`).
     var divisao: CampoDaResposta<JSONLivre> = .ausente
+    /// `gastos.pago_por` (quem pagou) com o texto cru, em três estados:
+    /// `ausente` (servidor que não conhece o campo) mantém a marca do
+    /// aparelho, `nulo` é "não informado". Leia pelo `quemPagou`.
+    var pago_por: CampoDaResposta<String> = .ausente
+    /// Viagem compartilhada: id da conta que lançou o gasto. `nulo` = gasto
+    /// antigo ou de conta apagada (vale como do dono); `ausente` = servidor
+    /// que não conhece o campo (o aparelho mantém o que tem).
+    var lancado_por: CampoDaResposta<String> = .ausente
+
+    /// A marca da resposta; valor que esta versão não conhece vira `nil`
+    /// ("não informado").
+    var quemPagou: QuemPagou? {
+        QuemPagou(texto: pago_por.conteudo)
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -42,6 +56,8 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         case valor_original
         case cotacao
         case divisao
+        case pago_por
+        case lancado_por
     }
 
     // Cria um GastosDia a partir do DTO.
@@ -60,6 +76,10 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         gasto.cotacao = cotacao
         gasto.divisaoJSON = divisao.conteudo?.textoJSON
         gasto.divisaoAusenteNaResposta = divisao.ausente
+        gasto.pagoPor = quemPagou?.rawValue
+        gasto.pagoPorAusenteNaResposta = pago_por.ausente
+        gasto.lancadoPor = lancado_por.conteudo
+        gasto.lancadoPorAusenteNaResposta = lancado_por.ausente
         gasto.syncStatus = .synced
         return gasto
     }
@@ -86,6 +106,8 @@ nonisolated extension GastosDiaResponse {
         valor_original = c.decimalFlexivel(forKey: .valor_original)
         cotacao = c.decimalFlexivel(forKey: .cotacao)
         divisao = c.campoDaResposta(forKey: .divisao)
+        pago_por = c.campoDeTexto(forKey: .pago_por)
+        lancado_por = c.campoDeTexto(forKey: .lancado_por)
     }
 
     /// Escreve como veio: `divisao` ausente fica sem a chave.
@@ -104,6 +126,8 @@ nonisolated extension GastosDiaResponse {
         try c.encodeIfPresent(valor_original, forKey: .valor_original)
         try c.encodeIfPresent(cotacao, forKey: .cotacao)
         try c.codificarCampo(divisao, forKey: .divisao)
+        try c.codificarCampo(pago_por, forKey: .pago_por)
+        try c.codificarCampo(lancado_por, forKey: .lancado_por)
     }
 }
 
@@ -146,18 +170,22 @@ nonisolated struct GastoCreateRequest: Codable, Sendable {
     /// "Divisão a refazer" (`GastosDia.divisaoARefazer`): não manda a chave
     /// `divisao` (o gasto nasce sem divisão no servidor). Não vai no corpo.
     var omitirDivisao: Bool = false
+    /// Quem pagou. Só vai no corpo quando há marca: gasto novo "não
+    /// informado" sobe sem a chave.
+    var pago_por: QuemPagou? = nil
 
     enum CodingKeys: String, CodingKey {
         case client_id, titulo, valor, categoria, dia_id
         case moeda_original, valor_original, cotacao
         case divisao
+        case pago_por
     }
 }
 
 nonisolated extension GastoCreateRequest {
     /// As três chaves de moeda e a `divisao` sempre vão, com `null` no gasto
     /// em reais e no gasto sem divisão (a `divisao` só fica de fora com
-    /// `omitirDivisao`).
+    /// `omitirDivisao`). O `pago_por` só vai com marca.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(client_id, forKey: .client_id)
@@ -171,6 +199,7 @@ nonisolated extension GastoCreateRequest {
         if !omitirDivisao {
             try codificarComNulo(divisao, .divisao, em: &c)
         }
+        try c.encodeIfPresent(pago_por, forKey: .pago_por)
     }
 }
 
@@ -188,11 +217,18 @@ nonisolated struct GastoUpdateRequest: Codable, Sendable {
     /// `divisao`, e o servidor mantém a dele sem validar contra o valor
     /// novo. Não vai no corpo.
     var omitirDivisao: Bool = false
+    /// Quem pagou; só vai com `enviarPagoPor` (`nil` vira `null` explícito).
+    var pago_por: QuemPagou? = nil
+    /// A pessoa mexeu na marca (`GastosDia.pagoPorMexido`): só então a chave
+    /// `pago_por` vai. Sem ela, o servidor mantém a marca que tem (posta em
+    /// outro aparelho, por exemplo). Não vai no corpo.
+    var enviarPagoPor: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case titulo, valor, categoria, dia_id
         case moeda_original, valor_original, cotacao
         case divisao
+        case pago_por
     }
 }
 
@@ -203,7 +239,8 @@ nonisolated extension GastoUpdateRequest {
     /// A `divisao` também vai sempre, com `null` no gasto sem divisão: quem
     /// decide manter é o aparelho (`MudancaNaDivisao.manter` reenvia a que
     /// está guardada). Só a "divisão a refazer" (`omitirDivisao`) fica de
-    /// fora.
+    /// fora. O `pago_por` é o contrário: só vai quando a pessoa mexeu
+    /// (`enviarPagoPor`), com `null` quando ela limpou a marca.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(titulo, forKey: .titulo)
@@ -215,6 +252,9 @@ nonisolated extension GastoUpdateRequest {
         try codificarComNulo(cotacao, .cotacao, em: &c)
         if !omitirDivisao {
             try codificarComNulo(divisao, .divisao, em: &c)
+        }
+        if enviarPagoPor {
+            try codificarComNulo(pago_por, .pago_por, em: &c)
         }
     }
 }

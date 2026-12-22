@@ -90,6 +90,8 @@ enum ApagarDadosLocais {
     ///   modelos do Open Finance (o módulo está desligado, mas qualquer dado
     ///   dele já gravado também é da conta) e o `UserModel` dela;
     /// - o resumo do widget no App Group (`PainelHoje`);
+    /// - os avisos da viagem compartilhada ainda não mostrados
+    ///   (`AvisosDaViagem`);
     /// - os itens dela na fila de compras e na lista de cartões do Apple Pay;
     /// - os relatórios exportados (`relatorio_*`) na pasta temporária;
     /// - **todas** as cópias `.corrompido-*` desses dois arquivos — depois
@@ -121,6 +123,7 @@ enum ApagarDadosLocais {
                        fila: ComprasAguardandoViagem = .shared,
                        cartoes: CartoesApplePay = .shared,
                        defaults: UserDefaults = PainelHojeApp.userDefaults,
+                       avisos: any CaixaDeAvisosDaViagem = AvisosDaViagem.shared,
                        pastaTemporaria: URL = FileManager.default.temporaryDirectory,
                        pastaDoBanco: URL = BancoLocal.pastaDoBanco,
                        removerItem: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
@@ -135,6 +138,8 @@ enum ApagarDadosLocais {
 
         etapa(.bancoLocal) { try apagarDoBanco(userId: userId, contexto: contexto) }
         PainelHojeApp.apagar(defaults: defaults)
+        // Avisos da viagem compartilhada ainda não mostrados (títulos de viagem).
+        _ = avisos.tirar(userId: userId)
         etapa(.filaDeCompras) { try fila.removerTodos(userId: userId) }
         etapa(.cartoesApplePay) { try cartoes.removerTodos(userId: userId) }
         etapa(.relatoriosExportados) {

@@ -90,6 +90,17 @@ struct DetalheGastoView: View {
                             .monospacedDigit()
                             .foregroundStyle(Tema.textoFraco)
                     }
+                    // Viagem compartilhada: quem lançou ("Lançado por Ana" ou
+                    // "por você"). Sem quem lançou, ou viagem só do dono, nada.
+                    if let lancadoPor = MembrosNaTela.textoLancadoPor(
+                        lancadoPor: gasto.lancadoPor, membros: ciclo.membros,
+                        userIdLogado: viewModel.idDoUsuarioLogado
+                    ) {
+                        Text(lancadoPor)
+                            .font(.subheadline)
+                            .foregroundStyle(Tema.textoFraco)
+                            .padding(.top, 2)
+                    }
                 }
                 .padding(.horizontal, Espaco.g + 2)
                 .padding(.top, Espaco.g + 4)
