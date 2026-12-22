@@ -113,14 +113,19 @@ final class AuthService: ObservableObject {
         return KeychainManager.saveAccessToken(accessToken)
     }
 
-    /// Costura de teste: a limpeza do Keychain — o `deleteAllTokens` do
-    /// logout e do fail-closed da §1.2.
+    /// Costura de teste: a limpeza do Keychain no fail-closed da entrada
+    /// (§1.2). A saída de sessão usa o `encerrarTokens`.
     var apagarTokensDoKeychain: () -> Void = { KeychainManager.deleteAllTokens() }
 
-    /// Costura de teste: o descarte do par de tokens pendente em memória do
-    /// `NetworkManager` (§1.1, regra 5). Roda em toda saída de sessão.
-    var descartarTokensEmMemoria: () -> Void = {
-        NetworkManager.shared.descartarParDeTokensPendente()
+    /// Costura de teste: a saída dos tokens em toda saída de sessão —
+    /// `NetworkManager.encerrarTokens()`, que lê o refresh atual (pendente
+    /// primeiro, §1.1), descarta o par pendente e apaga access e refresh do
+    /// Keychain sob a mesma trava da gravação do par renovado. Assim uma
+    /// renovação em voo não grava tokens depois da saída. Devolve o refresh
+    /// para a revogação no servidor (`nil` sem um legível: `.indisponivel`,
+    /// `.ilegivel` e `.naoExiste` não têm o que mandar, §1.3).
+    var encerrarTokens: () -> String? = {
+        NetworkManager.shared.encerrarTokens()
     }
 
     /// Costura de teste: a revogação do refresh token no servidor, em
@@ -130,15 +135,6 @@ final class AuthService: ObservableObject {
         Task.detached {
             try? await NetworkManager.shared.logout(refreshToken: refreshToken)
         }
-    }
-
-    /// Costura de teste: a leitura do refresh token para a revogação do
-    /// logout (§1.3). Olha o par pendente ANTES do Keychain (§1.1): com
-    /// pendente, o Keychain ainda tem o refresh antigo — já trocado no
-    /// servidor — e revogá-lo seria reuso. Só `.achou` devolve um token —
-    /// `.indisponivel`, `.ilegivel` e `.naoExiste` não têm o que mandar.
-    var lerRefreshTokenParaRevogar: () -> String? = {
-        NetworkManager.shared.buscarRefreshToken().token
     }
 
     /// Mensagem de erro dos formulários de entrada (login e cadastro).
@@ -395,15 +391,15 @@ final class AuthService: ObservableObject {
     /// A limpeza local é síncrona de propósito: se dependesse da resposta da
     /// rede, o usuário continuaria "logado" na UI por até 8s (ou indefinidamente
     /// se estivesse offline).
-    /// Toda saída de sessão descarta o par pendente em memória antes de
-    /// apagar o Keychain (§1.1, regra 5) e apaga o resumo do widget, para o
-    /// painel não mostrar os gastos da conta que saiu. Também apaga a escolha
-    /// da leitura automática e o aviso da fatura: o consentimento é da pessoa
-    /// que saiu, não do aparelho. A revogação no servidor só sai quando o
-    /// refresh token pôde ser lido — `.indisponivel` não tem o que mandar
-    /// (§1.3). A leitura vem ANTES do descarte: o
-    /// pendente vale como o cofre e o refresh que ele guarda é o atual — o do
-    /// Keychain já foi trocado, e revogá-lo contaria como reuso.
+    /// Toda saída de sessão passa pelo `encerrarTokens` (descarta o par
+    /// pendente e apaga o Keychain sob a trava do par, §1.1 regra 5) e apaga
+    /// o resumo do widget, para o painel não mostrar os gastos da conta que
+    /// saiu. Também apaga a escolha da leitura automática e o aviso da fatura:
+    /// o consentimento é da pessoa que saiu, não do aparelho. A revogação no
+    /// servidor só sai quando o refresh token pôde ser lido — `.indisponivel`
+    /// não tem o que mandar (§1.3). A leitura vem ANTES do descarte, na mesma
+    /// região: o pendente vale como o cofre e o refresh que ele guarda é o
+    /// atual — o do Keychain já foi trocado, e revogá-lo contaria como reuso.
     ///
     /// Exclusão de conta pendente (docs/exclusao-de-conta.md): se a conta que
     /// sai tem o marcador `aguardandoServidor` — o DELETE saiu e a resposta
@@ -432,10 +428,9 @@ final class AuthService: ObservableObject {
         encerrarSync()
         // Lido antes de apagar `currentUser` e o `user_data`.
         let userIdQueSai = currentUser?.id ?? UsuarioSalvo.id()
-        let refreshToken = lerRefreshTokenParaRevogar()
-        descartarTokensEmMemoria()
-
-        apagarTokensDoKeychain()
+        // Lê o refresh, descarta o pendente e apaga o Keychain numa região
+        // só, sob a trava do par (`NetworkManager.encerrarTokens`).
+        let refreshToken = encerrarTokens()
         UserDefaults.standard.removeObject(forKey: userKey)
         UserDefaults.standard.removeObject(forKey: "ultimo_ciclo_cache")
         apagarResumoDoWidget()

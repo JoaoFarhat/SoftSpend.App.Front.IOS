@@ -82,9 +82,11 @@ struct ExclusaoDeContaPendenteTests {
     private func servicoLogado(cofre: CofreDeTeste) -> AuthService {
         let service = novoServico()
         service.apagarDadosLocais = limpezaReal()
-        service.apagarTokensDoKeychain = { cofre.tokens.removeAll() }
-        service.descartarTokensEmMemoria = { cofre.pendenteEmMemoria = nil }
-        service.lerRefreshTokenParaRevogar = { nil }
+        service.encerrarTokens = {
+            cofre.pendenteEmMemoria = nil
+            cofre.tokens.removeAll()
+            return nil
+        }
         service.revogarSessaoNoServidor = { _ in }
         let painel = painel
         service.apagarResumoDoWidget = { _ = PainelHojeApp.apagar(defaults: painel) }
@@ -617,9 +619,7 @@ struct ExclusaoDeContaPendenteTests {
         #expect(limpezas.todas().isEmpty)
 
         // Sai sem tocar no Keychain nem no servidor de verdade.
-        service.apagarTokensDoKeychain = {}
-        service.descartarTokensEmMemoria = {}
-        service.lerRefreshTokenParaRevogar = { nil }
+        service.encerrarTokens = { nil }
         service.apagarResumoDoWidget = {}
         service.desligarBloqueio = {}
         service.apagarDadosLocais = { _ in _ = Issue.record("não devia apagar") }

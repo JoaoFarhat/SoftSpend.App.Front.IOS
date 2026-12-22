@@ -332,27 +332,28 @@ struct FalhaDoKeychainLoginTests {
 
         let auth = AuthService.deTeste()
         var revogadas: [String] = []
-        // As costuras de produção: a leitura pendente-primeiro e o descarte
-        // do par do manager — se o logout descartasse antes de ler, o
-        // revogado seria o "refresh-1" do cofre.
-        auth.lerRefreshTokenParaRevogar = { rede.buscarRefreshToken().token }
-        auth.descartarTokensEmMemoria = { rede.descartarParDeTokensPendente() }
-        auth.apagarTokensDoKeychain = {}
+        // A costura de produção: o `encerrarTokens` do manager lê o refresh
+        // pendente-primeiro e só então descarta — se descartasse antes de
+        // ler, o revogado seria o "refresh-1" do cofre.
+        auth.encerrarTokens = { rede.encerrarTokens() }
         auth.revogarSessaoNoServidor = { revogadas.append($0) }
 
         auth.logout()
 
         #expect(revogadas == ["refresh-novo"])
         #expect(rede.parDeTokensPendente == nil)
+        #expect(cofre.access == nil)
+        #expect(cofre.refresh == nil)
     }
 
     @MainActor
     @Test func logoutEDeleteAccountDescartamTokensEmMemoria() async {
         let auth = AuthService.deTeste()
         var descartadas = 0
-        auth.descartarTokensEmMemoria = { descartadas += 1 }
-        auth.apagarTokensDoKeychain = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
+        auth.encerrarTokens = {
+            descartadas += 1
+            return nil
+        }
 
         // Logout normal...
         auth.logout()
@@ -374,9 +375,7 @@ struct FalhaDoKeychainLoginTests {
         let auth = AuthService.deTeste()
         var apagadas = 0
         auth.apagarResumoDoWidget = { apagadas += 1 }
-        auth.descartarTokensEmMemoria = {}
-        auth.apagarTokensDoKeychain = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
+        auth.encerrarTokens = { nil }
 
         auth.logout()
         #expect(apagadas == 1)
@@ -429,9 +428,7 @@ struct FalhaDoKeychainLoginTests {
     @MainActor
     @Test func logoutPorLoginIlegivelDeixaAMensagemNaTelaDeEntrada() {
         let auth = AuthService.deTeste()
-        auth.apagarTokensDoKeychain = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
-        auth.descartarTokensEmMemoria = {}
+        auth.encerrarTokens = { nil }
 
         auth.logoutPorLoginIlegivel()
 
