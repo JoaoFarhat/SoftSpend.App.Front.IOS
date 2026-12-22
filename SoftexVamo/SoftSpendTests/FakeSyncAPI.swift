@@ -381,6 +381,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         try await entrar(.putGasto)
         return try lock.withLock {
             guard let i = _gastos.firstIndex(where: { $0.id == gastoId }) else { throw Self.naoEncontrado }
+            if let diaId = request.dia_id, !_dias.contains(where: { $0.id == diaId }) { throw Self.naoEncontrado }
             _gastos[i].titulo = request.titulo
             _gastos[i].valor = request.valor
             _gastos[i].categoria = request.categoria

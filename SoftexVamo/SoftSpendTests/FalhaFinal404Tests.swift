@@ -4,13 +4,15 @@ import SwiftData
 @testable import SoftSpend
 
 /// T4 de `docs/revisao-sync-offline-ios.md` (R4), com a decisão do usuário de
-/// 12/11: 404 no POST/PUT de gasto, no POST de dia ou no PUT da viagem quer
-/// dizer que o pai (dia ou viagem) ou o próprio item foi apagado em outro
-/// aparelho. Gasto ou dia descartado some do banco e o valor sai do
-/// `gasto_total` da viagem; viagem descartada some com os dias e gastos. Não
-/// vai nenhuma requisição a mais. Itens guardados por versões
-/// anteriores com `PoliticaDeReenvio.erroApagadoEmOutroAparelho` são descartados do
-/// mesmo jeito no começo do `sync`. Erro 500 segue o backoff normal.
+/// 12/11: 404 no POST de gasto, no POST de dia ou no PUT da viagem quer dizer
+/// que o pai (dia ou viagem) ou o próprio item foi apagado em outro aparelho.
+/// Gasto ou dia descartado some do banco e o valor sai do `gasto_total` da
+/// viagem; viagem descartada some com os dias e gastos. Não vai nenhuma
+/// requisição a mais. No PUT de gasto o 404 é falha comum, com backoff: pode
+/// ser só o dia de destino que sumiu, enquanto o gasto continua no servidor no
+/// dia antigo. Itens guardados por versões anteriores com
+/// `PoliticaDeReenvio.erroApagadoEmOutroAparelho` são descartados do mesmo
+/// jeito no começo do `sync`. Erro 500 segue o backoff normal.
 ///
 /// O descarte só vale para o 404 **da API** (corpo com `request_id`, que vira
 /// `requestId != "-"` no `APIError.serverError`). Um 404 sem `request_id` —
@@ -129,8 +131,8 @@ struct FalhaFinal404Tests {
     }
 
     /// PUT de gasto que já não existe no servidor (apagado em outro
-    /// aparelho): mesmo tratamento do POST — descartado, sem reenvio.
-    @Test func putGasto404DescartaGasto() async throws {
+    /// aparelho): falha comum, com backoff; o gasto e o total ficam como estão.
+    @Test func putGasto404ViraFalhaComum() async throws {
         try await subirViagem()
 
         // Outro aparelho apagou o gasto; aqui o usuário o edita offline.
@@ -148,23 +150,73 @@ struct FalhaFinal404Tests {
         try cicloLocal(ctx).gasto_total += 25
         try ctx.save()
 
-        #expect(await sync() == 0)
+        #expect(await sync() == 1)
         #expect(api.chamadas == [.putGasto])
 
-        api.limparChamadas()
-        #expect(await sync() == 0)
-        #expect(api.chamadas.isEmpty)
-
         let leitura = ModelContext(container)
-        #expect(try gastosLocais(leitura).isEmpty)
+        let local = try #require(gastosLocais(leitura).first)
+        #expect(local.titulo == "Almoço caro")
+        #expect(local.valor == 50)
+        #expect(local.syncStatus == .failed)
+        #expect(local.tentativas == 1)
+        #expect(local.proximaTentativaEm != nil)
         #expect(try diasLocais(leitura).count == 1)
-        #expect(try cicloLocal(leitura).gasto_total == 0)
+        #expect(try cicloLocal(leitura).gasto_total == 50)
     }
 
-    /// Editar o gasto com o PUT em voo e o PUT responder 404 (o gasto foi
-    /// apagado em outro aparelho): o gasto é descartado com a última edição, e
-    /// o valor dela sai do `gasto_total` uma vez só — nada é reenviado.
-    @Test func editarDuranteOEnvio404DescartaUmaVezSo() async throws {
+    /// PUT de um gasto movido para um dia que outro aparelho apagou: o 404 é
+    /// do dia de destino, não do gasto. O gasto fica no aparelho com falha e
+    /// o total da viagem não muda; no servidor ele segue no dia antigo.
+    @Test func putGastoMovidoParaDiaApagadoViraFalhaSemTocarNoTotal() async throws {
+        try await subirViagem()
+
+        let ctxDia = ModelContext(container)
+        let diaNovo = DiaSoftex(data: .now.addingTimeInterval(86400), saldo: 100)
+        ctxDia.insert(diaNovo)
+        diaNovo.ciclo = try cicloLocal(ctxDia)
+        try ctxDia.save()
+        #expect(await sync() == 0)
+        #expect(api.chamadas == [.postDiasLote])
+        try #require(api.dias.count == 2)
+        let diaAntigoRemoto = try #require(api.dias.first)
+        let diaApagadoRemoto = try #require(api.dias.last)
+        api.limparChamadas()
+
+        let ctx = ModelContext(container)
+        let gasto = try #require(gastosLocais(ctx).first)
+        let diaDestino = try #require(diasLocais(ctx).first { $0.backendId == diaApagadoRemoto.id })
+        gasto.dia = diaDestino
+        gasto.syncStatus = .pending
+        gasto.syncError = nil
+        try ctx.save()
+        #expect(try cicloLocal(ModelContext(container)).gasto_total == 25)
+
+        try await api.deleteDia(diaId: diaApagadoRemoto.id)
+        api.limparChamadas()
+
+        #expect(await sync() == 1)
+        #expect(api.chamadas == [.putGasto])
+        guard case .editar(_, let pedido)? = api.pedidosGasto.last else {
+            Issue.record("a edição não subiu por PUT")
+            return
+        }
+        #expect(pedido.dia_id == diaApagadoRemoto.id)
+        let remoto = try #require(api.gastos.first)
+        #expect(remoto.diaId == diaAntigoRemoto.id)
+        #expect(remoto.valor == 25)
+
+        let leitura = ModelContext(container)
+        let local = try #require(gastosLocais(leitura).first)
+        #expect(local.syncStatus == .failed)
+        #expect(local.tentativas == 1)
+        #expect(local.proximaTentativaEm != nil)
+        #expect(local.dia?.backendId == diaApagadoRemoto.id)
+        #expect(try cicloLocal(leitura).gasto_total == 25)
+    }
+
+    /// Editar o gasto com o PUT em voo e o PUT responder 404: a última edição
+    /// fica no aparelho, o total não muda de novo e o gasto segue com falha.
+    @Test func editarDuranteOEnvio404MantemGastoComFalha() async throws {
         try await subirViagem()
 
         // Outro aparelho apagou o gasto; aqui o usuário o edita e ele volta
@@ -193,18 +245,16 @@ struct FalhaFinal404Tests {
         try durante.save()
 
         await put.liberar()
-        #expect(await tarefa.value == 0)
+        #expect(await tarefa.value == 1)
         #expect(api.chamadas == [.putGasto])
 
-        // Descartado com o valor da última edição: o total volta a zero, sem
-        // descontar duas vezes, e o item não é reenviado.
         let leitura = ModelContext(container)
-        #expect(try gastosLocais(leitura).isEmpty)
-        #expect(try cicloLocal(leitura).gasto_total == 0)
-
-        api.limparChamadas()
-        #expect(await sync() == 0)
-        #expect(api.chamadas.isEmpty)
+        let local = try #require(gastosLocais(leitura).first)
+        #expect(local.titulo == "Almoço caro")
+        #expect(local.valor == 50)
+        #expect(local.syncStatus == .failed)
+        #expect(local.tentativas == 1)
+        #expect(try cicloLocal(leitura).gasto_total == 50)
     }
 
     /// POST de dia cuja viagem foi apagada em outro aparelho: o dia é

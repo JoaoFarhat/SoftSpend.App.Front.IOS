@@ -453,14 +453,18 @@ o item fica `.synced` com `deletadoEm` e sai do aparelho no
 `limparDadosMortos` (7 dias). Em falha real, `marcarFalha` + `continue`.
 Testes em `SoftSpendTests/ApagarEmCascataTests.swift`.
 
-**Descarte por 404 (T4, decisão de 12/11)**: 404 no POST/PUT de `syncGastos`,
+**Descarte por 404 (T4, decisão de 12/11)**: 404 no POST de `syncGastos`,
 no POST de `syncDias` ou no PUT da edição da viagem (o pai ou o item foi
 apagado em outro aparelho) descarta o item no aparelho, sem nenhuma
-requisição a mais — mas só o 404 **vindo da API**:
-`PoliticaDeReenvio.classificar` exige `APIError.serverError` com status 404
-**e `requestId != "-"`**. Os "não encontrado" da API saem pelo handler de
-`middlewares.py` (`build_error_response`), sempre com `request_id` no corpo;
-o 404 de rota inexistente do FastAPI vem só com `{"detail": "Not Found"}` e o
+requisição a mais. No PUT de `syncGastos` — gasto que já tem `backendId` — o
+404 vira falha comum, com backoff: quando só o dia de destino foi apagado, o
+gasto continua no servidor no dia antigo; o refresh da viagem decide se ele
+ainda existe. Em todos os casos o descarte só vale para o 404 **vindo da
+API**: `PoliticaDeReenvio.classificar` exige `APIError.serverError` com
+status 404 **e `requestId != "-"`**. Os "não encontrado" da API saem pelo
+handler de `middlewares.py` (`build_error_response`), sempre com `request_id`
+no corpo; o 404 de rota inexistente do FastAPI vem só com
+`{"detail": "Not Found"}` e o
 `NetworkManager.execute` monta `serverError` com `requestId "-"`. Esse 404 sem
 `request_id` (deploy quebrado, app novo contra servidor velho) não prova que
 o item sumiu: segue a falha comum (`marcarFalha`, backoff), sem descarte e sem
