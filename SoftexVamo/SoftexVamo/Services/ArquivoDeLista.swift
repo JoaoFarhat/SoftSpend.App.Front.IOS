@@ -93,9 +93,9 @@ final class ArquivoDeLista<Item: Codable> {
         let copia = QuarentenaArquivo.destino(para: arquivo, em: .now)
         do {
             try FileManager.default.moveItem(at: arquivo, to: copia)
-            logger.error("\(nomeNoLog, privacy: .public) corrompida movida para \(copia.lastPathComponent, privacy: .public)")
+            logger.error("\(self.nomeNoLog, privacy: .public) corrompida movida para \(copia.lastPathComponent, privacy: .public)")
         } catch {
-            logger.error("\(nomeNoLog, privacy: .public) corrompida; não deu para mover: \(error.localizedDescription, privacy: .public)")
+            logger.error("\(self.nomeNoLog, privacy: .public) corrompida; não deu para mover: \(error.localizedDescription, privacy: .public)")
             throw error
         }
         QuarentenaArquivo.podar(de: arquivo)
