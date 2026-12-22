@@ -143,12 +143,12 @@ final class RedefinirSenhaViewModel: ObservableObject {
 
     func redefinir() async {
         guard !bloqueado else { return }
+        erro = nil
         guard codigo.count == 6 else { erro = Texto.codigoFormato; return }
         guard regra.valida else { erro = Texto.senhaFraca; return }
         guard novaSenha == confirmarSenha else { erro = Texto.senhasDiferentes; return }
 
         carregando = true
-        erro = nil
         codigoRecusado = false
         do {
             try await api.redefinirSenha(email: emailAparado, codigo: codigo, novaSenha: novaSenha)
