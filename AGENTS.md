@@ -328,6 +328,10 @@ uma data de calendário pura em todo o app — `DiaCivil`
 - Criar/editar viagem recebe datas de calendário
   (`createNewCiclo(inicio:fim:…)`, `createAllDiasLoteRequest(de:ate:)`); o
   `editCiclo` compara `diaCivil`, então trocar de fuso não apaga dia nem gasto.
+- Editar uma viagem que não está mais no aparelho (apagada em outro e tirada
+  pela leitura da lista) ou que tem `deletadoEm` lança `ViagemApagada` antes
+  de gravar; o `NewCicloView` mostra "Esta viagem foi apagada. A edição não
+  foi salva." e o formulário não fecha. Testes em `CiclosViewModelTests`.
 - Datas da fatura (`CompraLida.data`, `fechamento`, `vencimento`) continuam
   `Date` (início do dia no fuso do aparelho, por causa do `DatePicker`), mas o
   texto `"yyyy-MM-dd"` passa pelo `DiaCivil` (`DiaFatura.data(de:fuso:)`/
