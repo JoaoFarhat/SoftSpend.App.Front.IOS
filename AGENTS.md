@@ -549,6 +549,20 @@ ciclo `.synced` ausente sem nenhuma alteração local na viagem. Candidatos são
 tirados antes da busca; nada `pending`/`failed`/`deletadoEm` sai. Testes em
 `SoftSpendTests/ExclusaoNoServidorTests.swift`.
 
+**Resposta atrasada da leitura (igual ao Android)**: no mesmo ponto em que
+os candidatos do T5 são tirados (inclusive na leitura antecipada do
+`loadCiclos`), a leitura guarda em memória uma `FotosDaLargada`
+(`ViewModels/FotosDaLargada.swift`): de cada viagem (`FotoCiclo` +
+`gasto_total`), dia (`FotoDia` + `saldo`) e gasto (`FotoGasto`). Ao aplicar a
+resposta, `aplicarUpsertCicloLocal`, `salvarOuAtualizarDiaLocal` e
+`salvarOuAtualizarGastoLocal` tratam o item cuja foto mudou como alteração
+local (T1), mesmo `.synced`: a edição já subiu e a resposta é de antes dela;
+a próxima leitura traz a versão nova. Item sem foto (novo ou de outra viagem)
+segue como antes. O que a própria leitura grava atualiza a foto
+(`registrar`/`acompanhar`), para a página seguinte não confundir com edição.
+Sem banco novo (sem V5) e sem log de título ou valor. Testes em
+`SoftSpendTests/RespostaAtrasadaTests.swift`.
+
 **Total da viagem**: a regra de alteração local mora em `CicloSoftex`
 (`nonisolated`): `temAlteracaoLocal(_:deletadoEm:)`, `alteracoesNaoEnviadas`
 (quantos dias/gastos têm alteração não enviada — a mesma conta do
