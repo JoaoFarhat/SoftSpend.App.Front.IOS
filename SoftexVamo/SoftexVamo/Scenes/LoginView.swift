@@ -55,12 +55,15 @@ struct LoginView: View {
                 }
                 .padding(.top, 48)
 
-                Button("Esqueceu a senha?") { abrirRedefinicao() }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Tema.marcaTexto)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.top, Espaco.m)
-                    .padding(.horizontal, Espaco.g + 4)
+                Button { abrirRedefinicao() } label: {
+                    Text("Esqueceu a senha?")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Tema.marcaTexto)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .padding(.top, Espaco.m)
+                .padding(.horizontal, Espaco.g + 4)
 
                 if let error = authService.errorMessage {
                     Text(error)
@@ -97,6 +100,7 @@ struct LoginView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Tema.fundo.ignoresSafeArea())
+        .anunciarErro(authService.errorMessage)
         .onTapGesture {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
