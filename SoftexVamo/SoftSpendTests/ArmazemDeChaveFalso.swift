@@ -5,17 +5,26 @@ import Security
 /// Trava síncrona da busca da chave: a leitura do comprovante roda em uma
 /// task destacada, então bloquear esta trava por pouco tempo não congela o
 /// teste — e o tempo máximo evita um teste preso se a liberação não chegar.
+/// O prazo é folgado: no Mac do CI, com os testes em paralelo, uma task pode
+/// levar dezenas de segundos para começar.
 nonisolated final class TravaDeBuscaDeChave: @unchecked Sendable {
+    private static let prazo = DispatchTimeInterval.seconds(120)
     private let chegou = DispatchSemaphore(value: 0)
     private let liberado = DispatchSemaphore(value: 0)
 
     func segurar() {
         chegou.signal()
-        _ = liberado.wait(timeout: .now() + .seconds(5))
+        _ = liberado.wait(timeout: .now() + Self.prazo)
     }
 
-    func aguardarChegada() -> Bool {
-        chegou.wait(timeout: .now() + .seconds(10)) == .success
+    /// Espera fora das threads do Swift Concurrency: bloquear uma delas aqui
+    /// poderia impedir de começar a própria leitura que o teste espera.
+    func aguardarChegada() async -> Bool {
+        await withCheckedContinuation { continuacao in
+            DispatchQueue.global().async {
+                continuacao.resume(returning: self.chegou.wait(timeout: .now() + Self.prazo) == .success)
+            }
+        }
     }
 
     func liberar() {
