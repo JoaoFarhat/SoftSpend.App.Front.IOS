@@ -315,13 +315,17 @@ final class ImportarFaturaViewModel: ObservableObject {
         etapa = .lendo
         await sincronizarComTeto()
         guard !Task.isCancelled else { return }
+        guard let cicloId = ciclo.backendId else {
+            etapa = .erro("Esta viagem ainda não foi enviada ao servidor. Confira a internet e tente de novo em instantes.")
+            return
+        }
         do {
             let lida = try await api.lerFatura(
                 arquivo: arquivo,
                 nomeArquivo: nomeArquivo,
                 tipo: tipoArquivo,
                 senha: senha.isEmpty ? nil : senha,
-                cicloId: ciclo.backendId
+                cicloId: cicloId
             )
             guard !Task.isCancelled else { return }
             fatura = lida
