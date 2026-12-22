@@ -591,8 +591,11 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   moeda escolhida (`valorDigitado`), `cotacaoTexto` e `valor` **em reais**
   (`valorDigitado × cotacao`, 0 sem cotação; na edição com moeda, valor
   original e cotação iguais aos guardados, fica o valor em reais guardado —
-  o servidor aceita 1 centavo de diferença na conta). Sobra da diária, teto
-  (`erroValor`) e `valorAntesDaEdicao` usam sempre os reais. `podeSalvar`
+  o servidor aceita 1 centavo de diferença na conta). Sobra da diária e
+  `valorAntesDaEdicao` usam sempre os reais. O teto confere o valor em reais
+  (`LimiteValor.maximo`) e o valor digitado (`LimiteValor.maximoOriginal`,
+  o `max_digits=12` do `valor_original`); fora do Real, o original acima do
+  teto mostra a mensagem sem símbolo em `erroValor`. `podeSalvar`
   exige cotação válida fora do Real (`faltaCotacao`); o `salvar` lança
   `CotacaoFaltando` se chegar sem ela. Salvar manda os três campos
   (`createNewGasto`) ou `MoedaDoGasto` `.definir`/`.reais` (`editGasto`) e

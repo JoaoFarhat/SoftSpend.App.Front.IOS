@@ -73,6 +73,29 @@ struct LancamentoGastoTests {
         #expect(r.erroValor == "O valor máximo é R$ 99.999.999,99")
     }
 
+    @Test func valorOriginalAcimaDoTetoBloqueiaMesmoComReaisDentro() {
+        let r = RascunhoGasto(dia: DiaSoftex(data: .now, saldo: 100), moeda: "COP")
+        r.titulo = "Artesanato"
+        r.valorTexto = "12.000.000.000"
+        r.editarCotacao("0,0014")
+
+        #expect(r.valor == dec("16800000"))
+        #expect(r.podeSalvar == false)
+        #expect(r.erroValor == "O valor máximo é 9.999.999.999,99")
+    }
+
+    @Test func valorOriginalNoTetoDoServidorLiberaSalvar() {
+        let r = RascunhoGasto(dia: DiaSoftex(data: .now, saldo: 100), moeda: "COP")
+        r.titulo = "Artesanato"
+        r.valorTexto = "9.999.999.999,99"
+        r.editarCotacao("0,0001")
+
+        #expect(r.valorDigitado == LimiteValor.maximoOriginal)
+        #expect(r.valor == dec("1000000"))
+        #expect(r.podeSalvar == true)
+        #expect(r.erroValor == nil)
+    }
+
     // MARK: - Leitura por IA (costuras lerLocal/extrair)
 
     /// Liga `Consentimento.leituraAutomatica` (chave real de `.standard`) e
