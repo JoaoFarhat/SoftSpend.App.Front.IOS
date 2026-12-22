@@ -4,9 +4,10 @@ import SwiftData
 @testable import SoftSpend
 
 /// T4 de `docs/revisao-sync-offline-ios.md` (R4), com a decisão do usuário de
-/// 12/11: 404 no POST de gasto ou no POST de dia quer dizer que o pai (dia
-/// ou viagem) foi apagado em outro aparelho. O item é descartado no aparelho —
-/// some do banco e o valor sai do `gasto_total` da viagem —, sem nenhuma
+/// 12/11: 404 no POST de gasto, no POST de dia ou no PUT da viagem quer dizer
+/// que o pai (dia ou viagem) ou o próprio item foi apagado em outro aparelho.
+/// Gasto ou dia descartado some do banco e o valor sai do `gasto_total` da
+/// viagem; viagem descartada some com os dias e gastos. Não vai nenhuma
 /// requisição a mais. No PUT de gasto o 404 é falha comum, com backoff: pode
 /// ser só o dia de destino que sumiu, enquanto o gasto continua no servidor no
 /// dia antigo. Itens guardados por versões anteriores com
@@ -298,6 +299,43 @@ struct FalhaFinal404Tests {
         #expect(try cicloLocal(leitura).gasto_total == 25)
     }
 
+    /// PUT da viagem que já não existe no servidor (apagada em outro
+    /// aparelho): a viagem é descartada com os dias e gastos — inclusive os
+    /// locais que ainda não tinham subido — sem requisição a mais.
+    @Test func putCiclo404DescartaViagemDiasEGastos() async throws {
+        try await subirViagem()
+
+        // Outro aparelho apagou a viagem inteira.
+        let cicloRemoto = try #require(api.ciclos.first)
+        try await api.deleteCiclo(cicloId: cicloRemoto.id)
+        api.limparChamadas()
+
+        // Aqui a pessoa edita o título e cria um dia com gasto sem saber.
+        let ctx = ModelContext(container)
+        let ciclo = try cicloLocal(ctx)
+        ciclo.titulo = "Goiânia, GO"
+        ciclo.syncStatus = .pending
+        let diaNovo = DiaSoftex(data: .now.addingTimeInterval(86400), saldo: 100)
+        ctx.insert(diaNovo)
+        diaNovo.ciclo = ciclo
+        let gastoNovo = GastosDia(valor: 40, titulo: "Hotel", categoria: .OUTROS, dia: diaNovo)
+        ctx.insert(gastoNovo)
+        try ctx.save()
+
+        #expect(await sync() == 0)
+        #expect(api.chamadas == [.putCiclo])
+
+        // Segundo sync (forçado): nenhuma requisição nova.
+        api.limparChamadas()
+        #expect(await sync() == 0)
+        #expect(api.chamadas.isEmpty)
+
+        let leitura = ModelContext(container)
+        #expect(try leitura.fetch(FetchDescriptor<CicloSoftex>()).isEmpty)
+        #expect(try diasLocais(leitura).isEmpty)
+        #expect(try gastosLocais(leitura).isEmpty)
+    }
+
     /// Dia e gastos guardados por versões anteriores com a falha final por 404
     /// (`syncError == erroApagadoEmOutroAparelho`) são descartados no começo do
     /// `sync`, sem requisição. Um gasto antigo dentro de um dia antigo sai do
@@ -422,6 +460,39 @@ struct FalhaFinal404Tests {
         api.pararDeFalhar(.postDiasLote)
         #expect(await sync() == 0)
         #expect(api.dias.count == 2)
+    }
+
+    /// Mesmo caso no `PUT` da viagem: 404 sem `request_id` não descarta —
+    /// a edição fica `.failed` com backoff e sobe quando a rota volta.
+    @Test func putCicloRotaInexistenteNaoDescarta() async throws {
+        try await subirViagem()
+        api.falhar(.putCiclo, com: FakeSyncAPI.rotaInexistente)
+
+        let ctx = ModelContext(container)
+        let ciclo = try cicloLocal(ctx)
+        ciclo.titulo = "Goiânia, GO"
+        ciclo.syncStatus = .pending
+        try ctx.save()
+
+        #expect(await sync() == 1)
+        #expect(api.chamadas == [.putCiclo])
+
+        let leitura = ModelContext(container)
+        let falho = try cicloLocal(leitura)
+        #expect(falho.syncStatus == .failed)
+        #expect(falho.tentativas == 1)
+        #expect(falho.proximaTentativaEm != nil)
+        #expect(try diasLocais(leitura).count == 1)
+        #expect(try gastosLocais(leitura).count == 1)
+
+        api.pararDeFalhar(.putCiclo)
+        #expect(await sync() == 0)
+
+        let final = ModelContext(container)
+        #expect(try cicloLocal(final).syncStatus == .synced)
+        #expect(api.ciclos.first?.titulo == "Goiânia, GO")
+        #expect(try diasLocais(final).count == 1)
+        #expect(try gastosLocais(final).count == 1)
     }
 
     /// `DELETE` de gasto com a rota inexistente: falha comum — o gasto fica na

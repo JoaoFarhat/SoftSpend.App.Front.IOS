@@ -394,9 +394,14 @@ final class CiclosViewModel: ObservableObject {
                 // ela não pode ser apagado por ainda não ter vindo na resposta.
                 var idsDiasSincronizadosNoInicio: Set<Int> = []
                 var candidatosGastosNoInicio = CandidatosDeGastos.vazio
+                // No mesmo ponto, a foto de cada viagem, dia e gasto: a resposta
+                // só sobrescreve o que não mudou enquanto ela estava em voo.
+                let fotosNaLargada = FotosDaLargada()
+                fotosNaLargada.fotografar(viagens: append ? ciclosLocaisDoUsuario() : ciclosLocais)
                 if backendIdCicloAbertoNoInicio != nil {
                     idsDiasSincronizadosNoInicio = idsDeDiasSincronizados(de: self.atualCiclo)
                     candidatosGastosNoInicio = candidatosDeGastos(de: self.atualCiclo)
+                    fotosNaLargada.fotografar(diasDe: self.atualCiclo)
                 }
                 // Copiadas antes do `async let`: assim os dois filhos não precisam
                 // voltar ao MainActor nem capturar o ViewModel para ler estas constantes.
@@ -422,7 +427,9 @@ final class CiclosViewModel: ObservableObject {
 
                 // Lido antes: depois do delete, o `atualCiclo` pode ser um objeto apagado.
                 let idAberto = self.atualCiclo.id
-                let pagina = try registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDeDaPagina, limit: limit)
+                let pagina = try registrarPaginaDeCiclosDetalhada(
+                    ciclos, antesDe: antesDeDaPagina, limit: limit, fotos: fotosNaLargada
+                )
                 let removidos = pagina.removidos
 
                 salvarLocal()
@@ -481,7 +488,8 @@ final class CiclosViewModel: ObservableObject {
                         await carregarDiasDoServidor(
                             cicloId: cicloId,
                             diasSincronizadosNaLargada: idsDiasSincronizadosNoInicio,
-                            candidatosGastosNaLargada: candidatosGastosNoInicio
+                            candidatosGastosNaLargada: candidatosGastosNoInicio,
+                            fotosNaLargada: fotosNaLargada
                         ) { skip, _ in
                             if let pagina = leituraAntecipada.pagina(noSkip: skip) { return pagina }
                             if let erro = leituraAntecipada.erro { throw erro }
@@ -551,14 +559,18 @@ final class CiclosViewModel: ObservableObject {
     /// apaga os ciclos que sumiram de lá. Devolve os `id`s locais apagados.
     /// Interno para os testes.
     @discardableResult
-    func registrarPaginaDeCiclos(_ ciclos: [CicloSoftex], antesDe: Int?, limit: Int) throws -> Set<UUID> {
-        let pagina = try registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDe, limit: limit)
+    func registrarPaginaDeCiclos(
+        _ ciclos: [CicloSoftex], antesDe: Int?, limit: Int, fotos: FotosDaLargada? = nil
+    ) throws -> Set<UUID> {
+        let pagina = try registrarPaginaDeCiclosDetalhada(ciclos, antesDe: antesDe, limit: limit, fotos: fotos)
         if !pagina.removidos.isEmpty { salvarLocal() }
         return pagina.removidos
     }
 
+    /// `fotos`: as viagens fotografadas na largada da leitura; a que mudou
+    /// depois dela não é sobrescrita pela página (`FotosDaLargada`).
     private func registrarPaginaDeCiclosDetalhada(
-        _ ciclos: [CicloSoftex], antesDe: Int?, limit: Int
+        _ ciclos: [CicloSoftex], antesDe: Int?, limit: Int, fotos: FotosDaLargada? = nil
     ) throws -> (removidos: Set<UUID>, upsertados: [CicloSoftex]) {
         let ids = ciclos.compactMap(\.backendId)
         let userId = currentUser?.id ?? ""
@@ -582,7 +594,7 @@ final class CiclosViewModel: ObservableObject {
         var upsertados: [CicloSoftex] = []
         for (ciclo, existente) in zip(ciclos, encontrados) {
             if modelContext != nil,
-               let salvo = aplicarUpsertCicloLocal(ciclo, existente: existente, userId: userId) {
+               let salvo = aplicarUpsertCicloLocal(ciclo, existente: existente, userId: userId, fotos: fotos) {
                 upsertados.append(salvo)
             }
         }
@@ -831,11 +843,14 @@ final class CiclosViewModel: ObservableObject {
     /// `dias/candidatosGastosNaLargada` só vem preenchido quando a rede já
     /// tinha começado antes (leitura antecipada da abertura): a fotografia dos
     /// candidatos à limpeza precisa ser da largada da busca, não da hora em que
-    /// ela pôde ser aplicada.
+    /// ela pôde ser aplicada. O mesmo vale para `fotosNaLargada` (foto de cada
+    /// dia e gasto da viagem): dia ou gasto que mudou depois dela não é
+    /// sobrescrito pela resposta (`FotosDaLargada`).
     func carregarDiasDoServidor(
         cicloId: Int,
         diasSincronizadosNaLargada: Set<Int>? = nil,
         candidatosGastosNaLargada: CandidatosDeGastos? = nil,
+        fotosNaLargada: FotosDaLargada? = nil,
         buscar: @escaping @Sendable @MainActor (_ skip: Int, _ limit: Int) async throws -> [DiaSoftex]
     ) async {
         guard !Task.isCancelled else { return }
@@ -850,6 +865,13 @@ final class CiclosViewModel: ObservableObject {
         // que o SyncActor enviar durante a busca não está aqui e não é apagado.
         let sincronizadosAntes = diasSincronizadosNaLargada ?? idsDeDiasSincronizados(de: ciclo)
         let candidatosGastosAntes = candidatosGastosNaLargada ?? candidatosDeGastos(de: ciclo)
+        let fotos: FotosDaLargada
+        if let fotosNaLargada {
+            fotos = fotosNaLargada
+        } else {
+            fotos = FotosDaLargada()
+            fotos.fotografar(diasDe: ciclo)
+        }
         let tarefa = Task {
             isLoadingDias = true
             var precisaSalvar = false
@@ -881,7 +903,7 @@ final class CiclosViewModel: ObservableObject {
                             // `GET /dias` traz todos os gastos de cada dia (joinedload).
                             // Lidos antes do upsert, que move os objetos para o dia local.
                             idsGastosServidor.formUnion(dia.gastos.compactMap(\.backendId))
-                            self.salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice)
+                            self.salvarOuAtualizarDiaLocal(dia, no: ciclo, indice: indice, fotos: fotos)
                         }
                     }
                     return PaginaDeDias(dias: dias)
@@ -1248,14 +1270,21 @@ final class CiclosViewModel: ObservableObject {
         return try executarFetch(descriptor)
     }
 
-    private func salvarOuAtualizarDiaLocal(_ dia: DiaSoftex, no ciclo: CicloSoftex, indice: IndiceDiasGastos) {
+    /// `fotos`: dias e gastos da viagem na largada da leitura. O que mudou
+    /// depois dela fica como está, como uma alteração local (T1).
+    private func salvarOuAtualizarDiaLocal(
+        _ dia: DiaSoftex, no ciclo: CicloSoftex, indice: IndiceDiasGastos, fotos: FotosDaLargada? = nil
+    ) {
         // Casa pelo backendId e, sem ele, pelo clientId: um dia criado no iPhone que ainda não tinha
         // recebido o backendId não era reconhecido e o do servidor entrava como outro dia (10/11:
         // cada data aparecia duas vezes ao escolher a data do gasto).
         if let existente = indice.dia(backendId: dia.backendId) ?? indice.dia(clientId: dia.clientId) {
             // T1: com alteração local ainda não enviada, o servidor traz a versão antiga.
             // Só completa o que falta para casar; campos e status ficam como o usuário deixou.
-            if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm) {
+            // Dia que mudou desde a largada (saldo de um gasto editado que já subiu)
+            // também: a resposta é de antes da mudança.
+            if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm)
+                || fotos?.mudou(existente) == true {
                 if existente.backendId == nil {
                     existente.backendId = dia.backendId
                     indice.adicionarDia(existente)
@@ -1264,10 +1293,10 @@ final class CiclosViewModel: ObservableObject {
                 // Dia com exclusão pendente: nada do servidor entra nele (não revive).
                 guard existente.deletadoEm == nil else { return }
                 for gasto in dia.gastos {
-                    salvarOuAtualizarGastoLocal(gasto, no: existente, indice: indice)
+                    salvarOuAtualizarGastoLocal(gasto, no: existente, indice: indice, fotos: fotos)
                 }
-                absorverDuplicatas(de: existente, indice: indice)
-                absorverDuplicatasDeGasto(no: existente, indice: indice)
+                absorverDuplicatas(de: existente, indice: indice, fotos: fotos)
+                absorverDuplicatasDeGasto(no: existente, indice: indice, fotos: fotos)
                 return
             }
             existente.backendId = dia.backendId ?? existente.backendId
@@ -1276,13 +1305,14 @@ final class CiclosViewModel: ObservableObject {
             if existente.diaCivil != dia.diaCivil { existente.diaCivil = dia.diaCivil }
             existente.saldo = dia.saldo
             existente.ciclo = ciclo
+            fotos?.registrar(existente)
             for gasto in dia.gastos {
-                salvarOuAtualizarGastoLocal(gasto, no: existente, indice: indice)
+                salvarOuAtualizarGastoLocal(gasto, no: existente, indice: indice, fotos: fotos)
             }
             existente.syncStatus = .synced
             existente.syncError = nil
-            absorverDuplicatas(de: existente, indice: indice)
-            absorverDuplicatasDeGasto(no: existente, indice: indice)
+            absorverDuplicatas(de: existente, indice: indice, fotos: fotos)
+            absorverDuplicatasDeGasto(no: existente, indice: indice, fotos: fotos)
             return
         }
         dia.syncStatus = .synced
@@ -1290,16 +1320,23 @@ final class CiclosViewModel: ObservableObject {
         dia.ciclo = ciclo
         modelContext?.insert(dia)
         indice.adicionarDia(dia)
+        fotos?.registrar(dia)
         for gasto in dia.gastos {
-            salvarOuAtualizarGastoLocal(gasto, no: dia, indice: indice)
+            salvarOuAtualizarGastoLocal(gasto, no: dia, indice: indice, fotos: fotos)
         }
     }
 
     /// Duplicatas que já ficaram no aparelho (mesmo clientId, outro registro): os gastos delas
     /// passam para o dia que ficou e elas saem. Roda a cada carga dos dias do servidor.
-    private func absorverDuplicatas(de dia: DiaSoftex, indice: IndiceDiasGastos) {
+    private func absorverDuplicatas(de dia: DiaSoftex, indice: IndiceDiasGastos, fotos: FotosDaLargada? = nil) {
         for outro in indice.duplicatas(de: dia) {
-            for gasto in Array(outro.gastos) { gasto.dia = dia }
+            for gasto in Array(outro.gastos) {
+                if let fotos {
+                    fotos.acompanhar(gasto) { gasto.dia = dia }
+                } else {
+                    gasto.dia = dia
+                }
+            }
             modelContext?.delete(outro)
             indice.removerDia(outro)
         }
@@ -1314,7 +1351,7 @@ final class CiclosViewModel: ObservableObject {
     /// saem tem, os bytes cifrados migram para ela (sem decifrar) antes do
     /// delete, para a nota não se perder. Roda a cada carga dos dias do
     /// servidor, junto com a dedup de dia (T6).
-    private func absorverDuplicatasDeGasto(no dia: DiaSoftex, indice: IndiceDiasGastos) {
+    private func absorverDuplicatasDeGasto(no dia: DiaSoftex, indice: IndiceDiasGastos, fotos: FotosDaLargada? = nil) {
         for backendId in Set(dia.gastos.compactMap(\.backendId)) {
             let iguais = indice.gastos(backendId: backendId)
             guard iguais.count > 1 else { continue }
@@ -1326,8 +1363,11 @@ final class CiclosViewModel: ObservableObject {
                 ?? candidatos.min(by: { $0.criadoEm < $1.criadoEm }) else { continue }
             if fica.comprovanteDataCriptografado == nil && !fica.comprovanteParaRemover,
                let doadora = iguais.first(where: { $0.id != fica.id && $0.comprovanteDataCriptografado != nil }) {
-                fica.comprovanteDataCriptografado = doadora.comprovanteDataCriptografado
-                fica.comprovanteMime = doadora.comprovanteMime
+                let migrarNota = {
+                    fica.comprovanteDataCriptografado = doadora.comprovanteDataCriptografado
+                    fica.comprovanteMime = doadora.comprovanteMime
+                }
+                if let fotos { fotos.acompanhar(fica, migrarNota) } else { migrarNota() }
             }
             for outro in iguais where outro.id != fica.id {
                 modelContext?.delete(outro)
@@ -1336,7 +1376,9 @@ final class CiclosViewModel: ObservableObject {
         }
     }
 
-    private func salvarOuAtualizarGastoLocal(_ gasto: GastosDia, no dia: DiaSoftex, indice: IndiceDiasGastos) {
+    private func salvarOuAtualizarGastoLocal(
+        _ gasto: GastosDia, no dia: DiaSoftex, indice: IndiceDiasGastos, fotos: FotosDaLargada? = nil
+    ) {
         // Casa pelo backendId e, sem ele, pelo clientId dentro do mesmo dia: um gasto criado
         // no iPhone cujo POST o servidor já processou mas que ainda não tinha o backendId
         // gravado (resposta perdida ou refresh com o POST em voo) entrava como segundo
@@ -1345,7 +1387,10 @@ final class CiclosViewModel: ObservableObject {
             ?? indice.gasto(clientId: gasto.clientId, no: dia) {
             // T1: edição ou exclusão pendente vence a versão do servidor; só completa
             // o `backendId` para o próximo sync fazer PUT/DELETE em vez de POST.
-            if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm) {
+            // Gasto que mudou desde a largada da leitura também fica, mesmo já
+            // `.synced`: a edição subiu e a resposta em voo é de antes dela.
+            if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm)
+                || fotos?.mudou(existente) == true {
                 if existente.backendId == nil {
                     existente.backendId = gasto.backendId
                     indice.adicionarGasto(existente)
@@ -1376,6 +1421,7 @@ final class CiclosViewModel: ObservableObject {
             existente.dia = dia
             existente.syncStatus = .synced
             existente.syncError = nil
+            fotos?.registrar(existente)
             return
         }
         gasto.syncStatus = .synced
@@ -1383,6 +1429,7 @@ final class CiclosViewModel: ObservableObject {
         gasto.dia = dia
         modelContext?.insert(gasto)
         indice.adicionarGasto(gasto)
+        fotos?.registrar(gasto)
     }
 
     /// Upsert de um ciclo vindo do servidor: casa pelo `backendId` e, sem ele, pelo `clientId`.
@@ -1401,14 +1448,17 @@ final class CiclosViewModel: ObservableObject {
     /// servidor procurar todas as viagens antes de mexer na primeira: uma falha
     /// de leitura no meio não insere nem atualiza nada pela metade.
     private func aplicarUpsertCicloLocal(
-        _ ciclo: CicloSoftex, existente: CicloSoftex?, userId: String
+        _ ciclo: CicloSoftex, existente: CicloSoftex?, userId: String, fotos: FotosDaLargada? = nil
     ) -> CicloSoftex? {
         ciclo.userId = userId
 
         if let existente {
             // T1: edição ou exclusão pendente vence a versão (antiga) do servidor; só
             // completa o `backendId` para o próximo sync fazer PUT/DELETE em vez de POST.
-            if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm) {
+            // Viagem que mudou desde a largada da leitura (mesmo já `.synced`: a
+            // edição subiu enquanto a resposta estava em voo) também fica.
+            if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm)
+                || fotos?.mudou(existente) == true {
                 if existente.backendId == nil { existente.backendId = ciclo.backendId }
                 return existente
             }
@@ -1425,12 +1475,14 @@ final class CiclosViewModel: ObservableObject {
             existente.userId = userId
             existente.syncStatus = .synced
             existente.syncError = nil
+            fotos?.registrar(existente)
             return existente
         }
 
         ciclo.syncStatus = .synced
         ciclo.syncError = nil
         modelContext?.insert(ciclo)
+        fotos?.registrar(ciclo)
         return ciclo
     }
 
@@ -1486,11 +1538,15 @@ final class CiclosViewModel: ObservableObject {
     /// 422 e a viagem ficaria falhando).
     func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
                    participantes: [Participante]? = nil) async throws {
-        try garantirGravavel()
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
-            return
+            throw ViagemApagada()
         }
+        guard cicloLocal.deletadoEm == nil else {
+            viewModelLogger.warning("editCiclo: ciclo apagado backendId=\(cicloId, privacy: .public)")
+            throw ViagemApagada()
+        }
+        try garantirGravavel()
         if let participantes {
             let ficam = Set(participantes.map(\.id)).union([AcertoDaViagem.idDono])
             if !GrupoDaViagem.idsEmGasto(cicloLocal).isSubset(of: ficam) {
@@ -1771,8 +1827,8 @@ final class CiclosViewModel: ObservableObject {
             }
         }
 
-        guard let gasto = gastoParaDeletar else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
+        guard let gasto = gastoParaDeletar, gasto.deletadoEm == nil else {
+            return
         }
 
         self.atualCiclo.gasto_total -= gasto.valor
@@ -1817,16 +1873,15 @@ final class CiclosViewModel: ObservableObject {
             throw APIError.serverError(message: "Ciclo atual não possui dias", requestId: "-", statusCode: 404)
         }
         guard let oldDiaIndex = dias.firstIndex(where: { $0.gastos.contains(where: { $0.id == gastoId }) }) else {
-            throw APIError.serverError(message: "Dia do gasto não encontrado", requestId: "-", statusCode: 404)
+            return
         }
         guard let oldGastoIndex = dias[oldDiaIndex].gastos.firstIndex(where: { $0.id == gastoId }) else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
+            return
         }
+        let gastoLocal = dias[oldDiaIndex].gastos[oldGastoIndex]
+        guard gastoLocal.deletadoEm == nil else { return }
         guard let newDiaIndex = dias.firstIndex(where: { $0.id == novoDia.id }) else {
             throw APIError.serverError(message: "Dia de destino não encontrado", requestId: "-", statusCode: 404)
-        }
-        guard let gastoLocal = self.atualCiclo.dias?[oldDiaIndex].gastos[oldGastoIndex] else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
         }
 
         if case .definir(let nova) = divisao, !nova.fecha(com: value) {
@@ -1977,6 +2032,12 @@ final class CiclosViewModel: ObservableObject {
 nonisolated struct ErroSemEspaco: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         "Sem espaço no iPhone e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet."
+    }
+}
+
+nonisolated struct ViagemApagada: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        "Esta viagem foi apagada. A edição não foi salva."
     }
 }
 

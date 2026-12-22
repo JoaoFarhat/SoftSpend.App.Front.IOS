@@ -624,7 +624,7 @@ struct NewCicloView: View {
                     // Mesmo aviso do ramo de criação: ErroSemEspaco e
                     // ErroGrupoComGasto já trazem a frase exata; o formulário
                     // fica aberto.
-                    erroSalvar = error is ErroSemEspaco || error is ErroGrupoComGasto
+                    erroSalvar = error is ErroSemEspaco || error is ErroGrupoComGasto || error is ViagemApagada
                         ? error.localizedDescription
                         : "Não foi possível salvar a viagem. Tente novamente."
                     return

@@ -92,6 +92,11 @@ final class AuthService: ObservableObject {
         BloqueioDoApp.shared.desligar()
     }
 
+    /// Costura de teste: apaga a escolha da leitura automática e o aviso da
+    /// fatura. O consentimento é da pessoa que saiu, não do aparelho; as demais
+    /// preferências ficam como estão.
+    var apagarConsentimentosDeLeitura: () -> Void
+
     /// Costura de teste: encerra a sessão do sync (`SyncManager.encerrarSessao`).
     /// Roda primeiro em toda saída de sessão: o sync em andamento para de
     /// chamar a API e não grava mais nada da conta que saiu.
@@ -161,10 +166,14 @@ final class AuthService: ObservableObject {
 
     init(
         limpezasPendentes: LimpezasDeContaPendentes,
-        relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs
+        relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs,
+        defaultsDeConsentimento: UserDefaults = .standard
     ) {
         self.limpezasPendentes = limpezasPendentes
         self.relogio = relogio
+        self.apagarConsentimentosDeLeitura = {
+            Consentimento.apagar(em: defaultsDeConsentimento)
+        }
         checkAuthentication()
     }
 
@@ -388,9 +397,11 @@ final class AuthService: ObservableObject {
     /// se estivesse offline).
     /// Toda saída de sessão descarta o par pendente em memória antes de
     /// apagar o Keychain (§1.1, regra 5) e apaga o resumo do widget, para o
-    /// painel não mostrar os gastos da conta que saiu. A revogação no
-    /// servidor só sai quando o refresh token pôde ser lido — `.indisponivel`
-    /// não tem o que mandar (§1.3). A leitura vem ANTES do descarte: o
+    /// painel não mostrar os gastos da conta que saiu. Também apaga a escolha
+    /// da leitura automática e o aviso da fatura: o consentimento é da pessoa
+    /// que saiu, não do aparelho. A revogação no servidor só sai quando o
+    /// refresh token pôde ser lido — `.indisponivel` não tem o que mandar
+    /// (§1.3). A leitura vem ANTES do descarte: o
     /// pendente vale como o cofre e o refresh que ele guarda é o atual — o do
     /// Keychain já foi trocado, e revogá-lo contaria como reuso.
     ///
@@ -429,6 +440,7 @@ final class AuthService: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "ultimo_ciclo_cache")
         apagarResumoDoWidget()
         apagarLembretes()
+        apagarConsentimentosDeLeitura()
         currentUser = nil
         isAuthenticated = false
         desligarBloqueio()

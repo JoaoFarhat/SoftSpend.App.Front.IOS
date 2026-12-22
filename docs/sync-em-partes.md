@@ -24,8 +24,9 @@ do actor, não da execução).
 | `Services/Sync/FotosDoEnvio.swift` | — | fotos do T2 (mudança durante o envio) |
 | `Services/Sync/LimpezaDeDadosMortos.swift` | — | apagados há mais de 7 dias |
 
-O motor só decide qual desfecho vale em cada etapa (404 no POST do gasto descarta;
-no PUT do gasto vira falha comum com `erroGastoNaoEncontrado`; no DELETE conta
+O motor só decide qual desfecho vale em cada etapa (404 da API descarta a viagem
+no PUT dela, os dias no POST em lote e o gasto no POST dele; no PUT do gasto vira
+falha comum com `erroGastoNaoEncontrado`; no DELETE conta
 como feito; 403 sem assinatura só no POST da viagem) e chama
 `PoliticaDeReenvio.aplicar`. Nenhuma regra de espera ou de contagem de tentativa
 fica no motor. O marcador do PUT não é falha final: como o 404 pode ser só do dia

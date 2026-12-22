@@ -30,9 +30,40 @@ enum PainelHojeApp {
         WidgetCenter.shared.reloadTimelines(ofKind: PainelHoje.kindWidget)
     }
 
+    /// A parte de uma viagem que vai no painel, igual para a atual e para a próxima.
+    private static func viagemPainel(_ ciclo: CicloSoftex, hoje: Date,
+                                     calendario: Calendar) -> ViagemPainel {
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
+        return ViagemPainel(
+            cicloId: ciclo.id,
+            cidade: ciclo.titulo,
+            diaria: resumo.diaria,
+            dias: resumo.dias.map { DiaPainel(data: $0.data.texto, gasto: $0.gasto) }
+        )
+    }
+
+    /// A viagem viva mais próxima que começa depois do fim da atual, no máximo
+    /// 2 dias depois.
+    private static func proximaViagem(de atual: CicloSoftex, em vivos: [CicloSoftex],
+                                      calendario: Calendar) -> CicloSoftex? {
+        guard let fimAtual = intervaloViagem(atual, calendario: calendario)?.fim else { return nil }
+        let limite = fimAtual.somando(dias: 2)
+        let candidatas: [(ciclo: CicloSoftex, ini: DiaCivil)] = vivos.compactMap { candidata in
+            guard candidata.id != atual.id,
+                  let intervalo = intervaloViagem(candidata, calendario: calendario)
+            else { return nil }
+            return (candidata, intervalo.ini)
+        }
+        return candidatas
+            .filter { $0.ini > fimAtual && $0.ini <= limite }
+            .min(by: { comecouAntes($0.ciclo, $0.ini, que: $1.ciclo, $1.ini) })?.ciclo
+    }
+
     /// Resumo da viagem do início (a que contém hoje; senão a próxima, senão
     /// a última — `cicloDoInicio`), com os dias e gastos de `ResumoViagem`,
-    /// que já ignora os marcados `deletadoEm`. `nil` sem usuário ou sem
+    /// que já ignora os marcados `deletadoEm`. Também guarda a próxima viagem
+    /// quando ela começa até 2 dias depois do fim da atual, para a virada de
+    /// viagem acontecer sem regravar o resumo. `nil` sem usuário ou sem
     /// viagem — o chamador decide entre gravar e apagar (`atualizar`).
     /// O `calendario` (fuso de quem chama, sem padrão) só converte `hoje`; os
     /// dias vão como as datas de calendário que são.
@@ -41,13 +72,16 @@ enum PainelHojeApp {
         guard !userId.isEmpty else { return nil }
         let vivos = ciclos.filter { $0.deletadoEm == nil && $0.userId == userId }
         guard let ciclo = cicloDoInicio(vivos, hoje: hoje, calendario: calendario) else { return nil }
-        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
+        let atual = viagemPainel(ciclo, hoje: hoje, calendario: calendario)
+        let proxima = proximaViagem(de: ciclo, em: vivos, calendario: calendario)
+            .map { viagemPainel($0, hoje: hoje, calendario: calendario) }
         return PainelHoje(
             userId: userId,
-            cicloId: ciclo.id,
-            cidade: ciclo.titulo,
-            diaria: resumo.diaria,
-            dias: resumo.dias.map { DiaPainel(data: $0.data.texto, gasto: $0.gasto) }
+            cicloId: atual.cicloId,
+            cidade: atual.cidade,
+            diaria: atual.diaria,
+            dias: atual.dias,
+            proxima: proxima
         )
     }
 

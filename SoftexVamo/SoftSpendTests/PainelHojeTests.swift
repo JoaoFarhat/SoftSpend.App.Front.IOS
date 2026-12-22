@@ -65,6 +65,25 @@ struct PainelHojeTests {
         return c
     }
 
+    /// Viagem com dias contínuos dentro do mesmo mês, para montar pares de
+    /// viagens encadeadas sem depender do caso fixo de Cuiabá.
+    func viagem(titulo: String, de inicio: Int, ate fim: Int, mes: Int = 7,
+                diaria: Decimal = 180) -> CicloSoftex {
+        let total = diaria * Decimal(fim - inicio + 1)
+        let c = CicloSoftex(
+            userId: userId, valor_total: total, gasto_total: 0,
+            periodo: String(format: "%02d/%02d - %02d/%02d", inicio, mes, fim, mes),
+            diaria: diaria, titulo: titulo
+        )
+        ctx.insert(c)
+        for n in inicio...fim {
+            let dia = DiaSoftex(data: d("\(n)/\(mes)"), fuso: cal.timeZone, saldo: diaria)
+            ctx.insert(dia)
+            dia.ciclo = c
+        }
+        return c
+    }
+
     func diaDo(_ c: CicloSoftex, _ n: Int) -> DiaSoftex {
         c.dias!.first { $0.diaCivil.dia == n }!
     }
@@ -180,6 +199,75 @@ struct PainelHojeTests {
         let painel = try #require(montar([viagem()]))
         #expect(painel.situacao(em: d("13/07"), calendario: cal) == .encerrada)
         #expect(painel.situacao(em: d("01/08"), calendario: cal) == .encerrada)
+    }
+
+    // MARK: vigente e próxima viagem
+
+    /// A termina em 10/07 e B começa em 11/07. À 00:01 de 11/07, sem o app
+    /// regravar nada, o painel vigente é o de B e já conta o primeiro dia dela.
+    @Test func vigenteDepoisDoFimPassaParaAProxima() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 8, ate: 10, diaria: 180)
+        let b = viagem(titulo: "Belém, PA", de: 11, ate: 13, diaria: 220)
+
+        let painel = try #require(montar([a, b], hoje: "10/07"))
+        #expect(painel.cicloId == a.id)
+        let proxima = try #require(painel.proxima)
+        #expect(proxima.cicloId == b.id)
+        #expect(painel.vigente(em: d("10/07", 23, 59), calendario: cal).cicloId == a.id)
+
+        let momento = d("11/07", 0, 1)
+        let vigente = painel.vigente(em: momento, calendario: cal)
+        #expect(vigente.cicloId == b.id)
+        #expect(vigente.diaria == 220)
+        #expect(vigente.situacao(em: momento, calendario: cal)
+            == .durante(livre: 220, gasto: 0, dia: 1, de: 3))
+    }
+
+    /// Sem `proxima` guardada, passar do último dia continua encerrada na atual.
+    @Test func vigenteSemProximaContinuaEncerradaDepoisDoFim() throws {
+        let a = viagem()
+        let painel = try #require(montar([a]))
+        #expect(painel.proxima == nil)
+
+        let vigente = painel.vigente(em: d("13/07", 0, 1), calendario: cal)
+        #expect(vigente.cicloId == a.id)
+        #expect(vigente.situacao(em: d("13/07", 0, 1), calendario: cal) == .encerrada)
+    }
+
+    /// Entre duas candidatas entra a que começa primeiro; começar exatamente
+    /// 2 dias depois do fim da atual ainda está dentro do limite.
+    @Test func proximaEhAMaisProximaEAteDoisDiasDepoisDoFim() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 10, ate: 12, diaria: 180)
+        let perto = viagem(titulo: "Belém, PA", de: 13, ate: 14, diaria: 220)
+        let noLimite = viagem(titulo: "Manaus, AM", de: 14, ate: 15, diaria: 240)
+
+        let painel = try #require(montar([noLimite, a, perto], hoje: "12/07"))
+        #expect(painel.proxima?.cicloId == perto.id)
+
+        let soNoLimite = try #require(montar([a, noLimite], hoje: "12/07"))
+        #expect(soNoLimite.proxima?.cicloId == noLimite.id)
+    }
+
+    /// B começando em D+5 não entra no resumo de A.
+    @Test func proximaComecandoMaisDeDoisDiasDepoisNaoEntra() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 10, ate: 12, diaria: 180)
+        let b = viagem(titulo: "Belém, PA", de: 17, ate: 19, diaria: 220)
+
+        let painel = try #require(montar([a, b], hoje: "12/07"))
+        #expect(painel.cicloId == a.id)
+        #expect(painel.proxima == nil)
+    }
+
+    /// A próxima tem a mesma exigência da atual: viva e do usuário do painel.
+    @Test func proximaApagadaOuDeOutroUsuarioNaoEntra() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 10, ate: 12, diaria: 180)
+        let apagada = viagem(titulo: "Manaus, AM", de: 13, ate: 15, diaria: 220)
+        apagada.deletadoEm = d("12/07", 20)
+        let deOutro = viagem(titulo: "Belém, PA", de: 13, ate: 15, diaria: 220)
+        deOutro.userId = "u2"
+
+        let painel = try #require(montar([a, apagada, deOutro], hoje: "12/07"))
+        #expect(painel.proxima == nil)
     }
 
     /// Sem resumo (ou viagem sem dias), o widget mostra "sem viagem"; viagem
@@ -318,12 +406,33 @@ struct PainelHojeTests {
             userId: "u1", cicloId: UUID(), cidade: "Cuiabá, MT",
             diaria: Decimal(string: "180.5")!,
             dias: [DiaPainel(data: "2026-07-10", gasto: Decimal(string: "12.5")!),
-                   DiaPainel(data: "2026-07-11", gasto: 0)]
+                   DiaPainel(data: "2026-07-11", gasto: 0)],
+            proxima: ViagemPainel(
+                cicloId: UUID(), cidade: "Belém, PA",
+                diaria: Decimal(string: "220.5")!,
+                dias: [DiaPainel(data: "2026-07-12", gasto: 0),
+                       DiaPainel(data: "2026-07-13", gasto: Decimal(string: "30.5")!)]
+            )
         )
         let dados = try JSONEncoder().encode(painel)
         #expect(try JSONDecoder().decode(PainelHoje.self, from: dados) == painel)
 
         PainelHoje.gravar(painel, em: defaults)
         #expect(PainelHoje.ler(de: defaults) == painel)
+    }
+
+    /// O formato antigo não tinha `proxima`: a chave ausente lê como `nil`,
+    /// sem subir a `versao` e sem tornar o resumo ilegível.
+    @Test func jsonAntigoSemProximaLeComoNil() throws {
+        let json = """
+        {"versao":1,"userId":"u1","cicloId":"3F7C0E1A-0000-4000-8000-000000000001","cidade":"Cuiabá, MT","diaria":180,"dias":[{"data":"2026-07-10","gasto":0}]}
+        """
+        defaults.set(Data(json.utf8), forKey: PainelHoje.chave)
+
+        let lido = try #require(PainelHoje.ler(de: defaults))
+        #expect(lido.versao == 1)
+        #expect(lido.cidade == "Cuiabá, MT")
+        #expect(lido.diaria == 180)
+        #expect(lido.proxima == nil)
     }
 }
