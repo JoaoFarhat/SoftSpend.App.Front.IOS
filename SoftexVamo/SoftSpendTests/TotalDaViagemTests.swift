@@ -63,12 +63,12 @@ struct TotalDaViagemTests {
         ))
     }
 
-    func lerViagem(_ c: CicloSoftex) {
+    func lerViagem(_ c: CicloSoftex) throws {
         var envios = 0
         let vm = CiclosViewModel(estaConectado: { false })
         vm.pedirEnvio = { envios += 1 }
         vm.modelContext = ctx
-        vm.salvarOuAtualizarCicloLocal(cicloDoServidor(c, gastoTotal: 100))
+        try vm.salvarOuAtualizarCicloLocal(cicloDoServidor(c, gastoTotal: 100))
     }
 
     func sync() async -> Int {
@@ -86,7 +86,7 @@ struct TotalDaViagemTests {
         gasto(50, em: d, backendId: nil, status: .pending)
         try ctx.save()
 
-        lerViagem(c)
+        try lerViagem(c)
 
         #expect(c.gasto_total == 150)
         #expect(c.syncStatus == .synced)
@@ -98,7 +98,7 @@ struct TotalDaViagemTests {
         gasto(100, em: d, backendId: 5, status: .synced)
         try ctx.save()
 
-        lerViagem(c)
+        try lerViagem(c)
 
         #expect(c.gasto_total == 100)
     }
@@ -116,7 +116,7 @@ struct TotalDaViagemTests {
         let vm = CiclosViewModel(estaConectado: { false })
         vm.pedirEnvio = { envios += 1 }
         vm.modelContext = ctx
-        vm.salvarOuAtualizarCicloLocal(cicloDoServidor(c, gastoTotal: 150))
+        try vm.salvarOuAtualizarCicloLocal(cicloDoServidor(c, gastoTotal: 150))
 
         #expect(c.gasto_total == 100)
     }
@@ -138,7 +138,7 @@ struct TotalDaViagemTests {
         let vm = CiclosViewModel(estaConectado: { false })
         vm.pedirEnvio = { envios += 1 }
         vm.modelContext = ctx
-        vm.salvarOuAtualizarCicloLocal(cicloDoServidor(c, gastoTotal: 40))
+        try vm.salvarOuAtualizarCicloLocal(cicloDoServidor(c, gastoTotal: 40))
 
         #expect(c.gasto_total == 0)
     }

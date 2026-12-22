@@ -18,7 +18,7 @@ nonisolated enum EnvioDeComprovante {
     /// 3. chave indisponível (`keyNotAvailable`, iPhone trancado): espera o
     ///    desbloqueio, bytes intactos;
     /// 4. chave inválida (`invalidKeySize`, ou outro erro de chave): lança —
-    ///    o motor marca a falha com o motivo e espera crescente;
+    ///    o motor marca a falha com a frase genérica e espera crescente;
     /// 5. bytes que a chave atual não abre: falha com `erroNotaNaoAbre`.
     nonisolated enum Passo: Equatable {
         case enviar(Data)

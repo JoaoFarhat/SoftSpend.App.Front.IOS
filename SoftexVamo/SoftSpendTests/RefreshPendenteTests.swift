@@ -225,7 +225,7 @@ struct RefreshPendenteTests {
         try local.ctx.save()
 
         let vm = viewModel(local)
-        vm.salvarOuAtualizarCicloLocal(servidor)
+        try vm.salvarOuAtualizarCicloLocal(servidor)
         try local.ctx.save()
 
         local = try lerLocal()  // exige um único ciclo
@@ -248,7 +248,7 @@ struct RefreshPendenteTests {
         try local.ctx.save()
 
         let vm = viewModel(local)
-        vm.salvarOuAtualizarCicloLocal(servidor)
+        try vm.salvarOuAtualizarCicloLocal(servidor)
         try local.ctx.save()
 
         local = try lerLocal()
@@ -280,7 +280,7 @@ struct RefreshPendenteTests {
         vm.pedirEnvio = { envios += 1 }
         vm.modelContext = ctx
 
-        let resultado = vm.salvarOuAtualizarCicloLocal(servidor)
+        let resultado = try vm.salvarOuAtualizarCicloLocal(servidor)
 
         #expect(resultado === ciclo)
         #expect(ciclo.backendId == 99)
@@ -308,7 +308,7 @@ struct RefreshPendenteTests {
 
         try await refreshDias(local, servidor: servidor)
         let vm = viewModel(local)
-        vm.salvarOuAtualizarCicloLocal(try cicloDoServidor(titulo: "Cuiabá e Chapada, MT"))
+        try vm.salvarOuAtualizarCicloLocal(try cicloDoServidor(titulo: "Cuiabá e Chapada, MT"))
         try local.ctx.save()
 
         local = try lerLocal()  // exige um de cada: atualizou, não duplicou

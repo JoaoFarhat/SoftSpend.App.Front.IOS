@@ -108,7 +108,7 @@ Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFal
 | `401` | token vencido | Renovar uma vez e reenviar; se o refresh falha de vez, deslogar. Token de outra conta: `sessaoTrocada`, sem renovar nem deslogar | HOJE |
 | `403 subscription_required` | sem assinatura | Esperar (viagem nova); sem logout; sem descarte | HOJE |
 | Outro `403` | recusa de permissão | Falha | HOJE |
-| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** (gasto/dia no POST/PUT; exclusão já feita no DELETE) | HOJE |
+| `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** (viagem no PUT; gasto/dia no POST/PUT; exclusão já feita no DELETE) | HOJE |
 | `404` sem `request_id` (`"-"`) | rota inexistente: servidor velho ou deploy quebrado, não prova que o item sumiu | Falha, nunca descartar | HOJE |
 | `409` | conflito (ex.: `email_in_use` no cadastro) | Falha hoje; **P4** | lacuna |
 | `413` / `415` | arquivo grande ou tipo não aceito (nota/foto) | Falha hoje; **P4** | lacuna |
@@ -126,7 +126,11 @@ Regras que valem para todas as linhas:
 - A resposta que chega com o item já alterado pelo usuário grava o que o servidor devolveu
   (ids, URLs), mas **não** marca `synced`.
 - Mensagem ao usuário: `syncError` guarda o texto; a tela mostra só para `failed`. Os estados
-  de espera (limite, trancado, assinatura) têm texto próprio ou nenhum — nunca "Erro".
+  de espera (limite, trancado, assinatura) têm texto próprio ou nenhum — nunca "Erro". Na
+  falha comum o texto é pronto: `URLError` vira "Sem conexão com o servidor. O app tenta de
+  novo sozinho."; `APIError` com frase não vazia mantém a própria frase; qualquer outro erro
+  vira "Não foi possível enviar. O app tenta de novo sozinho.". O texto cru do sistema não
+  aparece na tela: tipo, domínio e código vão só ao log.
 
 **Freio de servidor/rede fora (P3, HOJE):** a rodada conta falhas seguidas de transporte
 (`URLError`, inclusive timeout) ou `5xx`. A sequência é de itens diferentes — repetir o mesmo
@@ -214,7 +218,10 @@ Com um servidor falso que devolve o status configurado e uma hora controlada:
 15. P3: três falhas de transporte/`5xx` seguidas em itens diferentes param a rodada e o quarto
     item não é tentado nem marcado; falha → sucesso → falha → falha não para; três `422` seguidos
     não param; um lote de dias inteiro conta 1.
-16. (se P4 for aprovada) `422` três vezes seguidas: para de retentar, mostra o motivo, sai da
+16. Texto do `syncError`: timeout vira "Sem conexão com o servidor. O app tenta de novo
+    sozinho."; `APIError` com frase mantém a frase; erro de sistema/decodificação vira
+    "Não foi possível enviar. O app tenta de novo sozinho." — nunca o texto cru em inglês.
+17. (se P4 for aprovada) `422` três vezes seguidas: para de retentar, mostra o motivo, sai da
     contagem de aguardando; "Tentar de novo" zera.
 
 ## 8. Decisões que não são só técnicas

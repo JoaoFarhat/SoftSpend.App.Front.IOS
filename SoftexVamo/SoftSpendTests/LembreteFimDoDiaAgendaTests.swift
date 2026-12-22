@@ -78,6 +78,8 @@ struct LembreteFimDoDiaAgendaTests {
     let defaults: UserDefaults
     let userId = "u-lembrete"
 
+    private enum ErroLeitura: Error { case falhou }
+
     init() throws {
         container = try ModelContainer(
             for: CicloSoftex.self, DiaSoftex.self, GastosDia.self,
@@ -298,6 +300,27 @@ struct LembreteFimDoDiaAgendaTests {
             contexto: ctx, userId: userId, agora: d(21), central: central,
             defaults: defaults, semEspaco: false, bloqueado: false, calendario: cal)?.value
 
+        #expect(lembretes(central) == [id(c, 21), id(c, 22), id(c, 23), id(c, 24)])
+    }
+
+    /// Erro do banco não é "sem viagem": os lembretes pendentes ficam como
+    /// estavam e nenhum trabalho de remoção entra na central.
+    @Test func leituraQueLancaMantemOsPendentes() async {
+        let c = viagem(de: 20, ate: 24)
+        let central = CentralDeLembretesFalsa()
+        await replanejar([c], central: central)
+        let antes = central.lembretes
+
+        let tarefa = LembreteFimDoDiaApp.replanejar(
+            contexto: ctx, userId: userId, agora: d(21), central: central,
+            defaults: defaults, semEspaco: false, bloqueado: false, calendario: cal,
+            buscarCiclos: { (_: String, _: ModelContext) throws -> [CicloSoftex] in
+                throw ErroLeitura.falhou
+            }
+        )
+
+        #expect(tarefa == nil)
+        #expect(central.lembretes == antes)
         #expect(lembretes(central) == [id(c, 21), id(c, 22), id(c, 23), id(c, 24)])
     }
 

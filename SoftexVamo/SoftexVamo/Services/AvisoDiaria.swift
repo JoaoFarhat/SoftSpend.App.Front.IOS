@@ -172,6 +172,18 @@ enum AvisoDiaria: Equatable {
 
     // MARK: Disparo
 
+    /// Avisos que o ciclo pede hoje, já passando pelo `ResumoViagem` — em
+    /// viagem com grupo o `gastoHoje` é a sua parte, não o valor inteiro.
+    /// Devolve também a diária usada no texto do aviso; `nil` fora da viagem.
+    static func avaliar(ciclo: CicloSoftex, hoje: Date, calendario: Calendar,
+                        jaAvisados: Set<String>) -> (diaria: Decimal, avisos: [AvisoDiaria])? {
+        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
+        guard case .durante = resumo.estado else { return nil }
+        return (resumo.diaria, avaliar(gastoHoje: resumo.gastoHoje, diaria: resumo.diaria,
+                                       jaAvisados: jaAvisados, cicloId: ciclo.id,
+                                       hoje: DiaCivil(instante: hoje, fuso: calendario.timeZone)))
+    }
+
     /// Confere o dia de hoje do ciclo depois de salvar ou editar um gasto de hoje
     /// e agenda os avisos que faltam. Não faz nada com a preferência desligada.
     /// `hoje` é o instante de agora; o `calendario` (fuso de quem chama, sem
@@ -184,11 +196,9 @@ enum AvisoDiaria: Equatable {
                           defaults: UserDefaults = .standard,
                           podePedirPermissao: Bool = true) {
         guard ativos(em: defaults) else { return }
-        let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
-        guard case .durante = resumo.estado else { return }
-        let avisos = avaliar(gastoHoje: resumo.gastoHoje, diaria: resumo.diaria,
-                             jaAvisados: avisados(em: defaults).union(chavesEmAgendamento), cicloId: ciclo.id,
-                             hoje: DiaCivil(instante: hoje, fuso: calendario.timeZone))
+        guard let avaliacao = avaliar(ciclo: ciclo, hoje: hoje, calendario: calendario,
+                                      jaAvisados: avisados(em: defaults).union(chavesEmAgendamento)) else { return }
+        let avisos = avaliacao.avisos
         guard !avisos.isEmpty else { return }
         let chavesRegistradas = Set(avisos.map(\.chave))
         chavesEmAgendamento.formUnion(chavesRegistradas)
@@ -198,7 +208,7 @@ enum AvisoDiaria: Equatable {
         let passou = avisos.contains { if case .passou = $0 { true } else { false } }
         let enviar = passou ? avisos.filter { if case .passou = $0 { true } else { false } } : avisos
         let cidade = nomeCidade(ciclo.titulo)
-        let diaria = resumo.diaria
+        let diaria = avaliacao.diaria
         Task {
             defer { chavesEmAgendamento.subtract(chavesRegistradas) }
             for aviso in enviar {

@@ -25,6 +25,8 @@ struct PainelHojeTests {
     let defaults: UserDefaults
     let userId = "u1"
 
+    private enum ErroLeitura: Error { case falhou }
+
     init() throws {
         container = try ModelContainer(
             for: CicloSoftex.self, DiaSoftex.self, GastosDia.self, UserModel.self,
@@ -57,6 +59,25 @@ struct PainelHojeTests {
         ctx.insert(c)
         for n in 10...12 {
             let dia = DiaSoftex(data: d("\(n)/07"), fuso: cal.timeZone, saldo: 180)
+            ctx.insert(dia)
+            dia.ciclo = c
+        }
+        return c
+    }
+
+    /// Viagem com dias contínuos dentro do mesmo mês, para montar pares de
+    /// viagens encadeadas sem depender do caso fixo de Cuiabá.
+    func viagem(titulo: String, de inicio: Int, ate fim: Int, mes: Int = 7,
+                diaria: Decimal = 180) -> CicloSoftex {
+        let total = diaria * Decimal(fim - inicio + 1)
+        let c = CicloSoftex(
+            userId: userId, valor_total: total, gasto_total: 0,
+            periodo: String(format: "%02d/%02d - %02d/%02d", inicio, mes, fim, mes),
+            diaria: diaria, titulo: titulo
+        )
+        ctx.insert(c)
+        for n in inicio...fim {
+            let dia = DiaSoftex(data: d("\(n)/\(mes)"), fuso: cal.timeZone, saldo: diaria)
             ctx.insert(dia)
             dia.ciclo = c
         }
@@ -99,6 +120,27 @@ struct PainelHojeTests {
 
         #expect(painel.situacao(em: d("11/07"), calendario: cal)
             == .durante(livre: 84, gasto: 96, dia: 2, de: 3))
+    }
+
+    /// Regra 7 da divisão: em viagem com grupo o painel grava a parte de
+    /// "eu" no dia (R$ 200 ÷ 4 = R$ 50), porque ele sai do `ResumoViagem`.
+    @Test func viagemComGrupoGravaSuaParteNoDia() throws {
+        let c = viagem()
+        c.definirParticipantes([
+            Participante(id: "ana", nome: "Ana"),
+            Participante(id: "beto", nome: "Beto"),
+            Participante(id: "caio", nome: "Caio"),
+        ])
+        let jantar = gasto("200", em: diaDo(c, 11))
+        jantar.divisaoJSON = JSONLivre.texto(de: DivisaoDoGasto(
+            pagoPor: "ana", modo: .igual,
+            entre: ["eu", "ana", "beto", "caio"], partes: nil
+        ))
+
+        let painel = try #require(montar([c]))
+        #expect(painel.dias[1].gasto == 50)
+        #expect(painel.situacao(em: d("11/07"), calendario: cal)
+            == .durante(livre: 130, gasto: 50, dia: 2, de: 3))
     }
 
     /// Gasto com `deletadoEm` não entra no dia (e dia com `deletadoEm` sai
@@ -157,6 +199,75 @@ struct PainelHojeTests {
         let painel = try #require(montar([viagem()]))
         #expect(painel.situacao(em: d("13/07"), calendario: cal) == .encerrada)
         #expect(painel.situacao(em: d("01/08"), calendario: cal) == .encerrada)
+    }
+
+    // MARK: vigente e próxima viagem
+
+    /// A termina em 10/07 e B começa em 11/07. À 00:01 de 11/07, sem o app
+    /// regravar nada, o painel vigente é o de B e já conta o primeiro dia dela.
+    @Test func vigenteDepoisDoFimPassaParaAProxima() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 8, ate: 10, diaria: 180)
+        let b = viagem(titulo: "Belém, PA", de: 11, ate: 13, diaria: 220)
+
+        let painel = try #require(montar([a, b], hoje: "10/07"))
+        #expect(painel.cicloId == a.id)
+        let proxima = try #require(painel.proxima)
+        #expect(proxima.cicloId == b.id)
+        #expect(painel.vigente(em: d("10/07", 23, 59), calendario: cal).cicloId == a.id)
+
+        let momento = d("11/07", 0, 1)
+        let vigente = painel.vigente(em: momento, calendario: cal)
+        #expect(vigente.cicloId == b.id)
+        #expect(vigente.diaria == 220)
+        #expect(vigente.situacao(em: momento, calendario: cal)
+            == .durante(livre: 220, gasto: 0, dia: 1, de: 3))
+    }
+
+    /// Sem `proxima` guardada, passar do último dia continua encerrada na atual.
+    @Test func vigenteSemProximaContinuaEncerradaDepoisDoFim() throws {
+        let a = viagem()
+        let painel = try #require(montar([a]))
+        #expect(painel.proxima == nil)
+
+        let vigente = painel.vigente(em: d("13/07", 0, 1), calendario: cal)
+        #expect(vigente.cicloId == a.id)
+        #expect(vigente.situacao(em: d("13/07", 0, 1), calendario: cal) == .encerrada)
+    }
+
+    /// Entre duas candidatas entra a que começa primeiro; começar exatamente
+    /// 2 dias depois do fim da atual ainda está dentro do limite.
+    @Test func proximaEhAMaisProximaEAteDoisDiasDepoisDoFim() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 10, ate: 12, diaria: 180)
+        let perto = viagem(titulo: "Belém, PA", de: 13, ate: 14, diaria: 220)
+        let noLimite = viagem(titulo: "Manaus, AM", de: 14, ate: 15, diaria: 240)
+
+        let painel = try #require(montar([noLimite, a, perto], hoje: "12/07"))
+        #expect(painel.proxima?.cicloId == perto.id)
+
+        let soNoLimite = try #require(montar([a, noLimite], hoje: "12/07"))
+        #expect(soNoLimite.proxima?.cicloId == noLimite.id)
+    }
+
+    /// B começando em D+5 não entra no resumo de A.
+    @Test func proximaComecandoMaisDeDoisDiasDepoisNaoEntra() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 10, ate: 12, diaria: 180)
+        let b = viagem(titulo: "Belém, PA", de: 17, ate: 19, diaria: 220)
+
+        let painel = try #require(montar([a, b], hoje: "12/07"))
+        #expect(painel.cicloId == a.id)
+        #expect(painel.proxima == nil)
+    }
+
+    /// A próxima tem a mesma exigência da atual: viva e do usuário do painel.
+    @Test func proximaApagadaOuDeOutroUsuarioNaoEntra() throws {
+        let a = viagem(titulo: "Cuiabá, MT", de: 10, ate: 12, diaria: 180)
+        let apagada = viagem(titulo: "Manaus, AM", de: 13, ate: 15, diaria: 220)
+        apagada.deletadoEm = d("12/07", 20)
+        let deOutro = viagem(titulo: "Belém, PA", de: 13, ate: 15, diaria: 220)
+        deOutro.userId = "u2"
+
+        let painel = try #require(montar([a, apagada, deOutro], hoje: "12/07"))
+        #expect(painel.proxima == nil)
     }
 
     /// Sem resumo (ou viagem sem dias), o widget mostra "sem viagem"; viagem
@@ -229,6 +340,39 @@ struct PainelHojeTests {
         #expect(PainelHoje.ler(de: defaults) == montar([c]))
     }
 
+    /// Erro do banco não é "sem viagem": o resumo gravado fica como estava,
+    /// nada é apagado e o retorno `false` não dispara recarga do widget.
+    @Test func buscaQueLancaMantemOResumoEDevolveFalse() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+
+        let mudou = PainelHojeApp.atualizar(
+            contexto: ctx, userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal,
+            buscarCiclos: { (_: String, _: ModelContext) throws -> [CicloSoftex] in
+                throw ErroLeitura.falhou
+            }
+        )
+
+        #expect(mudou == false)
+        #expect(PainelHoje.ler(de: defaults) == painel)
+    }
+
+    /// Uma leitura boa e vazia é mesmo "sem viagem": segue apagando o resumo.
+    @Test func buscaBoaEVaziaSegueApagandoOResumo() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+
+        let mudou = PainelHojeApp.atualizar(
+            contexto: ctx, userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal,
+            buscarCiclos: { _, _ in [] }
+        )
+
+        #expect(mudou == true)
+        #expect(PainelHoje.ler(de: defaults) == nil)
+    }
+
     /// Logout/exclusão: apagar devolve `true` quando havia resumo e tira a
     /// chave para o widget não mostrar os gastos da conta que saiu.
     @Test func apagarTiraOResumoEAvisaMudanca() throws {
@@ -262,12 +406,33 @@ struct PainelHojeTests {
             userId: "u1", cicloId: UUID(), cidade: "Cuiabá, MT",
             diaria: Decimal(string: "180.5")!,
             dias: [DiaPainel(data: "2026-07-10", gasto: Decimal(string: "12.5")!),
-                   DiaPainel(data: "2026-07-11", gasto: 0)]
+                   DiaPainel(data: "2026-07-11", gasto: 0)],
+            proxima: ViagemPainel(
+                cicloId: UUID(), cidade: "Belém, PA",
+                diaria: Decimal(string: "220.5")!,
+                dias: [DiaPainel(data: "2026-07-12", gasto: 0),
+                       DiaPainel(data: "2026-07-13", gasto: Decimal(string: "30.5")!)]
+            )
         )
         let dados = try JSONEncoder().encode(painel)
         #expect(try JSONDecoder().decode(PainelHoje.self, from: dados) == painel)
 
         PainelHoje.gravar(painel, em: defaults)
         #expect(PainelHoje.ler(de: defaults) == painel)
+    }
+
+    /// O formato antigo não tinha `proxima`: a chave ausente lê como `nil`,
+    /// sem subir a `versao` e sem tornar o resumo ilegível.
+    @Test func jsonAntigoSemProximaLeComoNil() throws {
+        let json = """
+        {"versao":1,"userId":"u1","cicloId":"3F7C0E1A-0000-4000-8000-000000000001","cidade":"Cuiabá, MT","diaria":180,"dias":[{"data":"2026-07-10","gasto":0}]}
+        """
+        defaults.set(Data(json.utf8), forKey: PainelHoje.chave)
+
+        let lido = try #require(PainelHoje.ler(de: defaults))
+        #expect(lido.versao == 1)
+        #expect(lido.cidade == "Cuiabá, MT")
+        #expect(lido.diaria == 180)
+        #expect(lido.proxima == nil)
     }
 }

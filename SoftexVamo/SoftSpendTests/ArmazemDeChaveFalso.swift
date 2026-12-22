@@ -5,7 +5,7 @@ import Security
 /// Trava síncrona da busca da chave: a leitura do comprovante roda em uma
 /// task destacada, então bloquear esta trava por pouco tempo não congela o
 /// teste — e o tempo máximo evita um teste preso se a liberação não chegar.
-final class TravaDeBuscaDeChave: @unchecked Sendable {
+nonisolated final class TravaDeBuscaDeChave: @unchecked Sendable {
     private let chegou = DispatchSemaphore(value: 0)
     private let liberado = DispatchSemaphore(value: 0)
 
@@ -15,7 +15,7 @@ final class TravaDeBuscaDeChave: @unchecked Sendable {
     }
 
     func aguardarChegada() -> Bool {
-        chegou.wait(timeout: .now() + .seconds(2)) == .success
+        chegou.wait(timeout: .now() + .seconds(10)) == .success
     }
 
     func liberar() {

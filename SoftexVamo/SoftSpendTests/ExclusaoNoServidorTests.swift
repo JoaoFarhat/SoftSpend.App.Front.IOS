@@ -3,6 +3,20 @@ import Foundation
 import SwiftData
 @testable import SoftSpend
 
+/// Espera o portão sem transformar um teste reprovado em teste travado.
+private func portaoChegou(_ portao: Portao, tentativas: Int = 200) async -> Bool {
+    for _ in 0..<tentativas {
+        let chegou = await portao.jaChegou
+        if chegou { return true }
+        do {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        } catch {
+            return false
+        }
+    }
+    return await portao.jaChegou
+}
+
 // Em série com as outras suítes do usuário global: ver `UsuarioGlobalTests`.
 extension UsuarioGlobalTests {
 
@@ -224,7 +238,7 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: mantido)
         vm.iniciarLeituraDeCiclos()
-        let removidos = vm.registrarPaginaDeCiclos([cicloDoServidor(2)], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([cicloDoServidor(2)], antesDe: nil, limit: 5)
 
         #expect(removidos == [idApagado])
         #expect(try idsDeCiclos() == [mantido.id])
@@ -249,7 +263,7 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: pendente)
         vm.iniciarLeituraDeCiclos()
-        let removidos = vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
 
         #expect(removidos.isEmpty)
         #expect(try idsDeCiclos() == todos)
@@ -263,13 +277,13 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: antigo)
         vm.iniciarLeituraDeCiclos()
-        let primeira = vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5)
+        let primeira = try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5)
         #expect(primeira.isEmpty)
         #expect(try idsDeCiclos().contains(antigo.id))
 
         // A próxima página teria `antes_de` = 10 (menor id da 1ª): a que chega
         // com outro `antes_de` não bate com a leitura em curso e não serve.
-        let ultima = vm.registrarPaginaDeCiclos([cicloDoServidor(5)], antesDe: 15, limit: 5)
+        let ultima = try vm.registrarPaginaDeCiclos([cicloDoServidor(5)], antesDe: 15, limit: 5)
         #expect(ultima.isEmpty)
         #expect(try idsDeCiclos().contains(antigo.id))
         #expect(vm.leituraDeCiclos == nil)
@@ -281,7 +295,7 @@ struct ExclusaoNoServidorTests {
         try ctx.save()
 
         let vm = viewModel(aberto: antigo)
-        let removidos = vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
 
         #expect(removidos.isEmpty)
         #expect(try idsDeCiclos().contains(antigo.id))
@@ -296,9 +310,9 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: naSegundaPagina)
         vm.iniciarLeituraDeCiclos()
-        #expect(vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
+        #expect(try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
         // `antes_de` = 10: o menor `backendId` da página anterior.
-        let removidos = vm.registrarPaginaDeCiclos([cicloDoServidor(8)], antesDe: 10, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([cicloDoServidor(8)], antesDe: 10, limit: 5)
 
         #expect(removidos == [idApagado])
         let ids = try idsDeCiclos()
@@ -319,19 +333,19 @@ struct ExclusaoNoServidorTests {
 
         let vm = viewModel(aberto: daPrimeiraPagina)
         vm.iniciarLeituraDeCiclos()
-        #expect(vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
+        #expect(try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
 
         // `antes_de` errado (o certo seria 10, o menor id da página 1): a
         // leitura em curso não vale mais e o ciclo ausente continua aqui.
-        #expect(vm.registrarPaginaDeCiclos([cicloDoServidor(6)], antesDe: 9, limit: 5).isEmpty)
+        #expect(try vm.registrarPaginaDeCiclos([cicloDoServidor(6)], antesDe: 9, limit: 5).isEmpty)
         #expect(vm.leituraDeCiclos == nil)
         #expect(try idsDeCiclos().contains(apagado.id))
 
         // Leitura refeita do zero: 5 viagens na página 1 e a página 2 com o
         // `antes_de` certo e menos de 5 — é a última e só a sumida sai.
         vm.iniciarLeituraDeCiclos()
-        #expect(vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
-        let removidos = vm.registrarPaginaDeCiclos(
+        #expect(try vm.registrarPaginaDeCiclos((10..<15).map(cicloDoServidor), antesDe: nil, limit: 5).isEmpty)
+        let removidos = try vm.registrarPaginaDeCiclos(
             [cicloDoServidor(6), cicloDoServidor(7)], antesDe: 10, limit: 5
         )
 
@@ -351,7 +365,7 @@ struct ExclusaoNoServidorTests {
         vm.iniciarLeituraDeCiclos()
         novo.backendId = 99
         novo.syncStatus = .synced
-        let removidos = vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
+        let removidos = try vm.registrarPaginaDeCiclos([], antesDe: nil, limit: 5)
 
         #expect(removidos.isEmpty)
         #expect(try idsDeCiclos().contains(novo.id))
@@ -469,6 +483,270 @@ struct ExclusaoNoServidorTests {
         // 1ª página sem cursor; a 2ª com o menor id da página 1 (11).
         #expect(api.antesDeChamados == [nil, 11])
         #expect(!vm.isLoading)
+    }
+
+    // MARK: Leitura inicial em paralelo
+
+    /// Período no formato da viagem (`dd/MM - dd/MM`), a `offset` dias de hoje.
+    func periodoDeTeste(inicioEm inicioOffset: Int, fimEm fimOffset: Int) -> String {
+        func texto(_ offset: Int) -> String {
+            let data = Calendar.current.date(byAdding: .day, value: offset, to: .now)!
+            let partes = Calendar.current.dateComponents([.day, .month], from: data)
+            return String(format: "%02d/%02d", partes.day ?? 1, partes.month ?? 1)
+        }
+        return "\(texto(inicioOffset)) - \(texto(fimOffset))"
+    }
+
+    /// Com uma viagem local já aberta e sincronizada, a lista de viagens e os
+    /// dias dela saem juntos: os dois portões recebem a chamada antes de
+    /// qualquer resposta ser liberada. Depois da resposta, os dias já
+    /// baixados são aproveitados — não há segunda ida ao mesmo endpoint.
+    @Test func listaEDiasDaViagemAbertaSaemJuntos() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let aberto = ciclo(7)
+        try ctx.save()
+        let api = FakeListasAPI(paginas: [[cicloDoServidor(7)]], dias: [])
+        let portaoResumo = api.segurar(.resumo)
+        let portaoDias = api.segurar(.dias)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        async let chegadaResumo = portaoChegou(portaoResumo)
+        async let chegadaDias = portaoChegou(portaoDias)
+        let chegouResumo = await chegadaResumo
+        let chegouDias = await chegadaDias
+        await portaoResumo.liberar()
+        await portaoDias.liberar()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(chegouResumo)
+        #expect(chegouDias)
+        #expect(api.antesDeChamados == [nil])
+        #expect(api.diasBuscados == [7])
+        #expect(vm.atualCiclo.id == aberto.id)
+    }
+
+    /// A leitura antecipada da viagem apagada em outro aparelho não entra no
+    /// banco: a lista termina primeiro e apaga a viagem; só então a resposta
+    /// dos dias é liberada, com um dia novo que viraria órfão se fosse aplicada.
+    @Test func viagemApagadaEmOutroAparelhoDescartaDiasAntecipados() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let apagado = ciclo(7)
+        let diaLocal = dia(50, em: apagado)
+        gasto(5, em: diaLocal)
+        try ctx.save()
+        let idApagado = apagado.id
+
+        // Dia que existe no servidor da viagem apagada, mas não no aparelho.
+        // Se a leitura antecipada fosse aplicada depois do delete da viagem,
+        // ele ficaria órfão.
+        let diaOrfao = DiaSoftex(data: .now, saldo: 100)
+        diaOrfao.backendId = 51
+        diaOrfao.syncStatus = .synced
+        let api = FakeListasAPI(
+            paginas: [[cicloDoServidor(8)]],
+            diasPorCiclo: [7: [diaOrfao], 8: []]
+        )
+        let portaoResumo = api.segurar(.resumo)
+        let portaoDias = api.segurar(.dias)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        async let chegadaResumo = portaoChegou(portaoResumo)
+        async let chegadaDias = portaoChegou(portaoDias)
+        let chegouResumo = await chegadaResumo
+        let chegouDias = await chegadaDias
+        #expect(chegouResumo)
+        #expect(chegouDias)
+
+        // A lista termina primeiro: a viagem 7 some daqui em cascata. A
+        // resposta dos dias da viagem 7 continua segurada até depois disso.
+        await portaoResumo.liberar()
+        var viagemSumiu = false
+        for _ in 0..<100 {
+            let ids = try idsDeCiclos()
+            if !ids.contains(idApagado) {
+                viagemSumiu = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        await portaoDias.liberar()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(viagemSumiu)
+        let idsRestantes = try idsDeCiclos()
+        #expect(!idsRestantes.contains(idApagado))
+        #expect(try idsDeDias().isEmpty)
+        #expect(try idsDeGastos().isEmpty)
+    }
+
+    /// A fotografia dos candidatos à limpeza vale da largada da busca
+    /// antecipada. Um dia que o sync sobe enquanto as duas respostas estão em
+    /// voo não estava sincronizado na largada e não pode ser apagado só porque
+    /// a resposta dos dias (que saiu antes do envio) não o trouxe.
+    @Test func diaSincronizadoDuranteLeituraAntecipadaFica() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let aberto = ciclo(7)
+        let novo = DiaSoftex(data: .now, saldo: 100)
+        ctx.insert(novo)
+        novo.ciclo = aberto
+        try ctx.save()
+
+        let api = FakeListasAPI(
+            paginas: [[cicloDoServidor(7)]],
+            diasPorCiclo: [7: []]
+        )
+        let portaoResumo = api.segurar(.resumo)
+        let portaoDias = api.segurar(.dias)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        async let chegadaResumo = portaoChegou(portaoResumo)
+        async let chegadaDias = portaoChegou(portaoDias)
+        let chegouResumo = await chegadaResumo
+        let chegouDias = await chegadaDias
+        #expect(chegouResumo)
+        #expect(chegouDias)
+
+        // Como o SyncActor faria com as duas leituras em voo: o POST do dia
+        // termina depois da busca dos dias já ter saído.
+        novo.backendId = 555
+        novo.syncStatus = .synced
+
+        await portaoResumo.liberar()
+        await portaoDias.liberar()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(try idsDeDias().contains(novo.id))
+    }
+
+    /// Falha na 2ª página: a 1ª, já recebida, entra normalmente; como a
+    /// lista de dias ficou incompleta, nenhum dia local ausente da resposta
+    /// é apagado pela limpeza T5.
+    @Test func falhaNaSegundaPaginaDeDiasAplicaOPrimeiroBlocoENaoLimpa() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let aberto = ciclo(7)
+        let antigo = dia(999, em: aberto)
+        try ctx.save()
+
+        let base = Calendar.current.startOfDay(for: .now)
+        let diasServidor = (0..<100).map { indice -> DiaSoftex in
+            let dia = DiaSoftex(
+                data: Calendar.current.date(byAdding: .day, value: indice, to: base)!,
+                saldo: 100
+            )
+            dia.backendId = 1000 + indice
+            dia.syncStatus = .synced
+            return dia
+        }
+        let api = FakeListasAPI(paginas: [[cicloDoServidor(7)]], dias: diasServidor)
+        api.falharDias(naChamada: 2)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(api.diasBuscados == [7, 7])
+        let diasNoBanco = try ctx.fetch(FetchDescriptor<DiaSoftex>())
+        #expect(diasNoBanco.filter { ($0.backendId ?? 0) >= 1000 }.count == 100)
+        #expect(diasNoBanco.contains { $0.id == antigo.id })
+    }
+
+    /// A lista não apaga a viagem 7, mas muda as datas de modo que a 8 vira
+    /// a viagem da abertura. Os dias baixados antecipadamente da 7 não podem
+    /// entrar; a 8 é lida pelo caminho normal.
+    @Test func listaTrocandoViagemAbertaDescartaDiasAntecipadosSemApagarViagem() async throws {
+        let usuarioAnterior = AuthService.shared.currentUser
+        AuthService.shared.currentUser = UserModel(
+            id: userId, nome: "Teste", username: "teste", email: "t@t.com"
+        )
+        defer { AuthService.shared.currentUser = usuarioAnterior }
+
+        let antiga = ciclo(7)
+        antiga.periodo = periodoDeTeste(inicioEm: 0, fimEm: 1)
+        let outra = ciclo(8)
+        outra.periodo = periodoDeTeste(inicioEm: -10, fimEm: -5)
+        try ctx.save()
+
+        let diaDescartado = DiaSoftex(data: .now, saldo: 100)
+        diaDescartado.backendId = 51
+        diaDescartado.syncStatus = .synced
+
+        let antigaServidor = cicloDoServidor(7)
+        let outraServidor = cicloDoServidor(8)
+        outraServidor.periodo = periodoDeTeste(inicioEm: -1, fimEm: 1)
+        let api = FakeListasAPI(
+            paginas: [[antigaServidor, outraServidor]],
+            diasPorCiclo: [7: [diaDescartado], 8: []]
+        )
+        let portaoResumo = api.segurar(.resumo)
+        let portaoDias = api.segurar(.dias)
+        var envios = 0
+        let vm = CiclosViewModel(api: api, estaConectado: { true })
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+
+        vm.fetchCiclosResumo()
+        async let chegadaResumo = portaoChegou(portaoResumo)
+        async let chegadaDias = portaoChegou(portaoDias)
+        #expect(await chegadaResumo)
+        #expect(await chegadaDias)
+
+        await portaoResumo.liberar()
+        var trocou = false
+        for _ in 0..<100 {
+            if vm.atualCiclo.backendId == 8 {
+                trocou = true
+                break
+            }
+            do { try await Task.sleep(nanoseconds: 10_000_000) } catch { break }
+        }
+        await portaoDias.liberar()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        #expect(trocou)
+        #expect(vm.allCiclos.count == 2)
+        #expect(try idsDeDias().isEmpty)
+        #expect(api.diasBuscados.first == 7)
+        #expect(api.diasBuscados.contains(8))
     }
 }
 

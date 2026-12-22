@@ -38,7 +38,7 @@ private struct CarregarFotoGaleria: ViewModifier {
                     do {
                         let dados = try await novo.loadTransferable(type: Data.self)
                         guard !Task.isCancelled else { return }
-                        if let dados, let imagem = UIImage(data: dados) {
+                        if let dados, let imagem = ArquivoEscolhido.imagemDecodificada(dados) {
                             aoEscolher(imagem)
                         } else {
                             erroFoto = true

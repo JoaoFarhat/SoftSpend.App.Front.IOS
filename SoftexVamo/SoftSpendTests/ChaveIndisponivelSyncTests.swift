@@ -96,7 +96,7 @@ struct ChaveIndisponivelSyncTests {
     }
 
     /// Chave guardada com tamanho errado não é "iPhone trancado": não volta
-    /// sozinha. Falha com o motivo e backoff, bytes intactos, sem chave nova.
+    /// sozinha. Falha com a frase genérica e backoff, bytes intactos, sem chave nova.
     @Test func chaveInvalidaMarcaFalha() async throws {
         try await criarGastoSincronizado()
         let cifrada = try anexarNota()
@@ -107,7 +107,7 @@ struct ChaveIndisponivelSyncTests {
         let falhou = try lerGasto()
         #expect(falhou.syncStatus == .failed)
         #expect(falhou.tentativas == 1)
-        #expect(falhou.syncError == ComprovanteCryptoError.invalidKeySize.errorDescription)
+        #expect(falhou.syncError == PoliticaDeReenvio.mensagemGenericaDeEnvio)
         #expect(falhou.comprovanteDataCriptografado == cifrada)
         #expect(!api.chamadas.contains(.uploadComprovante))
         #expect(quebrado.adicionadas.isEmpty)

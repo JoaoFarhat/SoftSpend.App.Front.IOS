@@ -12,11 +12,13 @@ nonisolated struct RegraSenha: Equatable, Sendable {
 
     static let especiais = "!@#$%^&*()_+-=[]{}|;:',.<>?/~`"
 
-    var temMinimo: Bool { senha.count >= 8 }
-    var cabeNoMaximo: Bool { senha.count <= 128 }
+    var temMinimo: Bool { senha.unicodeScalars.count >= 8 }
+    var cabeNoMaximo: Bool { senha.unicodeScalars.count <= 128 }
     var temMaiuscula: Bool { senha.contains(where: { $0.isUppercase }) }
     var temMinuscula: Bool { senha.contains(where: { $0.isLowercase }) }
-    var temNumero: Bool { senha.contains(where: { $0.isNumber }) }
+    var temNumero: Bool {
+        senha.unicodeScalars.contains { $0.properties.generalCategory == .decimalNumber }
+    }
     var temEspecial: Bool { senha.contains(where: { Self.especiais.contains($0) }) }
 
     var valida: Bool {

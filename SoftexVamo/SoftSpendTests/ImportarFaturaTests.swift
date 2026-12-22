@@ -616,6 +616,39 @@ struct ImportarFaturaTests {
         #expect(api.cicloIds == [100])
     }
 
+    @Test func viagemNaoEnviadaViraErroSemChamarLeitura() async throws {
+        let (ciclo, _) = try viagem()
+        ciclo.backendId = nil
+        ciclo.syncStatus = .pending
+        let vm = viewModel(para: ciclo)
+
+        #expect(vm.preparar(dados: Data([1, 2, 3]), tipo: .ofx, nome: "fatura.ofx"))
+        await vm.ler()
+
+        #expect(vm.etapa == .erro("Esta viagem ainda não foi enviada ao servidor. Confira a internet e tente de novo em instantes."))
+        #expect(api.chamadas.isEmpty)
+        #expect(api.cicloIds.isEmpty)
+    }
+
+    @Test func viagemEnviadaNoSyncLeComCicloId() async throws {
+        let (ciclo, _) = try viagem()
+        ciclo.backendId = nil
+        ciclo.syncStatus = .pending
+        let vm = viewModel(
+            para: ciclo,
+            sincronizar: {
+                ciclo.backendId = 100
+                ciclo.syncStatus = .synced
+            }
+        )
+
+        await conferindo(vm)
+
+        #expect(vm.etapa == .conferindo)
+        #expect(api.chamadas == ["ler"])
+        #expect(api.cicloIds == [100])
+    }
+
     // MARK: - Limpeza pós-revisão
 
     /// Fatura sem vencimento (CSV/OFX sem data): a conferência pede a data

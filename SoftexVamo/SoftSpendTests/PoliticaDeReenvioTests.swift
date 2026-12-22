@@ -26,9 +26,20 @@ struct PoliticaDeReenvioTests {
     nonisolated struct CasoErro: Sendable, CustomTestStringConvertible {
         let nome: String
         let erro: any Error & Sendable
-        /// Classe esperada; em `.falha`, a mensagem é a `localizedDescription`.
+        /// Classe esperada; em `.falha`, a mensagem costuma ser a do próprio erro.
         let classe: ClasseDoErro
         let paraOSync: Bool
+        /// Mensagem esperada quando não é mais a `localizedDescription` (transporte).
+        let mensagem: String?
+
+        init(nome: String, erro: any Error & Sendable, classe: ClasseDoErro, paraOSync: Bool, mensagem: String? = nil) {
+            self.nome = nome
+            self.erro = erro
+            self.classe = classe
+            self.paraOSync = paraOSync
+            self.mensagem = mensagem
+        }
+
         var testDescription: String { nome }
     }
 
@@ -52,18 +63,71 @@ struct PoliticaDeReenvioTests {
         CasoErro(nome: "500", erro: APIError.serverError(message: "Falha", requestId: "r1", statusCode: 500),
                  classe: .falha(""), paraOSync: false),
         CasoErro(nome: "sem rede", erro: URLError(.notConnectedToInternet),
-                 classe: .falha(""), paraOSync: false),
+                 classe: .falha(""), paraOSync: false, mensagem: PoliticaDeReenvio.mensagemSemConexao),
     ]
 
     @Test(arguments: casosErro)
     func classificar(_ caso: CasoErro) {
         let classe = PoliticaDeReenvio.classificar(caso.erro)
         if case .falha = caso.classe {
-            #expect(classe == .falha(caso.erro.localizedDescription))
+            #expect(classe == .falha(caso.mensagem ?? caso.erro.localizedDescription))
         } else {
             #expect(classe == caso.classe)
         }
         #expect(classe.paraOSync == caso.paraOSync)
+    }
+
+    // MARK: Texto do syncError
+
+    @Test func frasesDeErroSaoAsDoAndroid() {
+        #expect(PoliticaDeReenvio.mensagemSemConexao == "Sem conexão com o servidor. O app tenta de novo sozinho.")
+        #expect(PoliticaDeReenvio.mensagemGenericaDeEnvio == "Não foi possível enviar. O app tenta de novo sozinho.")
+    }
+
+    @Test func erroDeTransporteViraFraseDeConexao() {
+        let timeout = URLError(.timedOut)
+        #expect(PoliticaDeReenvio.textoDaFalha(timeout) == PoliticaDeReenvio.mensagemSemConexao)
+        #expect(PoliticaDeReenvio.classificar(timeout) == .falha(PoliticaDeReenvio.mensagemSemConexao))
+        #expect(PoliticaDeReenvio.textoDaFalha(URLError(.notConnectedToInternet)) == PoliticaDeReenvio.mensagemSemConexao)
+    }
+
+    @Test func apiErrorComFraseMantemAPropriaFrase() {
+        let erro = APIError.serverError(message: "Valor inválido", requestId: "r1", statusCode: 422)
+        #expect(PoliticaDeReenvio.textoDaFalha(erro) == "Valor inválido")
+        #expect(PoliticaDeReenvio.classificar(erro) == .falha("Valor inválido"))
+    }
+
+    @Test func erroSemFrasePropriaViraFraseGenerica() {
+        let frase = PoliticaDeReenvio.mensagemGenericaDeEnvio
+        let apiVazio = APIError.serverError(message: "", requestId: "r1", statusCode: 500)
+        let decodificacao = DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: [], debugDescription: "faltou o campo valor")
+        )
+        let cocoa = NSError(domain: NSCocoaErrorDomain, code: 134060, userInfo: [
+            NSLocalizedDescriptionKey: "The data couldn't be read because it is missing."
+        ])
+
+        #expect(PoliticaDeReenvio.textoDaFalha(apiVazio) == frase)
+        #expect(PoliticaDeReenvio.textoDaFalha(decodificacao) == frase)
+        #expect(PoliticaDeReenvio.textoDaFalha(cocoa) == frase)
+        #expect(PoliticaDeReenvio.classificar(apiVazio) == .falha(frase))
+        #expect(PoliticaDeReenvio.classificar(decodificacao) == .falha(frase))
+        #expect(PoliticaDeReenvio.classificar(cocoa) == .falha(frase))
+    }
+
+    @Test func frasesDeErroNaoSaoMarcadoresFixos() {
+        let frases = [PoliticaDeReenvio.mensagemSemConexao, PoliticaDeReenvio.mensagemGenericaDeEnvio]
+        let marcadores = [
+            PoliticaDeReenvio.erroApagadoEmOutroAparelho,
+            PoliticaDeReenvio.erroAssinaturaNecessaria,
+            PoliticaDeReenvio.erroNotaNaoAbre,
+        ]
+
+        for frase in frases {
+            for marcador in marcadores {
+                #expect(frase != marcador)
+            }
+        }
     }
 
     // MARK: Estado do item
