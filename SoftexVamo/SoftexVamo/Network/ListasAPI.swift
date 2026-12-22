@@ -21,7 +21,10 @@ import Foundation
 nonisolated protocol ListasAPI: Sendable {
     /// `GET /usuario/ciclos/resumo`: `antesDe` é o menor `backendId` da página
     /// anterior (`nil` na primeira). `skip` é o parâmetro legado, sempre 0 aqui.
-    func fetchCicloResumo(antesDe: Int?, skip: Int, limit: Int) async throws -> [CicloSoftex]
+    /// `compartilhadas` manda `compartilhadas=true`: a lista traz também as
+    /// viagens em que a conta entrou por convite (com `papel` e `membros`),
+    /// na mesma ordem e com o mesmo cursor. O app sempre pede `true`.
+    func fetchCicloResumo(antesDe: Int?, skip: Int, limit: Int, compartilhadas: Bool) async throws -> [CicloSoftex]
 
     /// `GET /ciclos/{id}/dias`: página por `skip`.
     func fetchDias(cicloId: Int, skip: Int, limit: Int) async throws -> [DiaSoftex]

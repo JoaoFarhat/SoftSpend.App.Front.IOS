@@ -157,6 +157,11 @@ struct MainView: View {
         }
         .onChange(of: scenePhase) { _, fase in
             if fase == .active { agora = .now }
+            // Viagem compartilhada: a outra pessoa lança a qualquer hora e não
+            // há push nesta versão. Ao voltar, relê a viagem aberta.
+            if fase == .active, sincronizar {
+                Task { await viewModel.releerViagemAberta() }
+            }
             // O widget pode recarregar assim que o app sai: o resumo do App
             // Group sai daqui com as últimas alterações (gasto lançado sem
             // passar pelo `salvarLocal` também entra). O `atualizar` relê as

@@ -51,6 +51,14 @@ nonisolated struct CicloResponse: Codable, Sendable {
     /// campo — aí o aparelho mantém o grupo que tem
     /// (`CicloSoftex.participantesAusentesNaResposta`).
     var participantes: CampoDaResposta<JSONLivre> = .ausente
+    /// Viagem compartilhada: `"dono"` ou `"convidado"`, de quem pediu. `nil`
+    /// na resposta de servidor que não conhece o campo (a viagem é do dono).
+    var papel: String? = nil
+    /// `membros` como veio (dono primeiro, depois os convidados). `nulo` e
+    /// `ausente` querem dizer "não carregado aqui" (resumo sem
+    /// `compartilhadas=true`, servidor antigo): o aparelho mantém o que tem.
+    /// Nunca se mistura com `participantes` (o grupo "Dividir com amigos").
+    var membros: CampoDaResposta<JSONLivre> = .ausente
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -63,6 +71,8 @@ nonisolated struct CicloResponse: Codable, Sendable {
         case dias
         case moeda
         case participantes
+        case papel
+        case membros
     }
 }
 
@@ -82,6 +92,9 @@ nonisolated extension CicloResponse {
         dias = try c.decodeIfPresent([DiaSoftexResponse].self, forKey: .dias)
         moeda = try c.decodeIfPresent(String.self, forKey: .moeda)
         participantes = c.campoDaResposta(forKey: .participantes)
+        // Valor que não é texto não derruba a leitura: vira "sem papel" (dono).
+        papel = (try? c.decodeIfPresent(String.self, forKey: .papel)) ?? nil
+        membros = c.campoDaResposta(forKey: .membros)
     }
 
     /// Escreve como veio: `participantes` ausente fica sem a chave.
@@ -97,5 +110,7 @@ nonisolated extension CicloResponse {
         try c.encodeIfPresent(dias, forKey: .dias)
         try c.encodeIfPresent(moeda, forKey: .moeda)
         try c.codificarCampo(participantes, forKey: .participantes)
+        try c.encodeIfPresent(papel, forKey: .papel)
+        try c.codificarCampo(membros, forKey: .membros)
     }
 }
