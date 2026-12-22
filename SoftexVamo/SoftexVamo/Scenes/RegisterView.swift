@@ -214,13 +214,23 @@ struct RegisterView: View {
 struct RequisitosSenha: View {
     let regra: RegraSenha
 
+    nonisolated static func itens(_ regra: RegraSenha) -> [(texto: String, atende: Bool)] {
+        [
+            ("Mínimo 8 caracteres", regra.temMinimo),
+            ("No máximo 128 caracteres", regra.cabeNoMaximo),
+            ("Uma letra maiúscula", regra.temMaiuscula),
+            ("Uma letra minúscula", regra.temMinuscula),
+            ("Um número", regra.temNumero),
+            ("Um caractere especial (!@#$...)", regra.temEspecial),
+        ]
+    }
+
     var body: some View {
+        let itens = Self.itens(regra)
         VStack(alignment: .leading, spacing: 4) {
-            requisito("Mínimo 8 caracteres", atende: regra.temMinimo)
-            requisito("Uma letra maiúscula", atende: regra.temMaiuscula)
-            requisito("Uma letra minúscula", atende: regra.temMinuscula)
-            requisito("Um número", atende: regra.temNumero)
-            requisito("Um caractere especial (!@#$...)", atende: regra.temEspecial)
+            ForEach(itens.indices, id: \.self) { indice in
+                requisito(itens[indice].texto, atende: itens[indice].atende)
+            }
         }
     }
 

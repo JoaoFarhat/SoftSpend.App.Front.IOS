@@ -62,6 +62,35 @@ struct ConsentimentoTests {
         #expect(Consentimento.leitura(em: suite) == false)
         #expect(Consentimento.leituraAutomatica == nil)
     }
+
+    @Test func logoutApagaLeituraEAvisoSemTocarNoResto() throws {
+        let nome = "ConsentimentoTests.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: nome))
+        defer { suite.removePersistentDomain(forName: nome) }
+        let preferencia = "preferencia"
+
+        Consentimento.gravar(true, em: suite)
+        Consentimento.gravarAvisoFatura(true, em: suite)
+        suite.set("fica", forKey: preferencia)
+
+        let auth = AuthService(
+            limpezasPendentes: .emMemoria(),
+            defaultsDeConsentimento: suite
+        )
+        auth.currentUser = UserModel(id: "usuario-a", nome: "A", username: "a", email: "a@x.com")
+        auth.isAuthenticated = true
+        auth.encerrarSync = {}
+        auth.encerrarTokens = { nil }
+        auth.apagarResumoDoWidget = {}
+        auth.apagarLembretes = {}
+        auth.desligarBloqueio = {}
+
+        auth.logout()
+
+        #expect(Consentimento.leitura(em: suite) == nil)
+        #expect(Consentimento.avisoFatura(em: suite) == false)
+        #expect(suite.string(forKey: preferencia) == "fica")
+    }
 }
 
 @MainActor

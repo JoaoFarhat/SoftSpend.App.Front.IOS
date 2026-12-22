@@ -355,6 +355,10 @@ uma data de calendário pura em todo o app — `DiaCivil`
 - Criar/editar viagem recebe datas de calendário
   (`createNewCiclo(inicio:fim:…)`, `createAllDiasLoteRequest(de:ate:)`); o
   `editCiclo` compara `diaCivil`, então trocar de fuso não apaga dia nem gasto.
+- Editar uma viagem que não está mais no aparelho (apagada em outro e tirada
+  pela leitura da lista) ou que tem `deletadoEm` lança `ViagemApagada` antes
+  de gravar; o `NewCicloView` mostra "Esta viagem foi apagada. A edição não
+  foi salva." e o formulário não fecha. Testes em `CiclosViewModelTests`.
 - Datas da fatura (`CompraLida.data`, `fechamento`, `vencimento`) continuam
   `Date` (início do dia no fuso do aparelho, por causa do `DatePicker`), mas o
   texto `"yyyy-MM-dd"` passa pelo `DiaCivil` (`DiaFatura.data(de:fuso:)`/
@@ -476,21 +480,23 @@ o item fica `.synced` com `deletadoEm` e sai do aparelho no
 `limparDadosMortos` (7 dias). Em falha real, `marcarFalha` + `continue`.
 Testes em `SoftSpendTests/ApagarEmCascataTests.swift`.
 
-**Descarte por 404 (T4, decisão de 12/11)**: 404 no POST/PUT de `syncGastos`
-ou no POST de `syncDias` (o pai ou o item foi apagado em outro aparelho)
-descarta o item no aparelho, sem nenhuma requisição a mais — mas só o 404
-**vindo da API**: `isNotFoundError` exige `APIError.serverError` com status
-404 **e `requestId != "-"`**. Os "não encontrado" da API saem pelo handler de
+**Descarte por 404 (T4, decisão de 12/11)**: 404 no POST/PUT de `syncGastos`,
+no POST de `syncDias` ou no PUT da edição da viagem (o pai ou o item foi
+apagado em outro aparelho) descarta o item no aparelho, sem nenhuma
+requisição a mais — mas só o 404 **vindo da API**:
+`PoliticaDeReenvio.classificar` exige `APIError.serverError` com status 404
+**e `requestId != "-"`**. Os "não encontrado" da API saem pelo handler de
 `middlewares.py` (`build_error_response`), sempre com `request_id` no corpo;
 o 404 de rota inexistente do FastAPI vem só com `{"detail": "Not Found"}` e o
 `NetworkManager.execute` monta `serverError` com `requestId "-"`. Esse 404 sem
 `request_id` (deploy quebrado, app novo contra servidor velho) não prova que
 o item sumiu: segue a falha comum (`marcarFalha`, backoff), sem descarte e sem
-apagar no `syncDeletions`. `descartarGasto`/
-`descartarDia` releem por `id` num contexto novo (via `gravar`): o gasto sai
-do `dia.ciclo.gasto_total` e é apagado; o dia tira do total os gastos vivos
-dele (`deletadoEm == nil`) e é apagado (a cascata leva os gastos). Versões
-anteriores guardavam esses itens com
+apagar no `syncDeletions`. `descartarGasto`,
+`descartarDia` e `descartarCiclo` releem por `id` num contexto novo (via
+`gravar`): o gasto sai do `dia.ciclo.gasto_total` e é apagado; o dia tira do
+total os gastos vivos dele (`deletadoEm == nil`) e é apagado (a cascata leva
+os gastos); a viagem é apagada inteira, com a cascata levando dias e gastos.
+Versões anteriores guardavam esses itens com
 `syncError = PoliticaDeReenvio.erroApagadoEmOutroAparelho`;
 o começo de `sync(agora:sessao:)` os descarta do mesmo jeito
 (`descartarAntigosApagadosEmOutroAparelho`, gastos antes dos dias). A
@@ -574,6 +580,20 @@ ciclo `.synced` ausente sem nenhuma alteração local na viagem. Candidatos são
 tirados antes da busca; nada `pending`/`failed`/`deletadoEm` sai. Testes em
 `SoftSpendTests/ExclusaoNoServidorTests.swift`.
 
+**Resposta atrasada da leitura (igual ao Android)**: no mesmo ponto em que
+os candidatos do T5 são tirados (inclusive na leitura antecipada do
+`loadCiclos`), a leitura guarda em memória uma `FotosDaLargada`
+(`ViewModels/FotosDaLargada.swift`): de cada viagem (`FotoCiclo` +
+`gasto_total`), dia (`FotoDia` + `saldo`) e gasto (`FotoGasto`). Ao aplicar a
+resposta, `aplicarUpsertCicloLocal`, `salvarOuAtualizarDiaLocal` e
+`salvarOuAtualizarGastoLocal` tratam o item cuja foto mudou como alteração
+local (T1), mesmo `.synced`: a edição já subiu e a resposta é de antes dela;
+a próxima leitura traz a versão nova. Item sem foto (novo ou de outra viagem)
+segue como antes. O que a própria leitura grava atualiza a foto
+(`registrar`/`acompanhar`), para a página seguinte não confundir com edição.
+Sem banco novo (sem V5) e sem log de título ou valor. Testes em
+`SoftSpendTests/RespostaAtrasadaTests.swift`.
+
 **Total da viagem**: a regra de alteração local mora em `CicloSoftex`
 (`nonisolated`): `temAlteracaoLocal(_:deletadoEm:)`, `alteracoesNaoEnviadas`
 (quantos dias/gastos têm alteração não enviada — a mesma conta do
@@ -583,6 +603,13 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 `temAlteracaoNaViagem` — vale na leitura da lista (`salvarOuAtualizarCicloLocal`)
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
+
+Apagar ou editar gasto é idempotente diante da exclusão local: se o id não
+aparece nos dias da viagem aberta ou o gasto já tem `deletadoEm`,
+`deleteGasto` e `editGasto` terminam sem gravar nada — o segundo toque não
+desconta o valor de novo, não troca a data da exclusão nem faz um gasto
+`.synced` voltar a `.pending`, e a edição não muda campo, total ou saldo.
+Testes em `SoftSpendTests/ApagarGastoDuasVezesTests.swift`.
 
 **Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
@@ -616,8 +643,11 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
   moeda escolhida (`valorDigitado`), `cotacaoTexto` e `valor` **em reais**
   (`valorDigitado × cotacao`, 0 sem cotação; na edição com moeda, valor
   original e cotação iguais aos guardados, fica o valor em reais guardado —
-  o servidor aceita 1 centavo de diferença na conta). Sobra da diária, teto
-  (`erroValor`) e `valorAntesDaEdicao` usam sempre os reais. `podeSalvar`
+  o servidor aceita 1 centavo de diferença na conta). Sobra da diária e
+  `valorAntesDaEdicao` usam sempre os reais. O teto confere o valor em reais
+  (`LimiteValor.maximo`) e o valor digitado (`LimiteValor.maximoOriginal`,
+  o `max_digits=12` do `valor_original`); fora do Real, o original acima do
+  teto mostra a mensagem sem símbolo em `erroValor`. `podeSalvar`
   exige cotação válida fora do Real (`faltaCotacao`); o `salvar` lança
   `CotacaoFaltando` se chegar sem ela. Salvar manda os três campos
   (`createNewGasto`) ou `MoedaDoGasto` `.definir`/`.reais` (`editGasto`) e
@@ -726,46 +756,6 @@ e nada de `participantes` no envio.
   de tirar); um gasto vivo com divisão ilegível coloca o grupo inteiro
   nessa lista, porque não dá para saber quem ela cita. `paraSalvar` é
   `nil` sem mudança e `[]` quando todos saem.
-  `editCiclo(participantes:)` grava pelo `definirParticipantes` e lança
-  `ErroGrupoComGasto` antes de mexer no banco se alguém com gasto sairia.
-  Grupo gravado numa forma que esta versão não lê
-  (`GrupoDaViagem.grupoIlegivel`) não é editável.
-- "Pagou" e "Dividir entre" (`ConfirmarGastoView.secaoDivisao`, também na
-  edição) só com `GrupoDaViagem.participantes(ciclo) != nil`. Estado em
-  `ViewModels/DivisaoNoLancamento.swift` (`EdicaoDivisao`), guardado em
-  `RascunhoGasto.divisao`. Gasto novo: você pagou, partes iguais entre
-  todos. Edição: abre a divisão guardada; sem divisão, "só seu". "Só seu"
-  (você pagou e é o único marcado) salva sem divisão. Ir para "Valores"
-  preenche as partes iguais. `podeSalvar` exige `divisaoConfere` (soma exata
-  em reais, alguém marcado); o `salvar` também recusa com
-  `ErroDivisaoNaoFecha`. Na edição, `mudancaNaDivisao` é `.manter` quando a
-  divisão não mudou (o texto guardado não é reescrito), `.remover` ao virar
-  "só seu" e `.definir` no resto. Divisão ilegível ou com alguém de fora do
-  grupo: `divisaoIlegivel`, só um aviso, salva com `.manter`.
-- "Dividir a viagem" (`Scenes/DividirViagemView.swift`, rota
-  `.dividirViagem`) abre pelo menu "Ações da viagem" do
-  `DetalheViagemView`, só em viagem com grupo; não pede assinatura (regra 8).
-  `ModeloDividirViagem` (`ViewModels/DividirViagemViewModel.swift`) lê os
-  gastos vivos de dias vivos no `.onAppear` e monta saldos, transferências e
-  pendências como frases ("Ana recebe R$ 40,00", "Beto paga R$ 40,00 a
-  você"); cada linha é um elemento do VoiceOver com a frase inteira. Gasto
-  com divisão ilegível vira pendência (nunca "só do dono"). Com pendência, o
-  acerto mostra só os outros gastos e o "Compartilhar" some; tocar na
-  pendência abre o gasto.
-- Testes em `SoftSpendTests/DivisaoNasTelasTests.swift` (estado puro) e
-  `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
-  `editCiclo`).
-
-**Divisão nas telas** (plano "Dividir a viagem", tarefa das telas). Viagem
-sem grupo fica igual: nenhuma seção nova no gasto, nenhum item novo no menu
-e nada de `participantes` no envio.
-
-- "Grupo" só na edição da viagem (`NewCicloView.secaoGrupo`), com o estado
-  em `ViewModels/GrupoDaViagem.swift` (`EdicaoGrupo`): "Você" fixo + até 20
-  nomes de até 40 letras, sem nome vazio ou repetido (nem "Você"). Nome
-  novo ganha id `"p" + 8 hexadecimais`, que não muda ao renomear. Só sai
-  quem não está em gasto vivo (`GrupoDaViagem.idsEmGasto`, relido na hora
-  de tirar). `paraSalvar` é `nil` sem mudança e `[]` quando todos saem.
   `editCiclo(participantes:)` grava pelo `definirParticipantes` e lança
   `ErroGrupoComGasto` antes de mexer no banco se alguém com gasto sairia.
   Grupo gravado numa forma que esta versão não lê
@@ -956,13 +946,15 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   "Lançar em …" nem "Crie a viagem desta data para lançar". Sem viagem para
   a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
   para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
-  duplo vira no-op), tira o item da fila depois do `save` e grava
-  `criadoEm = recebidaEm`. Se essa conferência não consegue ler a fila,
-  `ErroRegistro.filaIlegivel` sai antes de gravar e a folha mostra "Não foi
+  duplo vira no-op), tira o item da fila **antes** do `save` e grava
+  `criadoEm = recebidaEm`; se a remoção não regrava o arquivo,
+  `ErroRegistro.filaIlegivel` sai antes de gravar, e a folha mostra "Não foi
   possível ler esta compra agora. Tente de novo." — sem recarregar a lista,
-  para a compra não sumir como se tivesse sido lançada. O `CiclosLocais.vivos`
-  segue trocando falha por lista vazia para o registro do Apple Pay guardar
-  a compra na fila.
+  para a compra não sumir como se tivesse sido lançada. Se o `save` falha, a
+  compra volta para a fila antes de o erro subir, e o gasto que ficou
+  pendente no contexto é descartado para não subir num `save` posterior.
+  O `CiclosLocais.vivos` segue trocando falha por lista vazia para o
+  registro do Apple Pay guardar a compra na fila.
 - `Scenes/ComoLigarApplePayView.swift` — tela de ajuda na seção Preferências
   de `PerfilView` (linha "Apple Pay (atalho)"); a automação é criada pelo
   usuário no app Atalhos (a Apple não permite criar pelo app). O passo a
@@ -975,11 +967,17 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   compila também no widget): resumo `Codable` gravado no `UserDefaults` do
   App Group `group.br.com.softspend.app` (chave `painelHoje`) — o banco
   SwiftData fica fora do grupo, por isso o resumo vai por defaults.
-  `gravar` devolve `true` só na mudança; `situacao(em:calendario:)` acha hoje
+  `gravar` devolve `true` só na mudança. `ViagemPainel` é a forma comum da
+  viagem (cicloId, cidade, diária e dias); o painel guarda a atual nos campos
+  de sempre e pode guardar `proxima` (opcional: JSON antigo sem a chave lê
+  `nil`, sem subir a `versao`). `vigente(em:calendario:)` devolve a atual ou,
+  depois do último dia dela, a próxima; `situacao(em:calendario:)` acha hoje
   pela data em que o instante cai no fuso do `calendario` (sem padrão;
   `DiaCivil`, que também compila no widget).
 - `Services/PainelHojeApp.swift` (só app): `montar` usa `cicloDoInicio` +
-  `ResumoViagem`; `atualizar` grava (ou apaga, sem viagem) e chama
+  `ResumoViagem` e preenche `proxima` com a viagem viva do mesmo usuário mais
+  próxima que começa depois do fim da atual, em até 2 dias; `atualizar` grava
+  (ou apaga, sem viagem) e chama
   `WidgetCenter.reloadTimelines(ofKind: "SoftSpendHoje")` só na mudança.
 - `atualizar` é chamado depois do save em `CiclosViewModel.salvarLocal` (e
   no de `createNewGasto`/`editGasto`/`deleteGasto`), no
@@ -1005,7 +1003,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   frase a partir do `PainelHoje` já gravado: só responde se `painel.userId`
   for o usuário salvo; `.semViagem`, resumo ausente/ilegível ou conta
   diferente caem na neutra "Não achei uma viagem em andamento. Abra o
-  SoftSpend." Usa `painel.situacao(em:)`, `nomeCidade` e `formatarBRL`.
+  SoftSpend." Usa `painel.vigente(em:calendario:)` — depois do último dia da
+  viagem atual, a `proxima` gravada — e dele tira cidade, diária e situação,
+  com `nomeCidade` e `formatarBRL`.
 - `Intents/QuantoPossoGastarIntent.swift` só lê
   `PainelHoje.ler(de: PainelHojeApp.userDefaults)` e `UsuarioSalvo.id()` e
   devolve `.result(dialog:)`; não abre o app, o banco, o cofre nem chama rede
@@ -1085,6 +1085,20 @@ linha a linha).
   confunde com cancelamento.
 - Testes: `EstadoDoBloqueioTests` (um por linha) e `BloqueioDoAppTests`.
 
+### Consentimento da leitura por IA
+
+`Consentimento` (`Services/LancamentoGasto.swift`) guarda no `UserDefaults` a
+escolha da leitura automática (`consentimentoLeituraAutomatica`, `nil` = ainda
+não perguntado) e o aviso da primeira fatura (`consentimentoAvisoFatura`). Sem
+`true`, foto ou PDF não sai para a IA. A escolha é por conta, não por
+aparelho: toda saída de sessão (`AuthService.encerrarSessao`) chama
+`apagarConsentimentosDeLeitura` → `Consentimento.apagar`, removendo só essas
+duas chaves; as demais preferências ficam. O `init` do `AuthService` recebe
+`defaultsDeConsentimento` (padrão `.standard`), para o teste usar uma suíte
+isolada. `AuthService.deTeste` e o serviço dos testes de exclusão deixam a
+costura vazia; o caminho real é coberto em
+`ConsentimentoTests.logoutApagaLeituraEAvisoSemTocarNoResto`.
+
 ### Assinatura no app (I1, StoreKit 2)
 
 Spec: `docs/assinatura.md` §3.2. O servidor é a única autoridade sobre o
@@ -1103,7 +1117,9 @@ libera recurso.
   sem `finish()` ("confirmando com o servidor…"); `409` ou token de outra conta
   não finaliza nem repete na sessão. Depois de compra/restauração aceita:
   `GET /api/assinatura` de novo e `SyncManager.sync(forcar: true)`. Sem
-  `isAuthenticated`, nada vai ao servidor.
+  `isAuthenticated`, nada vai ao servidor. O ViewModel guarda o `userId` dono
+  do `estado`: o corpo de uma resposta que voltou depois da troca de conta não
+  é gravado, e `comprar` relê o estado quando o guardado não é da conta logada.
 - A cena raiz (`SoftexVamoApp`) chama `iniciar()` (ouve `Transaction.updates`
   e reenvia `Transaction.unfinished`), `trocouUsuario()` na troca de conta e
   `voltouAoPrimeiroPlano()` (estado + reenvio das compras pendentes) ao

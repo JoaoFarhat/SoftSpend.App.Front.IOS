@@ -39,6 +39,7 @@ struct ExclusaoDeContaPendenteTests {
         let relogio = relogio
         let service = AuthService(limpezasPendentes: limpezas, relogio: { relogio.agora })
         service.apagarLembretes = {}
+        service.apagarConsentimentosDeLeitura = {}
         return service
     }
 
