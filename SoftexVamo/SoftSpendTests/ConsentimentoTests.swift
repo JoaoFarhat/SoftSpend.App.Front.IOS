@@ -80,12 +80,10 @@ struct ConsentimentoTests {
         auth.currentUser = UserModel(id: "usuario-a", nome: "A", username: "a", email: "a@x.com")
         auth.isAuthenticated = true
         auth.encerrarSync = {}
-        auth.apagarTokensDoKeychain = {}
-        auth.descartarTokensEmMemoria = {}
+        auth.encerrarTokens = { nil }
         auth.apagarResumoDoWidget = {}
         auth.apagarLembretes = {}
         auth.desligarBloqueio = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
 
         auth.logout()
 

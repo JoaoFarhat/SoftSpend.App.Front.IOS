@@ -290,6 +290,33 @@ uma conta nunca é reenviado com o login de outra nem derruba o login dela.
 - Testes em `SoftSpendTests/SessaoTrocadaRedeTests.swift` (JWTs falsos com
   `sub` "A"/"B", `URLProtocol` e cofre próprios do arquivo).
 
+**Sair no meio da renovação** (mesma tarefa no Android): tudo o que lê ou
+mexe no par de tokens passa pela trava `gravacaoDoPar` do `NetworkManager`.
+
+- A conferência da sessão e a gravação do par renovado são uma região só
+  (`gravarParRenovado(_:seSessaoFor:)`): um "Sair" entre as duas não existe
+  mais. O `tentarGravarParPendente` relê o pendente dentro da mesma trava.
+- `NetworkManager.encerrarTokens()` lê o refresh atual (pendente primeiro),
+  descarta o pendente e apaga access e refresh do cofre sob a trava, e
+  devolve o refresh para a revogação. É a costura `encerrarTokens` do
+  `AuthService`, usada em toda saída de sessão (substitui
+  `lerRefreshTokenParaRevogar` + `descartarTokensEmMemoria` +
+  `apagarTokensDoKeychain`, que ficou só no fail-closed da entrada).
+- Se, dentro da região, o cofre não tem mais o refresh enviado
+  (`.sessaoTrocada`), o par novo é descartado e o refresh dele revogado no
+  servidor (`POST /auth/logout` em segundo plano; injetável por
+  `revogarRefreshDescartado`). Exceção: cofre com access da **mesma** conta
+  (`sub`) — outra renovação ou réplica da janela do servidor na mesma
+  sessão; revogar derrubaria a sessão em uso. Token nunca vai para log.
+- O 401 lê access e refresh juntos sob a trava (`lerParDaSessao`): nunca o
+  access velho com o refresh novo. O `TokenRefresher` guarda a última
+  renovação (`ultima`): pedido que leu o par logo antes da gravação recebe a
+  mesma resposta (só se o cofre ainda tem o refresh dela), sem renovar de
+  novo com o refresh trocado.
+- Costura de teste `antesDeGravarParRenovado` (no `init`), entre a chegada
+  da resposta e a gravação. Testes em
+  `SoftSpendTests/LogoutDuranteRenovacaoTests.swift`.
+
 Cada stage só processa itens cujo pai já tem `backendId`. Itens órfãos aguardam
 na fila (`continue`) para a próxima passada.
 
@@ -588,12 +615,20 @@ entra por `receberGastoTotalDoServidor(_:)`, que o ignora quando
 e na resposta do `PUT` da viagem (`sincronizarEdicaoCiclo`); o `POST` nunca
 copia. Testes em `SoftSpendTests/TotalDaViagemTests.swift`.
 
-Apagar ou editar gasto é idempotente diante da exclusão local: se o id não
-aparece nos dias da viagem aberta ou o gasto já tem `deletadoEm`,
-`deleteGasto` e `editGasto` terminam sem gravar nada — o segundo toque não
-desconta o valor de novo, não troca a data da exclusão nem faz um gasto
-`.synced` voltar a `.pending`, e a edição não muda campo, total ou saldo.
-Testes em `SoftSpendTests/ApagarGastoDuasVezesTests.swift`.
+Apagar gasto é idempotente diante da exclusão local: se o id não aparece nos
+dias da viagem aberta ou o gasto já tem `deletadoEm`, `deleteGasto` termina
+sem gravar nada — o segundo toque não desconta o valor de novo, não troca a
+data da exclusão nem faz um gasto `.synced` voltar a `.pending`. Editar o
+gasto ou mexer na nota dele avisa sem gravar nada: `editGasto` lança
+`GastoApagado` ("Este gasto foi apagado. A edição não foi salva.") quando o id
+não aparece nos dias da viagem aberta ou o gasto já tem `deletadoEm`;
+`anexarComprovante` e `removerComprovante` lançam o mesmo erro quando o gasto
+não está no aparelho ou já tem `deletadoEm`. `editGasto` também lança quando
+o dia de destino tem `deletadoEm`. `LancamentoGasto.salvar` relança esse erro
+sem embrulhar em `FalhaComprovante`, e `ConfirmarGastoView` mostra a frase no
+formulário sem fechar a tela. Testes em
+`SoftSpendTests/ApagarGastoDuasVezesTests.swift`, `CiclosViewModelTests.swift`
+e `LancamentoGastoTests.swift`.
 
 **Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
@@ -1009,7 +1044,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Services/CentralDeLembretes.swift`: protocolo `CentralDeLembretes`
   (`idsPendentes`, `adicionar`, `remover(ids:)`, `permissao`,
   `pedirPermissao`) e a real `CentralDeLembretesDoSistema`
-  (`UNCalendarNotificationTrigger`, sem `repeats`; mesmo `id` substitui).
+  (`UNCalendarNotificationTrigger` com `DateComponents` sem `timeZone`, sem
+  `repeats`; mesmo `id` substitui — as 20h seguem o fuso do iPhone).
 - `Services/LembreteFimDoDiaApp.swift`: `replanejar(ciclos:userId:agora:)`
   sai sem mexer com `BancoLocal.semEspacoNoDisco`; com a chave
   `lembreteFimDoDiaAtivo` desligada, `userId` vazio ou permissão que não é
@@ -1026,7 +1062,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   e depois do save de `createNewGasto`, `editGasto` e `deleteGasto`, numa
   leitura só junto com o `PainelHojeApp`; costura `replanejarLembretes`),
   `RegistroApplePay.registrar` (costura `replanejarLembretes`), `MainView`
-  (`onAppear`, `.active` e `.background`), a chave do Perfil e o
+  (`onAppear`, `.active`, `.background` e `NSSystemTimeZoneDidChange`, que
+  também recalcula o "agora" da tela), a chave do Perfil e o
   `BloqueioDoApp.aoMudarAtivo`.
 - Toda saída de sessão (`AuthService.encerrarSessao`: sair, login ilegível,
   sessão recusada e a exclusão de conta) chama `apagarLembretes`

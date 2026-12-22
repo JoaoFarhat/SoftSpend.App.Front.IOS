@@ -3,9 +3,9 @@ import Foundation
 import SwiftData
 @testable import SoftSpend
 
-/// Apagar ou editar um gasto já apagado não pode mexer na viagem de novo:
-/// o total já descontou o valor na primeira exclusão e o gasto pode estar
-/// `.synced` depois do `DELETE` ter subido.
+/// Apagar um gasto já apagado não pode mexer na viagem de novo: o total já
+/// descontou o valor na primeira exclusão e o gasto pode estar `.synced`
+/// depois do `DELETE` ter subido. Salvar uma edição dele avisa e não grava.
 @MainActor
 struct ApagarGastoDuasVezesTests {
     let container: ModelContainer
@@ -106,9 +106,9 @@ struct ApagarGastoDuasVezesTests {
 
     // MARK: Editar depois de apagar
 
-    /// O detalhe continuou aberto num gasto apagado: salvar a edição não
-    /// soma a diferença no total nem move o gasto de dia.
-    @Test func editarGastoApagadoNaoMudaTotalValorDiaNemStatus() async throws {
+    /// O detalhe continuou aberto num gasto apagado: salvar a edição avisa e
+    /// não soma a diferença no total nem move o gasto de dia.
+    @Test func editarGastoApagadoLancaENaoMudaTotalValorDiaNemStatus() async throws {
         let exclusao = Date(timeIntervalSince1970: 1_788_000_000)
         let (ciclo, primeiro, segundo) = viagem(gastoTotal: 0)
         let gasto = gasto(25, em: primeiro)
@@ -116,8 +116,10 @@ struct ApagarGastoDuasVezesTests {
         try ctx.save()
         let vm = viewModel(em: ciclo)
 
-        try await vm.editGasto(gastoId: gasto.id, novoDia: segundo, titulo: "Jantar",
-                               value: 40, categoria: .TRANSPORTE)
+        await #expect(throws: GastoApagado.self) {
+            try await vm.editGasto(gastoId: gasto.id, novoDia: segundo, titulo: "Jantar",
+                                   value: 40, categoria: .TRANSPORTE)
+        }
 
         #expect(ciclo.gasto_total == 0)
         #expect(gasto.valor == 25)
@@ -131,8 +133,8 @@ struct ApagarGastoDuasVezesTests {
     }
 
     /// Id que já não está na viagem (o detalhe ficou aberto e o registro saiu
-    /// na limpeza): apagar ou editar termina sem gravar nada.
-    @Test func gastoInexistenteSaiSemGravarNada() async throws {
+    /// na limpeza): apagar segue calado e editar avisa, sem gravar nada.
+    @Test func gastoInexistenteApagarSegueCaladoEEditarLanca() async throws {
         let (ciclo, primeiro, segundo) = viagem(gastoTotal: 25)
         let gasto = gasto(25, em: primeiro)
         primeiro.saldo = 75
@@ -141,8 +143,10 @@ struct ApagarGastoDuasVezesTests {
         let inexistente = UUID()
 
         try await vm.deleteGasto(gastoID: inexistente)
-        try await vm.editGasto(gastoId: inexistente, novoDia: segundo, titulo: "Jantar",
-                               value: 40, categoria: .TRANSPORTE)
+        await #expect(throws: GastoApagado.self) {
+            try await vm.editGasto(gastoId: inexistente, novoDia: segundo, titulo: "Jantar",
+                                   value: 40, categoria: .TRANSPORTE)
+        }
 
         #expect(ciclo.gasto_total == 25)
         #expect(primeiro.saldo == 75)

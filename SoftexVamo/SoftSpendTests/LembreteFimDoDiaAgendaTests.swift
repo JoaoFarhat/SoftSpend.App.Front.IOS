@@ -14,6 +14,7 @@ final class CentralDeLembretesFalsa: CentralDeLembretes {
     var permitirAoPedir = true
     private(set) var pedidosDePermissao = 0
     private(set) var remocoes = 0
+    private(set) var adicoes: [String: Int] = [:]
 
     init(permissao: PermissaoDeLembrete = .permitida) {
         estado = permissao
@@ -26,6 +27,7 @@ final class CentralDeLembretesFalsa: CentralDeLembretes {
 
     func adicionar(_ pedido: PedidoDeLembrete) async throws {
         lembretes[pedido.id] = pedido
+        adicoes[pedido.id, default: 0] += 1
     }
 
     func remover(ids: [String]) async {
@@ -99,7 +101,7 @@ struct LembreteFimDoDiaAgendaTests {
                             periodo: "", diaria: 200, titulo: titulo, dias: [])
         ctx.insert(c)
         for n in ini...fim {
-            let dia = DiaSoftex(data: d(n, hora: 0), saldo: 200)
+            let dia = DiaSoftex(data: d(n, hora: 0), fuso: cal.timeZone, saldo: 200)
             ctx.insert(dia)
             dia.ciclo = c
         }
@@ -118,11 +120,11 @@ struct LembreteFimDoDiaAgendaTests {
     /// `replanejar` com tudo injetado; espera a central terminar.
     func replanejar(_ ciclos: [CicloSoftex], central: CentralDeLembretesFalsa,
                     agora: Date? = nil, userId: String? = nil, semEspaco: Bool = false,
-                    bloqueado: Bool = false) async {
+                    bloqueado: Bool = false, calendario: Calendar? = nil) async {
         await LembreteFimDoDiaApp.replanejar(
             ciclos: ciclos, userId: userId ?? self.userId, agora: agora ?? d(21),
             central: central, defaults: defaults, semEspaco: semEspaco,
-            bloqueado: bloqueado, calendario: cal
+            bloqueado: bloqueado, calendario: calendario ?? cal
         )?.value
     }
 
@@ -143,6 +145,42 @@ struct LembreteFimDoDiaAgendaTests {
         let pedido = central.lembretes[id(c, 22)]
         #expect(pedido?.titulo == "Você não lançou nada hoje em Cuiabá")
         #expect(pedido?.quando.day == 22 && pedido?.quando.hour == 20)
+    }
+
+    @Test func pedidoDoDia21TemHora20SemFuso() async throws {
+        let c = viagem(de: 20, ate: 24)
+        let central = CentralDeLembretesFalsa()
+
+        await replanejar([c], central: central)
+
+        let pedido = try #require(central.lembretes[id(c, 21)])
+        #expect(pedido.quando.year == 2026)
+        #expect(pedido.quando.month == 7)
+        #expect(pedido.quando.day == 21)
+        #expect(pedido.quando.hour == 20)
+        #expect(pedido.quando.minute == 0)
+        #expect(pedido.quando.timeZone == nil)
+    }
+
+    @Test func trocarParaLisboaAs15ReplanejaHojeAs20SemFuso() async throws {
+        var lisboa = Calendar(identifier: .gregorian)
+        lisboa.timeZone = TimeZone(identifier: "Europe/Lisbon")!
+        let agora = lisboa.date(from: DateComponents(year: 2026, month: 7, day: 21,
+                                                     hour: 15, minute: 0))!
+        let c = viagem(de: 20, ate: 24)
+        let central = CentralDeLembretesFalsa()
+
+        await replanejar([c], central: central, agora: agora)
+        await replanejar([c], central: central, agora: agora, calendario: lisboa)
+
+        let pedido = try #require(central.lembretes[id(c, 21)])
+        #expect(pedido.quando.year == 2026)
+        #expect(pedido.quando.month == 7)
+        #expect(pedido.quando.day == 21)
+        #expect(pedido.quando.hour == 20)
+        #expect(pedido.quando.minute == 0)
+        #expect(pedido.quando.timeZone == nil)
+        #expect(central.adicoes[id(c, 21)] == 2)
     }
 
     /// Avisos de diária pendentes (`80-`/`passou-`) nunca saem — nem no
@@ -334,9 +372,7 @@ struct LembreteFimDoDiaAgendaTests {
         auth.apagarResumoDoWidget = {}
         auth.desligarBloqueio = {}
         auth.encerrarSync = {}
-        auth.descartarTokensEmMemoria = {}
-        auth.apagarTokensDoKeychain = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
+        auth.encerrarTokens = { nil }
         auth.deletarContaNoServidor = {}
         auth.apagarDadosLocais = { _ in }
 

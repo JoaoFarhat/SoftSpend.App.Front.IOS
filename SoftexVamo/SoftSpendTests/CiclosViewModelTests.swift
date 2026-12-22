@@ -53,6 +53,173 @@ struct CiclosViewModelTests {
         #expect(dia.saldo == dec("-150.00"))
     }
 
+    func viewModelDeGasto(em ciclo: CicloSoftex) -> CiclosViewModel {
+        let vm = CiclosViewModel(
+            estaConectado: { false },
+            observarRede: false,
+            crypto: ComprovanteCrypto(armazem: ArmazemDeChaveFalso())
+        )
+        vm.modelContext = ctx
+        vm.pedirEnvio = {}
+        vm.replanejarLembretes = { _, _ in }
+        vm.allCiclos = [ciclo]
+        vm.atualCiclo = ciclo
+        return vm
+    }
+
+    func viagemDeEdicao(gastoTotal: Decimal) -> (CicloSoftex, DiaSoftex, DiaSoftex) {
+        let ciclo = CicloSoftex(
+            valor_total: 200, gasto_total: gastoTotal,
+            periodo: "01/09 - 02/09", diaria: 100, titulo: "Cuiabá, MT", dias: []
+        )
+        ciclo.backendId = 7
+        ciclo.syncStatus = .synced
+        ctx.insert(ciclo)
+
+        let primeiro = DiaSoftex(dia: DiaCivil.de("2026-09-01"), saldo: 100)
+        primeiro.backendId = 50
+        primeiro.syncStatus = .synced
+        ctx.insert(primeiro)
+        primeiro.ciclo = ciclo
+
+        let segundo = DiaSoftex(dia: DiaCivil.de("2026-09-02"), saldo: 100)
+        segundo.backendId = 51
+        segundo.syncStatus = .synced
+        ctx.insert(segundo)
+        segundo.ciclo = ciclo
+
+        return (ciclo, primeiro, segundo)
+    }
+
+    @discardableResult
+    func gastoSincronizado(_ valor: Decimal, em dia: DiaSoftex) -> GastosDia {
+        let gasto = GastosDia(valor: valor, titulo: "Almoço", categoria: .ALIMENTACAO, dia: dia)
+        gasto.backendId = 60
+        gasto.syncStatus = .synced
+        ctx.insert(gasto)
+        return gasto
+    }
+
+    @Test func gastoApagadoTemFraseDaEdicaoNaoSalva() {
+        #expect(GastoApagado().localizedDescription == "Este gasto foi apagado. A edição não foi salva.")
+    }
+
+    @Test func editarGastoComExclusaoLancaGastoApagadoSemMudarNada() async throws {
+        let exclusao = Date(timeIntervalSince1970: 1_788_000_000)
+        let (ciclo, primeiro, segundo) = viagemDeEdicao(gastoTotal: 0)
+        let gasto = gastoSincronizado(25, em: primeiro)
+        gasto.deletadoEm = exclusao
+        try ctx.save()
+        let vm = viewModelDeGasto(em: ciclo)
+
+        await #expect(throws: GastoApagado.self) {
+            try await vm.editGasto(gastoId: gasto.id, novoDia: segundo, titulo: "Jantar",
+                                   value: 40, categoria: .TRANSPORTE)
+        }
+
+        #expect(ciclo.gasto_total == 0)
+        #expect(gasto.valor == 25)
+        #expect(gasto.titulo == "Almoço")
+        #expect(gasto.categoria == .ALIMENTACAO)
+        #expect(gasto.dia?.id == primeiro.id)
+        #expect(gasto.deletadoEm == exclusao)
+        #expect(gasto.syncStatus == .synced)
+        #expect(primeiro.saldo == 100)
+        #expect(segundo.saldo == 100)
+    }
+
+    @Test func editarGastoForaDoAparelhoLancaGastoApagadoSemMudarNada() async throws {
+        let (ciclo, primeiro, segundo) = viagemDeEdicao(gastoTotal: 25)
+        let gasto = gastoSincronizado(25, em: primeiro)
+        primeiro.saldo = 75
+        try ctx.save()
+        let vm = viewModelDeGasto(em: ciclo)
+
+        await #expect(throws: GastoApagado.self) {
+            try await vm.editGasto(gastoId: UUID(), novoDia: segundo, titulo: "Jantar",
+                                   value: 40, categoria: .TRANSPORTE)
+        }
+
+        #expect(ciclo.gasto_total == 25)
+        #expect(gasto.valor == 25)
+        #expect(gasto.titulo == "Almoço")
+        #expect(gasto.dia?.id == primeiro.id)
+        #expect(gasto.syncStatus == .synced)
+        #expect(primeiro.saldo == 75)
+        #expect(segundo.saldo == 100)
+    }
+
+    @Test func editarGastoParaDiaApagadoLancaGastoApagadoSemMudarNada() async throws {
+        let (ciclo, primeiro, segundo) = viagemDeEdicao(gastoTotal: 25)
+        let gasto = gastoSincronizado(25, em: primeiro)
+        primeiro.saldo = 75
+        segundo.deletadoEm = Date(timeIntervalSince1970: 1_788_000_000)
+        try ctx.save()
+        let vm = viewModelDeGasto(em: ciclo)
+
+        await #expect(throws: GastoApagado.self) {
+            try await vm.editGasto(gastoId: gasto.id, novoDia: segundo, titulo: "Jantar",
+                                   value: 40, categoria: .TRANSPORTE)
+        }
+
+        #expect(ciclo.gasto_total == 25)
+        #expect(gasto.valor == 25)
+        #expect(gasto.titulo == "Almoço")
+        #expect(gasto.categoria == .ALIMENTACAO)
+        #expect(gasto.dia?.id == primeiro.id)
+        #expect(gasto.syncStatus == .synced)
+        #expect(primeiro.saldo == 75)
+        #expect(segundo.saldo == 100)
+    }
+
+    @Test func anexarNotaEmGastoApagadoLancaGastoApagadoSemGravarNota() async throws {
+        let (ciclo, primeiro, _) = viagemDeEdicao(gastoTotal: 0)
+        let gasto = gastoSincronizado(25, em: primeiro)
+        gasto.deletadoEm = Date(timeIntervalSince1970: 1_788_000_000)
+        try ctx.save()
+        let vm = viewModelDeGasto(em: ciclo)
+
+        await #expect(throws: GastoApagado.self) {
+            try await vm.anexarComprovante(gastoId: gasto.id, imageData: Data([1, 2, 3]))
+        }
+
+        #expect(gasto.comprovanteDataCriptografado == nil)
+        #expect(!gasto.comprovanteParaRemover)
+        #expect(gasto.syncStatus == .synced)
+    }
+
+    @Test func removerNotaDeGastoApagadoLancaGastoApagadoSemMudarNota() async throws {
+        let (ciclo, primeiro, _) = viagemDeEdicao(gastoTotal: 0)
+        let gasto = gastoSincronizado(25, em: primeiro)
+        let nota = Data([1, 2, 3])
+        gasto.comprovanteDataCriptografado = nota
+        gasto.deletadoEm = Date(timeIntervalSince1970: 1_788_000_000)
+        try ctx.save()
+        let vm = viewModelDeGasto(em: ciclo)
+
+        await #expect(throws: GastoApagado.self) {
+            try await vm.removerComprovante(gastoId: gasto.id)
+        }
+
+        #expect(gasto.comprovanteDataCriptografado == nota)
+        #expect(!gasto.comprovanteParaRemover)
+        #expect(gasto.syncStatus == .synced)
+    }
+
+    @Test func notaDeGastoForaDoAparelhoLancaGastoApagado() async throws {
+        let (ciclo, _, _) = viagemDeEdicao(gastoTotal: 0)
+        try ctx.save()
+        let vm = viewModelDeGasto(em: ciclo)
+        let inexistente = UUID()
+
+        await #expect(throws: GastoApagado.self) {
+            try await vm.anexarComprovante(gastoId: inexistente, imageData: Data([1, 2, 3]))
+        }
+        await #expect(throws: GastoApagado.self) {
+            try await vm.removerComprovante(gastoId: inexistente)
+        }
+    }
+
     /// 100 / 3 = 33,333…: a diária gravada (e o saldo de cada dia) é a mesma
     /// que o servidor guarda, arredondada a 2 casas — não a divisão crua.
     @Test func viagemNovaGravaDiariaArredondada() async throws {

@@ -209,14 +209,15 @@ struct SessaoDoSyncTests {
         let auth = AuthService.deTeste()
         var ordem: [String] = []
         auth.encerrarSync = { ordem.append("sync") }
-        auth.apagarTokensDoKeychain = { ordem.append("keychain") }
+        auth.encerrarTokens = {
+            ordem.append("tokens")
+            return nil
+        }
         auth.desligarBloqueio = { ordem.append("bloqueio") }
-        auth.descartarTokensEmMemoria = {}
         auth.apagarResumoDoWidget = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
 
         auth.logout(revogandoNoServidor: false)
 
-        #expect(ordem == ["sync", "keychain", "bloqueio"])
+        #expect(ordem == ["sync", "tokens", "bloqueio"])
     }
 }

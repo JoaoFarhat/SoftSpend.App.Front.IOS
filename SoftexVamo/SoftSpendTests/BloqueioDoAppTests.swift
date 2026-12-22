@@ -417,10 +417,8 @@ struct BloqueioDoAppTests {
         let auth = AuthService.deTeste()
         var desligou = 0
         auth.desligarBloqueio = { desligou += 1 }
-        auth.apagarTokensDoKeychain = {}
-        auth.descartarTokensEmMemoria = {}
+        auth.encerrarTokens = { nil }
         auth.apagarResumoDoWidget = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
         auth.logout(revogandoNoServidor: false)
         #expect(desligou == 1)
     }
@@ -432,10 +430,8 @@ struct BloqueioDoAppTests {
 
         let auth = AuthService.deTeste()
         auth.desligarBloqueio = { b.bloqueio.desligar() }
-        auth.apagarTokensDoKeychain = {}
-        auth.descartarTokensEmMemoria = {}
+        auth.encerrarTokens = { nil }
         auth.apagarResumoDoWidget = {}
-        auth.lerRefreshTokenParaRevogar = { nil }
         auth.logout(revogandoNoServidor: false)
 
         #expect(!b.bloqueio.ativo)
