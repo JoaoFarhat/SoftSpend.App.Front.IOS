@@ -376,6 +376,12 @@ nonisolated struct GastoApagado: LocalizedError, Equatable, Sendable {
     }
 }
 
+nonisolated struct DiaApagado: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        "Este dia não faz mais parte da viagem. O gasto não foi salvo."
+    }
+}
+
 /// A divisão por valores pedida tem partes que não somam o valor do gasto
 /// (regra 4 do plano: "só salva quando a soma bate"). Lançado pelo
 /// `CiclosViewModel` antes de mexer no banco; a tela mostra o

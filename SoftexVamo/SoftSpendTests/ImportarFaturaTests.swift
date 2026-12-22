@@ -131,6 +131,7 @@ struct ImportarFaturaTests {
         para ciclo: CicloSoftex,
         criandoGastos: Bool = true,
         falhandoEm: Set<Int> = [],
+        falhandoComDiaApagado: Bool = false,
         sincronizar: @escaping @MainActor () async -> Void = {},
         tetoSync: Duration = .seconds(20)
     ) -> ImportarFaturaViewModel {
@@ -142,6 +143,7 @@ struct ImportarFaturaTests {
             criarGasto: { compra, dia in
                 self.api.marcar("criarGasto")
                 if falhandoEm.contains(compra.indice) {
+                    if falhandoComDiaApagado { throw DiaApagado() }
                     throw APIError.serverError(
                         message: "falha simulada", requestId: "-", statusCode: 500
                     )
@@ -705,6 +707,23 @@ struct ImportarFaturaTests {
         #expect(vm.resumoImportacao.contains("1 gasto criado"))
         #expect(vm.resumoImportacao.contains("1 gasto não foi criado"))
         #expect(try gastosLocais().filter { $0.backendId == nil }.count == 1)
+    }
+
+    @Test func diaApagadoNaCriacaoMostraAFraseNoResumo() async throws {
+        let (ciclo, _) = try viagem()
+        let vm = viewModel(para: ciclo, falhandoEm: [1], falhandoComDiaApagado: true)
+        await conferindo(vm)
+        vm.alternarMarcada(1)
+        api.detalhe = detalhePadrao()
+
+        await vm.importar()
+
+        #expect(vm.etapa == .pronto)
+        #expect(vm.resumoImportacao.contains(
+            "Este dia não faz mais parte da viagem. O gasto não foi salvo."
+        ))
+        #expect(!vm.resumoImportacao.contains("gasto não foi criado"))
+        #expect(try gastosLocais().filter { $0.backendId == nil }.isEmpty)
     }
 
     /// Sync travado (rede ruim) não segura a leitura: passado o teto, o

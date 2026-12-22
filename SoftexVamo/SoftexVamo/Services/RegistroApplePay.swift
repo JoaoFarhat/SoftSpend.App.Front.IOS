@@ -290,6 +290,7 @@ enum RegistroApplePay {
             logger.info("Lançar ignorado: a compra \(compra.id, privacy: .public) já saiu da fila")
             return
         }
+        guard dia.deletadoEm == nil, dia.ciclo?.deletadoEm == nil else { throw DiaApagado() }
         guard fila.remover(id: compra.id) else {
             throw ErroRegistro.filaIlegivel
         }
@@ -447,6 +448,7 @@ enum RegistroApplePay {
                                     em contexto: ModelContext,
                                     salvar: @MainActor (ModelContext) throws -> Void = { try $0.save() }) throws {
         guard let ciclo = dia.ciclo else { throw ErroRegistro.diaSemViagem }
+        guard dia.deletadoEm == nil, ciclo.deletadoEm == nil else { throw DiaApagado() }
         let gasto = GastosDia(valor: valor, titulo: titulo, categoria: categoria, dia: dia)
         gasto.criadoEm = agora
         contexto.insert(gasto)

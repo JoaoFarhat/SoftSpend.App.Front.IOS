@@ -115,7 +115,7 @@ struct CompraAguardandoViagem: Codable, Identifiable {
 **Perguntar depois (tela curta, sem pedir nada na hora):**
 - No Início, quando há itens na fila do usuário, um aviso discreto com o padrão de `AlertaPendencia`: "N compras do Apple Pay esperando uma viagem".
 - Toque abre uma folha com a lista. Cada item mostra estabelecimento, valor, cartão e data, e tem **"Lançar em …"** (a viagem aberta ou, se a compra é de outro dia, a viagem cujo intervalo contém o dia da compra, no dia da compra) e **"Descartar"**. Sem viagem possível para aquela data, só "Descartar" e o texto "Crie a viagem desta data para lançar".
-- "Lançar" usa a mesma gravação do §1.4 (com o dia escolhido) e tira o item da fila **antes** do `save()` — assim ele não continua na folha para um segundo toque duplicar o gasto. Se a remoção não regrava o arquivo, nada é gravado; se o `save()` falha, o item volta para a fila e o gasto pendente é descartado do contexto.
+- "Lançar" usa a mesma gravação do §1.4 (com o dia escolhido). Se o dia ou a viagem têm `deletadoEm` (a viagem foi encurtada depois que a folha abriu), lança `DiaApagado` antes de tirar o item da fila e a compra continua lá. No caminho gravável, tira o item da fila **antes** do `save()` — assim ele não continua na folha para um segundo toque duplicar o gasto. Se a remoção não regrava o arquivo, nada é gravado; se o `save()` falha, o item volta para a fila e o gasto pendente é descartado do contexto.
 - O `userId` do item precisa ser o do usuário logado: itens de outro usuário ficam intocados e escondidos.
 
 ### 1.6 Tela "Como ligar o Apple Pay"
@@ -280,7 +280,7 @@ FaturaLida {
 - **Limitação aceita:** a prévia só vê gastos **já enviados ao servidor**. O app roda `sync(forcar: true)` antes de chamar `ler` e, se ainda houver pendentes, avisa "N gastos ainda não enviados podem aparecer como faltando".
 - **Parcelas:** a fatura mostra a parcela (R$ 200 de 3x) e o gasto costuma ter o total (R$ 600). Não casa; aparece em "Faltam" com o texto "parcela 2 de 3", e a pessoa decide.
 
-**Depois de "Importar":** o app cria os gastos marcados na data da compra, no `DiaSoftex` local daquele dia (compra sem dia na viagem nem aparece na lista). Quando eles sincronizam, chama `POST /api/faturas/{id}/conciliar`, que reaproveita `conciliar_usuario`: os gastos criados casam com as compras marcadas pela mesma regra (valor e data iguais).
+**Depois de "Importar":** o app cria os gastos marcados na data da compra, no `DiaSoftex` local daquele dia (compra sem dia na viagem nem aparece na lista). Se o dia saiu da viagem antes da gravação, o gasto não é criado e o resumo mostra "Este dia não faz mais parte da viagem. O gasto não foi salvo." em vez do aviso genérico. Quando eles sincronizam, chama `POST /api/faturas/{id}/conciliar`, que reaproveita `conciliar_usuario`: os gastos criados casam com as compras marcadas pela mesma regra (valor e data iguais).
 
 ### 2.6 Banco (migration nova) e dedupe
 

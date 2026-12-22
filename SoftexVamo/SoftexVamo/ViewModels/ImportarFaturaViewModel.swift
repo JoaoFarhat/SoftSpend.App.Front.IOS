@@ -171,6 +171,7 @@ final class ImportarFaturaViewModel: ObservableObject {
     private var tipoArquivo: ArquivoFatura.Tipo = .pdf
     private var gastosCriados = 0
     private var gastosFalharam = 0
+    private var falhasPorDiaApagado = 0
     private var vinculosNaoDesfeitos = 0
     private var confirmacoesNaoEnviadas = 0
     /// O fechamento do sync do "Importar" liga este marcador: `false`
@@ -486,6 +487,7 @@ final class ImportarFaturaViewModel: ObservableObject {
         envio.compras = compras.filter { $0.dia != nil }.map(\.compra)
         gastosCriados = 0
         gastosFalharam = 0
+        falhasPorDiaApagado = 0
         vinculosNaoDesfeitos = 0
         confirmacoesNaoEnviadas = 0
         do {
@@ -497,6 +499,7 @@ final class ImportarFaturaViewModel: ObservableObject {
                     gastosCriados += 1
                 } catch {
                     gastosFalharam += 1
+                    if error is DiaApagado { falhasPorDiaApagado += 1 }
                     logger.error("Gasto da fatura não criado: \(error.localizedDescription, privacy: .public)")
                 }
             }
@@ -597,8 +600,12 @@ final class ImportarFaturaViewModel: ObservableObject {
         } else if gastosFalharam == 0 {
             partes.append("nenhum gasto novo")
         }
-        if gastosFalharam > 0 {
-            partes.append("\(gastosFalharam) \(gastosFalharam == 1 ? "gasto não foi criado" : "gastos não foram criados")")
+        let falhasGenericas = gastosFalharam - falhasPorDiaApagado
+        if falhasGenericas > 0 {
+            partes.append("\(falhasGenericas) \(falhasGenericas == 1 ? "gasto não foi criado" : "gastos não foram criados")")
+        }
+        if falhasPorDiaApagado > 0 {
+            partes.append(DiaApagado().localizedDescription)
         }
         if vinculosNaoDesfeitos > 0 {
             partes.append("\(vinculosNaoDesfeitos) \(vinculosNaoDesfeitos == 1 ? "vínculo não foi desfeito no servidor" : "vínculos não foram desfeitos no servidor")")

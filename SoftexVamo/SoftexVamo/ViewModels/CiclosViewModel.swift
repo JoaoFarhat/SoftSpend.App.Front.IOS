@@ -1723,8 +1723,13 @@ final class CiclosViewModel: ObservableObject {
             throw Self.erroDeGravacaoLocal()
         }
 
-        guard self.atualCiclo.dias?.contains(where: { $0.id == dia.id }) == true else {
-            throw APIError.serverError(message: "Dia selecionado não encontrado no ciclo atual", requestId: "-", statusCode: 404)
+        guard let diaNoCiclo = self.atualCiclo.dias?.first(where: { $0.id == dia.id }),
+              diaNoCiclo.deletadoEm == nil,
+              dia.deletadoEm == nil,
+              self.atualCiclo.deletadoEm == nil,
+              dia.ciclo?.deletadoEm == nil,
+              diaNoCiclo.ciclo?.deletadoEm == nil else {
+            throw DiaApagado()
         }
 
         if let divisao, !divisao.fecha(com: value) {
@@ -1748,7 +1753,7 @@ final class CiclosViewModel: ObservableObject {
         if let comprovante {
             // A chave indisponível falha o lançamento inteiro: a tela avisa e o
             // rascunho fica para tentar de novo, sem gasto salvo sem a nota.
-            try novoGasto.gravarComprovante(comprovante)
+            try novoGasto.gravarComprovante(comprovante, crypto: crypto)
         }
 
         modelContext.insert(novoGasto)
@@ -1881,9 +1886,13 @@ final class CiclosViewModel: ObservableObject {
         let gastoLocal = dias[oldDiaIndex].gastos[oldGastoIndex]
         guard gastoLocal.deletadoEm == nil else { throw GastoApagado() }
         guard let newDiaIndex = dias.firstIndex(where: { $0.id == novoDia.id }) else {
-            throw APIError.serverError(message: "Dia de destino não encontrado", requestId: "-", statusCode: 404)
+            throw DiaApagado()
         }
-        guard dias[newDiaIndex].deletadoEm == nil else { throw GastoApagado() }
+        guard dias[newDiaIndex].deletadoEm == nil,
+              novoDia.deletadoEm == nil,
+              self.atualCiclo.deletadoEm == nil,
+              novoDia.ciclo?.deletadoEm == nil,
+              dias[newDiaIndex].ciclo?.deletadoEm == nil else { throw DiaApagado() }
 
         if case .definir(let nova) = divisao, !nova.fecha(com: value) {
             throw ErroDivisaoNaoFecha()
