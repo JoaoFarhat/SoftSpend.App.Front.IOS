@@ -14,6 +14,7 @@ struct LoginView: View {
     @State private var email: String = ""
     @State private var senha: String = ""
     @State private var showRegister: Bool = false
+    @State private var cadastroCobrindo: Bool = false
     @State private var showRedefinir: Bool = false
     /// Pedido de "Esqueci minha senha" vindo do cadastro: abre depois que ele fechar.
     @State private var redefinirAoFecharCadastro: Bool = false
@@ -85,6 +86,7 @@ struct LoginView: View {
                 Button {
                     // O `errorMessage` é um só para as duas telas: o erro do login não vai junto.
                     authService.errorMessage = nil
+                    cadastroCobrindo = true
                     showRegister = true
                 } label: {
                     Text("Não tem conta? \(Text("Criar conta").foregroundStyle(Tema.marcaTexto).fontWeight(.semibold))")
@@ -100,7 +102,10 @@ struct LoginView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Tema.fundo.ignoresSafeArea())
-        .anunciarErro(authService.errorMessage)
+        .anunciarErro(
+            cadastroCobrindo ? nil : authService.errorMessage,
+            tentativa: authService.tentativasComErro
+        )
         .onTapGesture {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
@@ -111,6 +116,7 @@ struct LoginView: View {
         .fullScreenCover(isPresented: $showRegister, onDismiss: {
             // Nem o erro do cadastro volta para o login.
             authService.errorMessage = nil
+            cadastroCobrindo = false
             if redefinirAoFecharCadastro {
                 redefinirAoFecharCadastro = false
                 showRedefinir = true

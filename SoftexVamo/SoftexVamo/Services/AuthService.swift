@@ -19,8 +19,16 @@ final class AuthService: ObservableObject {
     @Published var isAuthenticated: Bool = false
     @Published var isLoading: Bool = false
     @Published var errorMessage: String? {
-        didSet { if errorMessage == nil { emailJaCadastrado = false } }
+        didSet {
+            if errorMessage == nil {
+                emailJaCadastrado = false
+            } else {
+                tentativasComErro += 1
+            }
+        }
     }
+    @Published private(set) var tentativasComErro = 0
+
     /// O último cadastro foi recusado porque o e-mail já tem conta: a `RegisterView`
     /// mostra "Entrar com este e-mail". Volta a `false` junto com o `errorMessage`.
     @Published private(set) var emailJaCadastrado: Bool = false
