@@ -6,7 +6,7 @@ import Foundation
 /// recebe a ação, para a pessoa não confundir uma compra com outra.
 @MainActor
 struct ComprasSemViagemAcessibilidadeTests {
-    private func compra(valor: Decimal, cartao: String?) -> CompraAguardandoViagem {
+    private func novaCompra(valor: Decimal, cartao: String?) -> CompraAguardandoViagem {
         CompraAguardandoViagem(id: UUID(), userId: "u1", valor: valor,
                                estabelecimento: "Spoleto", cartao: cartao,
                                categoria: .ALIMENTACAO, recebidaEm: .now)
@@ -20,7 +20,7 @@ struct ComprasSemViagemAcessibilidadeTests {
     }
 
     @Test func rotulosComCartaoDizemCompraViagemEDia() {
-        let compra = compra(valor: Decimal(string: "43.10")!, cartao: "Nubank")
+        let compra = novaCompra(valor: Decimal(string: "43.10")!, cartao: "Nubank")
         let destino = destinoRecife()
 
         #expect(ComprasSemViagemView.rotuloDescartar(compra) == "Descartar Spoleto, R$ 43,10")
@@ -28,7 +28,7 @@ struct ComprasSemViagemAcessibilidadeTests {
     }
 
     @Test func rotulosSemCartaoFormatamMilhar() {
-        let compra = compra(valor: Decimal(string: "1234.56")!, cartao: nil)
+        let compra = novaCompra(valor: Decimal(string: "1234.56")!, cartao: nil)
         let destino = destinoRecife()
 
         #expect(ComprasSemViagemView.rotuloDescartar(compra) == "Descartar Spoleto, R$ 1.234,56")
