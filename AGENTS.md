@@ -1038,7 +1038,9 @@ libera recurso.
   sem `finish()` ("confirmando com o servidor…"); `409` ou token de outra conta
   não finaliza nem repete na sessão. Depois de compra/restauração aceita:
   `GET /api/assinatura` de novo e `SyncManager.sync(forcar: true)`. Sem
-  `isAuthenticated`, nada vai ao servidor.
+  `isAuthenticated`, nada vai ao servidor. O ViewModel guarda o `userId` dono
+  do `estado`: o corpo de uma resposta que voltou depois da troca de conta não
+  é gravado, e `comprar` relê o estado quando o guardado não é da conta logada.
 - A cena raiz (`SoftexVamoApp`) chama `iniciar()` (ouve `Transaction.updates`
   e reenvia `Transaction.unfinished`), `trocouUsuario()` na troca de conta e
   `voltouAoPrimeiroPlano()` (estado + reenvio das compras pendentes) ao

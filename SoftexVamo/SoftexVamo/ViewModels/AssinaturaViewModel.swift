@@ -87,6 +87,7 @@ final class AssinaturaViewModel: ObservableObject {
     /// Transações recusadas (outra conta) nesta sessão: não reenviadas em loop.
     private var recusadas: Set<UInt64> = []
     private var aceitas: Set<UInt64> = []
+    private var donoDoEstado: String?
     private var filaDeEnvio: Task<Void, Never>?
     private var tarefaAtualizacoes: Task<Void, Never>?
 
@@ -237,6 +238,7 @@ final class AssinaturaViewModel: ObservableObject {
     /// com alguém logado, relê o estado e reenvia as compras pendentes.
     func trocouUsuario() async {
         estado = nil
+        donoDoEstado = nil
         mensagem = nil
         recusadas = []
         guard usuarioLogado() != nil else { return }
@@ -257,10 +259,14 @@ final class AssinaturaViewModel: ObservableObject {
     /// `GET /api/assinatura`. Falha mantém o estado anterior (desconhecido
     /// fica desconhecido): quem decide no envio é o servidor.
     func carregarEstado() async {
-        guard usuarioLogado() != nil else { return }
+        guard let usuario = usuarioLogado() else { return }
         do {
-            estado = try await api.obterAssinatura()
+            let resposta = try await api.obterAssinatura()
+            guard usuarioLogado() == usuario else { return }
+            estado = resposta
+            donoDoEstado = usuario
         } catch {
+            guard usuarioLogado() == usuario else { return }
             logger.warning("carregarEstado: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -320,10 +326,17 @@ final class AssinaturaViewModel: ObservableObject {
 
         // O token da conta vem do servidor: sem ele, a compra não teria como
         // ser ligada a esta conta.
-        if estado == nil { await carregarEstado() }
-        guard let textoToken = estado?.appAccountToken,
+        let erroServidor = "Não foi possível falar com o servidor. Confira a internet e tente de novo."
+        guard let usuario = usuarioLogado() else {
+            mensagem = .falha(erroServidor)
+            return
+        }
+        if estado == nil || donoDoEstado != usuario { await carregarEstado() }
+        guard usuarioLogado() == usuario else { return }
+        guard donoDoEstado == usuario,
+              let textoToken = estado?.appAccountToken,
               let token = UUID(uuidString: textoToken) else {
-            mensagem = .falha("Não foi possível falar com o servidor. Confira a internet e tente de novo.")
+            mensagem = .falha(erroServidor)
             return
         }
 
@@ -405,11 +418,12 @@ final class AssinaturaViewModel: ObservableObject {
     /// Manda a transação a `POST /api/assinatura/transacoes` e só então chama
     /// `finish()`. Nunca finaliza sem o servidor aceitar.
     func enviar(_ transacao: TransacaoLoja) async -> ResultadoEnvioTransacao {
-        guard usuarioLogado() != nil else { return .semUsuario }
+        guard let usuario = usuarioLogado() else { return .semUsuario }
         if recusadas.contains(transacao.id) { return .outraConta }
         // Token de outra conta (compra feita por outro login neste Apple ID):
         // nem envia; o servidor responderia 409.
         if let daTransacao = transacao.appAccountToken,
+           donoDoEstado == usuario,
            let textoConta = estado?.appAccountToken,
            let daConta = UUID(uuidString: textoConta),
            daTransacao != daConta {
@@ -417,15 +431,21 @@ final class AssinaturaViewModel: ObservableObject {
             return .outraConta
         }
         do {
-            estado = try await api.enviarTransacaoAssinatura(jws: transacao.jws)
+            let resposta = try await api.enviarTransacaoAssinatura(jws: transacao.jws)
+            if usuarioLogado() == usuario {
+                estado = resposta
+                donoDoEstado = usuario
+            }
             await transacao.finalizar()
             aceitas.insert(transacao.id)
             return .aceita
         } catch APIError.serverError(_, _, let statusCode) where statusCode == 409 {
+            guard usuarioLogado() == usuario else { return .falhou }
             recusadas.insert(transacao.id)
             logger.warning("enviar: compra de outra conta (409)")
             return .outraConta
         } catch {
+            guard usuarioLogado() == usuario else { return .falhou }
             logger.warning("enviar: \(error.localizedDescription, privacy: .public)")
             return .falhou
         }
