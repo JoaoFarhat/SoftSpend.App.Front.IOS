@@ -1713,8 +1713,8 @@ final class CiclosViewModel: ObservableObject {
             }
         }
 
-        guard let gasto = gastoParaDeletar else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
+        guard let gasto = gastoParaDeletar, gasto.deletadoEm == nil else {
+            return
         }
 
         self.atualCiclo.gasto_total -= gasto.valor
@@ -1759,16 +1759,15 @@ final class CiclosViewModel: ObservableObject {
             throw APIError.serverError(message: "Ciclo atual não possui dias", requestId: "-", statusCode: 404)
         }
         guard let oldDiaIndex = dias.firstIndex(where: { $0.gastos.contains(where: { $0.id == gastoId }) }) else {
-            throw APIError.serverError(message: "Dia do gasto não encontrado", requestId: "-", statusCode: 404)
+            return
         }
         guard let oldGastoIndex = dias[oldDiaIndex].gastos.firstIndex(where: { $0.id == gastoId }) else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
+            return
         }
+        let gastoLocal = dias[oldDiaIndex].gastos[oldGastoIndex]
+        guard gastoLocal.deletadoEm == nil else { return }
         guard let newDiaIndex = dias.firstIndex(where: { $0.id == novoDia.id }) else {
             throw APIError.serverError(message: "Dia de destino não encontrado", requestId: "-", statusCode: 404)
-        }
-        guard let gastoLocal = self.atualCiclo.dias?[oldDiaIndex].gastos[oldGastoIndex] else {
-            throw APIError.serverError(message: "Gasto não encontrado", requestId: "-", statusCode: 404)
         }
 
         if case .definir(let nova) = divisao, !nova.fecha(com: value) {
