@@ -99,6 +99,22 @@ struct RedefinirSenhaTests {
         #expect(vm.codigo == "123456")
     }
 
+    @Test func redefinirComCodigoDeCincoDigitosContaCadaTentativa() async {
+        let vm = viewModel()
+        await vm.enviarCodigo()
+        vm.codigo = "12345"
+        #expect(vm.tentativasComErro == 0)
+
+        await vm.redefinir()
+        #expect(vm.erro == RedefinirSenhaViewModel.Texto.codigoFormato)
+        #expect(vm.tentativasComErro == 1)
+
+        await vm.redefinir()
+        #expect(vm.erro == RedefinirSenhaViewModel.Texto.codigoFormato)
+        #expect(vm.tentativasComErro == 2)
+        #expect(api.chamadas == [.pedir(email: "joao@empresa.com")])
+    }
+
     @Test func redefinirTrocaASenhaEEntraComAsenhaNova() async {
         let entradas = Entradas()
         let vm = viewModel(entradas: entradas)

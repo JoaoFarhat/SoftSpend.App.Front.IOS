@@ -74,7 +74,7 @@ nonisolated extension KeyedDecodingContainer {
 nonisolated extension KeyedEncodingContainer {
     /// Escreve um campo de três estados como veio: `ausente` não escreve a
     /// chave, `nulo` escreve `null`.
-    mutating func codificarCampo<Valor: Encodable>(_ campo: CampoDaResposta<Valor>, forKey chave: Key) throws {
+    mutating func codificarCampo<Valor: Encodable & Sendable & Equatable>(_ campo: CampoDaResposta<Valor>, forKey chave: Key) throws {
         switch campo {
         case .ausente:
             break

@@ -47,4 +47,38 @@ struct MensagemErroEntradaTests {
         #expect(AuthService.mensagemDeErroDeEntrada(URLError(.cancelled)) ==
             "Não foi possível entrar agora. Tente de novo.")
     }
+
+    @MainActor
+    @Test func loginRepetidoComOMesmoErroContaCadaTentativa() async {
+        let auth = AuthService.deTeste()
+        auth.entrarNoServidor = { _ in
+            throw APIError.serverError(
+                message: "E-mail ou senha incorretos.", requestId: "r", statusCode: 401)
+        }
+
+        await auth.login(email: "joao@empresa.com", senha: "errada")
+        #expect(auth.errorMessage == "E-mail ou senha incorretos.")
+        #expect(auth.tentativasComErro == 1)
+
+        await auth.login(email: "joao@empresa.com", senha: "outra errada")
+        #expect(auth.errorMessage == "E-mail ou senha incorretos.")
+        #expect(auth.tentativasComErro == 2)
+    }
+
+    @MainActor
+    @Test func cadastroRepetidoComOMesmoErroContaCadaTentativa() async {
+        let auth = AuthService.deTeste()
+        auth.registrarNoServidor = { _ in
+            throw APIError.serverError(
+                message: APIError.codigoEmailJaCadastrado, requestId: "r", statusCode: 409)
+        }
+
+        await auth.register(nome: "João", username: "joao", email: "joao@empresa.com", senha: "Senha#123")
+        #expect(auth.errorMessage == AuthService.mensagemEmailJaCadastrado)
+        #expect(auth.tentativasComErro == 1)
+
+        await auth.register(nome: "João", username: "joao", email: "joao@empresa.com", senha: "Senha#123")
+        #expect(auth.errorMessage == AuthService.mensagemEmailJaCadastrado)
+        #expect(auth.tentativasComErro == 2)
+    }
 }
