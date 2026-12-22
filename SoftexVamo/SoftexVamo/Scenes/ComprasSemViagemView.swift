@@ -277,6 +277,8 @@ struct ComprasSemViagemView: View {
             viewModel.errorManager?.show(message: Self.textoErroFilaIlegivel)
         } catch ErroRegistro.semEspaco {
             viewModel.errorManager?.show(message: "Sem espaço no iPhone; libere espaço e lance de novo.")
+        } catch let erro as DiaApagado {
+            viewModel.errorManager?.show(message: erro.localizedDescription)
         } catch {
             viewModel.errorManager?.show(error: error)
         }

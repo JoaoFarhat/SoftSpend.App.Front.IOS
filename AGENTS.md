@@ -628,12 +628,18 @@ gasto ou mexer na nota dele avisa sem gravar nada: `editGasto` lança
 `GastoApagado` ("Este gasto foi apagado. A edição não foi salva.") quando o id
 não aparece nos dias da viagem aberta ou o gasto já tem `deletadoEm`;
 `anexarComprovante` e `removerComprovante` lançam o mesmo erro quando o gasto
-não está no aparelho ou já tem `deletadoEm`. `editGasto` também lança quando
-o dia de destino tem `deletadoEm`. `LancamentoGasto.salvar` relança esse erro
-sem embrulhar em `FalhaComprovante`, e `ConfirmarGastoView` mostra a frase no
-formulário sem fechar a tela. Testes em
-`SoftSpendTests/ApagarGastoDuasVezesTests.swift`, `CiclosViewModelTests.swift`
-e `LancamentoGastoTests.swift`.
+não está no aparelho ou já tem `deletadoEm`. Dia ou viagem de destino fora da
+viagem é outro erro: `createNewGasto` lança `DiaApagado` ("Este dia não faz
+mais parte da viagem. O gasto não foi salvo.") antes de inserir o gasto ou
+cifrar a nota quando o dia não está mais nos dias do ciclo atual, quando o dia
+tem `deletadoEm` ou quando a viagem tem `deletadoEm`; `editGasto` lança o mesmo
+erro quando o dia de destino não está mais nos dias do ciclo atual ou tem
+`deletadoEm`, ou quando a viagem tem `deletadoEm`.
+`LancamentoGasto.salvar` relança esses erros sem embrulhar em
+`FalhaComprovante`, e `ConfirmarGastoView` mostra a frase no formulário sem
+fechar a tela. Testes em
+`SoftSpendTests/ApagarGastoDuasVezesTests.swift`, `CiclosViewModelTests.swift`,
+`LancamentoGastoTests.swift` e `DiaApagadoTests.swift`.
 
 **Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
@@ -1173,8 +1179,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   "Lançar em …" nem "Crie a viagem desta data para lançar". Sem viagem para
   a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
   para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
-  duplo vira no-op), tira o item da fila **antes** do `save` e grava
-  `criadoEm = recebidaEm`; se a remoção não regrava o arquivo,
+  duplo vira no-op). Dia ou viagem de destino com `deletadoEm` lança
+  `DiaApagado` antes de tirar o item da fila — a compra continua lá e a folha
+  mostra a frase. No caminho gravável, tira o item da fila **antes** do
+  `save` e grava `criadoEm = recebidaEm`; se a remoção não regrava o arquivo,
   `ErroRegistro.filaIlegivel` sai antes de gravar, e a folha mostra "Não foi
   possível ler esta compra agora. Tente de novo." — sem recarregar a lista,
   para a compra não sumir como se tivesse sido lançada. Se o `save` falha, a

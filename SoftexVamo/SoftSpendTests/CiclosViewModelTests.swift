@@ -149,7 +149,7 @@ struct CiclosViewModelTests {
         #expect(segundo.saldo == 100)
     }
 
-    @Test func editarGastoParaDiaApagadoLancaGastoApagadoSemMudarNada() async throws {
+    @Test func editarGastoParaDiaApagadoLancaDiaApagadoSemMudarNada() async throws {
         let (ciclo, primeiro, segundo) = viagemDeEdicao(gastoTotal: 25)
         let gasto = gastoSincronizado(25, em: primeiro)
         primeiro.saldo = 75
@@ -157,7 +157,7 @@ struct CiclosViewModelTests {
         try ctx.save()
         let vm = viewModelDeGasto(em: ciclo)
 
-        await #expect(throws: GastoApagado.self) {
+        await #expect(throws: DiaApagado.self) {
             try await vm.editGasto(gastoId: gasto.id, novoDia: segundo, titulo: "Jantar",
                                    value: 40, categoria: .TRANSPORTE)
         }
