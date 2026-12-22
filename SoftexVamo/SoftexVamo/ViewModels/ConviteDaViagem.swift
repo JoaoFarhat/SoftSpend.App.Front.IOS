@@ -13,6 +13,7 @@
 //  funcionam sem internet e não entram na fila de envio.
 //
 
+import Combine
 import Foundation
 
 /// Frases e regras puras do convite. `nonisolated` para os testes e para a
