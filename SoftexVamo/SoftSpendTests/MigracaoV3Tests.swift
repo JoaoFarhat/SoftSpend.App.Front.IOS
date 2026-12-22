@@ -56,9 +56,9 @@ struct MigracaoV3Tests {
     }
 
     /// Abre com o schema atual (o V3 está congelado desde o V4): o banco do V2
-    /// passa por V2 → V3 → V4, como no aparelho.
+    /// passa por V2 → V3 → V4 → V5, como no aparelho.
     private func abrirNoV3(_ url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: SoftSpendSchemaV4.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV5.self)
         let config = ModelConfiguration("migracao-v3", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,

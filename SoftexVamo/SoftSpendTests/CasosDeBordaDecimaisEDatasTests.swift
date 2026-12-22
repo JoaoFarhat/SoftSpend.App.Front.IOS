@@ -46,7 +46,7 @@ struct CasosDeBordaDecimaisEDatasTests {
     }
 
     private func abrirBanco(em url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: SoftSpendSchemaV4.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV5.self)
         let config = ModelConfiguration("borda-decimais", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,

@@ -72,8 +72,10 @@ struct MigracaoV4Tests {
         }
     }
 
+    /// Abre com o schema atual (o V4 está congelado desde o V5): o banco do V3
+    /// passa por V3 → V4 → V5, como no aparelho.
     private func abrirNoAtual(_ url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: SoftSpendSchemaV4.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV5.self)
         let config = ModelConfiguration("migracao-v4", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
@@ -143,7 +145,7 @@ struct MigracaoV4Tests {
                 == DivisaoDoGasto(pagoPor: "ana", modo: .igual, entre: ["eu", "ana"]))
     }
 
-    @Test func instalacaoNovaAbreDiretoNoV4() throws {
+    @Test func instalacaoNovaAbreDiretoNoAtual() throws {
         let pasta = try pastaTemporaria()
         defer { try? FileManager.default.removeItem(at: pasta) }
         let container = try abrirNoAtual(pasta.appendingPathComponent("softspend_v1.sqlite"))
@@ -163,9 +165,10 @@ struct MigracaoV4Tests {
         ])
     }
 
-    /// O V3 congelado é igual às classes vivas campo a campo, e o V4 só
-    /// acrescenta os dois campos da divisão. Pega cópia infiel do V3
-    /// (mandaria o banco dos aparelhos no V3 para a quarentena).
+    /// O V3 congelado é igual ao V4 campo a campo, e o V4 só acrescenta os
+    /// dois campos da divisão. Pega cópia infiel do V3 (mandaria o banco dos
+    /// aparelhos no V3 para a quarentena). O V4 contra as classes vivas está
+    /// em `MigracaoV5Tests`.
     @Test func v3CongeladoEFielAsClassesVivas() throws {
         let v3 = Dictionary(uniqueKeysWithValues:
             Schema(versionedSchema: SoftSpendSchemaV3.self).entities.map { ($0.name, campos(de: $0)) })

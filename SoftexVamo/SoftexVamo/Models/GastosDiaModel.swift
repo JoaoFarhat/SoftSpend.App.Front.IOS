@@ -77,6 +77,40 @@ nonisolated final class GastosDia {
         return !divisao.fecha(com: valor)
     }
 
+    /// Quem pagou o gasto: o texto cru de `gastos.pago_por` (`PROPRIO`,
+    /// `EMPRESA` ou `ADIANTAMENTO`). Campo do `SoftSpendSchemaV5`; `nil` =
+    /// "não informado", inclusive nos gastos antigos. Leia pelo `quemPagou`
+    /// e grave pelo `MudancaNoQuemPagou`.
+    var pagoPor: String? = nil
+
+    /// A pessoa mexeu na marca e o envio ainda não a levou. Só com ele o
+    /// `PUT` manda a chave `pago_por` (`null` quando a marca foi limpa); sem
+    /// ele a chave não vai e o servidor mantém a marca posta em outro
+    /// aparelho. Volta a `false` depois do envio que levou a marca. Campo do
+    /// `SoftSpendSchemaV5`.
+    var pagoPorMexido: Bool = false
+
+    /// A marca lida do `pagoPor`; `nil` = "não informado".
+    @Transient
+    var quemPagou: QuemPagou? {
+        QuemPagou(texto: pagoPor)
+    }
+
+    /// Só no gasto montado de uma resposta do servidor (nunca gravado): a
+    /// resposta veio **sem** a chave `pago_por`. Quem copia a resposta para
+    /// o gasto do aparelho mantém a marca que ele tem (`CampoDaResposta`).
+    @Transient
+    var pagoPorAusenteNaResposta: Bool = false
+
+    /// Copia a marca de um gasto montado da resposta do servidor: resposta
+    /// sem a chave mantém a do aparelho; `null` ou valor desconhecido tira;
+    /// valor conhecido troca. Quem chama já conferiu que não há alteração
+    /// local.
+    func receberPagoPorDoServidor(de resposta: GastosDia) {
+        guard !resposta.pagoPorAusenteNaResposta else { return }
+        pagoPor = resposta.quemPagou?.rawValue
+    }
+
     var titulo: String
     var categoria: Categoria
     var comprovanteUrl: String?
@@ -224,6 +258,8 @@ nonisolated final class GastosDia {
         self.cotacao = dto.cotacao
         self.divisaoJSON = dto.divisao.conteudo?.textoJSON
         self.divisaoAusenteNaResposta = dto.divisao.ausente
+        self.pagoPor = dto.quemPagou?.rawValue
+        self.pagoPorAusenteNaResposta = dto.pago_por.ausente
         self.syncStatus = .synced
         aplicarOpenFinanceStatus(dto.openFinanceStatus, match: dto.openFinanceMatch)
     }
@@ -290,7 +326,8 @@ nonisolated final class GastosDia {
             moeda_original: moedaOriginal,
             valor_original: valorOriginal,
             cotacao: cotacao,
-            divisao: CampoDaResposta(divisaoParaEnvio)
+            divisao: CampoDaResposta(divisaoParaEnvio),
+            pago_por: CampoDaResposta(pagoPor)
         )
     }
     

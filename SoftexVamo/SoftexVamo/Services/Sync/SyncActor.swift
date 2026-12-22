@@ -823,7 +823,9 @@ actor SyncActor: ModelActor {
                         valor_original: gasto.valorOriginal,
                         cotacao: gasto.cotacao,
                         divisao: gasto.divisaoParaEnvio,
-                        omitirDivisao: gasto.divisaoARefazer
+                        omitirDivisao: gasto.divisaoARefazer,
+                        pago_por: gasto.quemPagou,
+                        enviarPagoPor: gasto.pagoPorMexido
                     )
                     response = try await chamarAPI(para: .item(gastoUUID)) {
                         try await api.putGasto(gastoId: backendId, request: updateRequest)
@@ -839,7 +841,8 @@ actor SyncActor: ModelActor {
                         valor_original: gasto.valorOriginal,
                         cotacao: gasto.cotacao,
                         divisao: gasto.divisaoParaEnvio,
-                        omitirDivisao: gasto.divisaoARefazer
+                        omitirDivisao: gasto.divisaoARefazer,
+                        pago_por: gasto.quemPagou
                     )
                     response = try await chamarAPI(para: .item(gastoUUID)) {
                         try await api.postGasto(request: createRequest)
@@ -854,8 +857,12 @@ actor SyncActor: ModelActor {
                     if let novoId = response.backendId { atual.backendId = novoId }
                     atual.comprovanteUrl = response.comprovanteUrl
                     atual.copiarOpenFinance(de: response)
+                    let mudou = FotoGasto(atual) != foto
+                    // A marca "quem pagou" subiu como está: o próximo PUT não
+                    // manda mais a chave. Mexida durante o envio, fica ligada.
+                    if !mudou { atual.pagoPorMexido = false }
                     // Com nota pendente, o gasto espera o `syncComprovantes`.
-                    aplicar(EnvioDeComprovante.desfechoDoGasto(atual, mudou: FotoGasto(atual) != foto), em: atual, agora: agora)
+                    aplicar(EnvioDeComprovante.desfechoDoGasto(atual, mudou: mudou), em: atual, agora: agora)
                 }
             } catch {
                 guard await mesmoUsuario() else { break }
@@ -1031,7 +1038,8 @@ actor SyncActor: ModelActor {
             valor_original: gasto.valorOriginal,
             cotacao: gasto.cotacao,
             divisao: gasto.divisaoParaEnvio,
-            omitirDivisao: gasto.divisaoARefazer
+            omitirDivisao: gasto.divisaoARefazer,
+            pago_por: gasto.quemPagou
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {

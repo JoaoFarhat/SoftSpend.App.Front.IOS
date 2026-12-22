@@ -857,19 +857,20 @@ nonisolated enum SoftSpendSchemaV3: VersionedSchema {
     }
 }
 
-// MARK: - V4 (atual)
+// MARK: - V4 (congelado)
 
-/// V4 = as classes vivas. Mudança em relação ao V3 (só aditiva, stage
-/// `.lightweight`): a divisão da viagem.
+/// V4 = a divisão da viagem (18/12/2026). Mudança em relação ao V3 (só
+/// aditiva, stage `.lightweight`):
 ///
 /// - `CicloSoftex.participantesJSON: String?` — o JSON de
 ///   `ciclos.participantes` do servidor; `nil` nas viagens antigas.
 /// - `GastosDia.divisaoJSON: String?` — o JSON de `gastos.divisao`; `nil`
 ///   nos gastos antigos.
 ///
-/// A próxima mudança de modelo repete o passo: congelar o V4 em cópias
-/// aninhadas aqui, criar o V5 apontando para as classes vivas e um stage
-/// V4 → V5 (docs/migracao-banco-local-ios.md §5).
+/// **Congelado** desde o V5, como o V1, o V2 e o V3: cópias fiéis só das
+/// propriedades armazenadas dos 7 modelos como estavam no V4, nome de
+/// entidade curto (o do banco), `nonisolated`. Não mexa nelas — qualquer
+/// diferença muda o checksum e o banco dos aparelhos no V4 cai na quarentena.
 nonisolated enum SoftSpendSchemaV4: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(4, 0, 0) }
 
@@ -884,14 +885,304 @@ nonisolated enum SoftSpendSchemaV4: VersionedSchema {
             TransacaoCartao.self,
         ]
     }
+
+    @Model
+    nonisolated final class CicloSoftex {
+        @Attribute(.unique) var id: UUID
+
+        var clientId: String
+        var backendId: Int?
+        var userId: String
+        var valor_total: Decimal
+        var gasto_total: Decimal
+        var periodo: String
+        var diaria: Decimal
+        var titulo: String
+        var moeda: String = "BRL"
+        var participantesJSON: String? = nil
+
+        @Relationship(deleteRule: .cascade, inverse: \SoftSpendSchemaV4.DiaSoftex.ciclo)
+        var dias: [SoftSpendSchemaV4.DiaSoftex]?
+
+        var syncStatusRaw: String = SyncStatus.pending.rawValue
+        var syncError: String?
+        var tentativas: Int = 0
+        var proximaTentativaEm: Date?
+
+        var criadoEm: Date = Date.now
+        var atualizadoEm: Date = Date.now
+        var deletadoEm: Date?
+
+        init(
+            id: UUID = UUID(),
+            clientId: String = UUID().uuidString,
+            userId: String = "",
+            valor_total: Decimal,
+            gasto_total: Decimal,
+            periodo: String,
+            diaria: Decimal,
+            titulo: String,
+            dias: [SoftSpendSchemaV4.DiaSoftex]? = nil
+        ) {
+            self.id = id
+            self.clientId = clientId
+            self.userId = userId
+            self.valor_total = valor_total
+            self.gasto_total = gasto_total
+            self.periodo = periodo
+            self.diaria = diaria
+            self.titulo = titulo
+            self.dias = dias
+        }
+    }
+
+    @Model
+    nonisolated final class DiaSoftex {
+        @Attribute(.unique) var id: UUID
+
+        var clientId: String
+        var backendId: Int?
+        var ciclo: SoftSpendSchemaV4.CicloSoftex?
+        @Relationship(deleteRule: .cascade, inverse: \SoftSpendSchemaV4.GastosDia.dia)
+        var gastos: [SoftSpendSchemaV4.GastosDia]
+        var data: Date
+        var dataLocal: String = ""
+        var saldo: Decimal
+
+        var syncStatusRaw: String = SyncStatus.pending.rawValue
+        var syncError: String?
+        var tentativas: Int = 0
+        var proximaTentativaEm: Date?
+        var criadoEm: Date = Date.now
+        var atualizadoEm: Date = Date.now
+        var deletadoEm: Date?
+
+        init(
+            id: UUID = UUID(),
+            clientId: String = UUID().uuidString,
+            data: Date,
+            dataLocal: String,
+            saldo: Decimal,
+            gastos: [SoftSpendSchemaV4.GastosDia] = []
+        ) {
+            self.id = id
+            self.clientId = clientId
+            self.data = data
+            self.dataLocal = dataLocal
+            self.saldo = saldo
+            self.gastos = gastos
+        }
+    }
+
+    @Model
+    nonisolated final class GastosDia {
+        @Attribute(.unique) var id: UUID
+
+        var clientId: String
+        var backendId: Int?
+        var dia: SoftSpendSchemaV4.DiaSoftex?
+        var valor: Decimal
+        var moedaOriginal: String? = nil
+        var valorOriginal: Decimal? = nil
+        var cotacao: Decimal? = nil
+        var divisaoJSON: String? = nil
+        var titulo: String
+        var categoria: Categoria
+        var comprovanteUrl: String?
+        var comprovanteDataCriptografado: Data?
+        var comprovanteParaRemover: Bool = false
+        var comprovanteMime: String = "image/jpeg"
+
+        var syncStatusRaw: String = SyncStatus.pending.rawValue
+        var syncError: String?
+        var tentativas: Int = 0
+        var proximaTentativaEm: Date?
+        var criadoEm: Date = Date.now
+        var atualizadoEm: Date = Date.now
+        var deletadoEm: Date?
+
+        var openFinanceStatusRaw: String = OpenFinanceMatchStatus.pendente.rawValue
+        var openFinanceMatchBackendId: Int?
+        var openFinanceTransactionBackendId: Int?
+        var openFinanceProviderTransactionId: String?
+        var openFinanceTransactionDescription: String?
+        var openFinanceTransactionAmount: Decimal?
+        var openFinanceTransactionDate: Date?
+        var openFinanceMatchScore: Int?
+        var openFinanceMatchConfirmed: Bool = false
+
+        init(
+            id: UUID = UUID(),
+            clientId: String = UUID().uuidString,
+            valor: Decimal,
+            titulo: String,
+            categoria: Categoria,
+            dia: SoftSpendSchemaV4.DiaSoftex? = nil
+        ) {
+            self.id = id
+            self.clientId = clientId
+            self.valor = valor
+            self.titulo = titulo
+            self.categoria = categoria
+            self.dia = dia
+        }
+    }
+
+    @Model
+    nonisolated final class UserModel {
+        var id: String
+        var nome: String
+        var username: String
+        var email: String
+
+        var syncStatus: SyncStatus = SyncStatus.synced
+        var criadoEm: Date = Date.now
+        var atualizadoEm: Date = Date.now
+
+        init(id: String, nome: String, username: String, email: String) {
+            self.id = id
+            self.nome = nome
+            self.username = username
+            self.email = email
+        }
+    }
+
+    @Model
+    nonisolated final class CartaoOpenFinance {
+        @Attribute(.unique) var backendId: Int
+        var userId: String
+        var conexaoBackendId: Int
+        var accountId: String
+        var institutionName: String?
+        var name: String?
+        var marketingName: String?
+        var numberLast4: String?
+        var currencyCode: String?
+        var balance: Decimal?
+        var creditLimit: Decimal?
+        var availableCreditLimit: Decimal?
+        var minimumPayment: Decimal?
+        var balanceCloseDate: Date?
+        var balanceDueDate: Date?
+        var brand: String?
+        var level: String?
+        var status: String?
+        var atualizadoEm: Date = Date.now
+
+        @Relationship(deleteRule: .cascade, inverse: \SoftSpendSchemaV4.FaturaCartao.cartao)
+        var faturas: [SoftSpendSchemaV4.FaturaCartao]
+
+        @Relationship(deleteRule: .cascade, inverse: \SoftSpendSchemaV4.TransacaoCartao.cartao)
+        var transacoes: [SoftSpendSchemaV4.TransacaoCartao]
+
+        init(backendId: Int, userId: String, conexaoBackendId: Int, accountId: String) {
+            self.backendId = backendId
+            self.userId = userId
+            self.conexaoBackendId = conexaoBackendId
+            self.accountId = accountId
+            self.faturas = []
+            self.transacoes = []
+        }
+    }
+
+    @Model
+    nonisolated final class FaturaCartao {
+        @Attribute(.unique) var backendId: Int
+        var userId: String
+        var billId: String
+        var dueDate: Date?
+        var closingDate: Date?
+        var totalAmount: Decimal?
+        var currencyCode: String?
+        var minimumPaymentAmount: Decimal?
+        var allowsInstallments: Bool?
+        var cartao: SoftSpendSchemaV4.CartaoOpenFinance?
+        var atualizadoEm: Date = Date.now
+
+        @Relationship(deleteRule: .nullify, inverse: \SoftSpendSchemaV4.TransacaoCartao.fatura)
+        var transacoes: [SoftSpendSchemaV4.TransacaoCartao]
+
+        init(backendId: Int, userId: String, billId: String) {
+            self.backendId = backendId
+            self.userId = userId
+            self.billId = billId
+            self.transacoes = []
+        }
+    }
+
+    @Model
+    nonisolated final class TransacaoCartao {
+        @Attribute(.unique) var backendId: Int
+        var userId: String
+        var transactionId: String
+        var descricao: String?
+        var descricaoRaw: String?
+        var merchantName: String?
+        var amount: Decimal?
+        var amountInAccountCurrency: Decimal?
+        var currencyCode: String?
+        var date: Date?
+        var category: String?
+        var status: String?
+        var type: String?
+        var providerCode: String?
+        var providerId: String?
+        var cartao: SoftSpendSchemaV4.CartaoOpenFinance?
+        var fatura: SoftSpendSchemaV4.FaturaCartao?
+        var matchBackendId: Int?
+        var matchGastoBackendId: Int?
+        var matchStatusRaw: String?
+        var matchScore: Int?
+        var matchConfirmedByUser: Bool = false
+        var matchMethod: String?
+        var atualizadoEm: Date = Date.now
+
+        init(backendId: Int, userId: String, transactionId: String) {
+            self.backendId = backendId
+            self.userId = userId
+            self.transactionId = transactionId
+        }
+    }
 }
 
-/// Plano de migração do banco local: V1 → V2 → V3 → V4, todos leves (só
+// MARK: - V5 (atual)
+
+/// V5 = as classes vivas. Mudança em relação ao V4 (só aditiva, stage
+/// `.lightweight`): quem pagou o gasto (`docs/quem-pagou.md` do servidor).
+///
+/// - `GastosDia.pagoPor: String?` — `PROPRIO`, `EMPRESA` ou `ADIANTAMENTO`
+///   (`QuemPagou`); `nil` = "não informado", inclusive nos gastos antigos.
+/// - `GastosDia.pagoPorMexido: Bool = false` — a pessoa mexeu na marca e o
+///   `PUT` ainda não a levou; `false` nos gastos antigos.
+///
+/// A próxima mudança de modelo repete o passo: congelar o V5 em cópias
+/// aninhadas aqui, criar o V6 apontando para as classes vivas e um stage
+/// V5 → V6 (docs/migracao-banco-local-ios.md §5).
+nonisolated enum SoftSpendSchemaV5: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(5, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [
+            CicloSoftex.self,
+            DiaSoftex.self,
+            GastosDia.self,
+            UserModel.self,
+            CartaoOpenFinance.self,
+            FaturaCartao.self,
+            TransacaoCartao.self,
+        ]
+    }
+}
+
+/// Plano de migração do banco local: V1 → V2 → V3 → V4 → V5, todos leves (só
 /// campos novos com default ou opcionais). O preenchimento do dia do V3 roda
 /// logo depois de abrir (`BancoLocal.migrarDias`).
 nonisolated enum SoftSpendMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [SoftSpendSchemaV1.self, SoftSpendSchemaV2.self, SoftSpendSchemaV3.self, SoftSpendSchemaV4.self]
+        [
+            SoftSpendSchemaV1.self, SoftSpendSchemaV2.self, SoftSpendSchemaV3.self,
+            SoftSpendSchemaV4.self, SoftSpendSchemaV5.self,
+        ]
     }
 
     static var stages: [MigrationStage] {
@@ -899,6 +1190,7 @@ nonisolated enum SoftSpendMigrationPlan: SchemaMigrationPlan {
             .lightweight(fromVersion: SoftSpendSchemaV1.self, toVersion: SoftSpendSchemaV2.self),
             .lightweight(fromVersion: SoftSpendSchemaV2.self, toVersion: SoftSpendSchemaV3.self),
             .lightweight(fromVersion: SoftSpendSchemaV3.self, toVersion: SoftSpendSchemaV4.self),
+            .lightweight(fromVersion: SoftSpendSchemaV4.self, toVersion: SoftSpendSchemaV5.self),
         ]
     }
 }

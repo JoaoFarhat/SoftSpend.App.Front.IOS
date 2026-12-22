@@ -1408,6 +1408,10 @@ final class CiclosViewModel: ObservableObject {
             // Resposta sem a chave `divisao` (servidor que não a conhece) não
             // apaga a divisão já enviada.
             existente.receberDivisaoDoServidor(de: gasto)
+            // Idem a marca "quem pagou"; valor desconhecido já chega como
+            // "não informado" e não volta ao servidor (o `PUT` só a manda
+            // quando a pessoa mexe).
+            existente.receberPagoPorDoServidor(de: gasto)
             existente.comprovanteUrl = gasto.comprovanteUrl
             existente.openFinanceStatusRaw = gasto.openFinanceStatusRaw
             existente.openFinanceMatchBackendId = gasto.openFinanceMatchBackendId
@@ -1712,11 +1716,13 @@ final class CiclosViewModel: ObservableObject {
     /// `divisao`: quem pagou e entre quem o gasto foi dividido; `nil`
     /// (padrão): gasto só do dono. Divisão por valores que não soma `value`
     /// lança `ErroDivisaoNaoFecha` antes de gravar.
+    /// `quemPagou`: `.manter` (padrão) deixa o gasto "não informado";
+    /// `.definir` grava a marca (o `POST` só manda a chave com marca).
     func createNewGasto(
         title: String, value: Decimal, dia: DiaSoftex, categoria: Categoria,
         comprovante: Data? = nil, comprovanteMime: String = "image/jpeg",
         moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil,
-        divisao: DivisaoDoGasto? = nil
+        divisao: DivisaoDoGasto? = nil, quemPagou: MudancaNoQuemPagou = .manter
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
@@ -1744,6 +1750,7 @@ final class CiclosViewModel: ObservableObject {
         novoGasto.valorOriginal = valorOriginal
         novoGasto.cotacao = cotacao
         novoGasto.divisaoJSON = JSONLivre.texto(de: divisao)
+        quemPagou.aplicar(em: novoGasto)
 
         if let comprovante {
             // A chave indisponível falha o lançamento inteiro: a tela avisa e o
@@ -1861,9 +1868,14 @@ final class CiclosViewModel: ObservableObject {
     /// divisão "a refazer" (`GastosDia.divisaoARefazer`; o `PUT` não manda a
     /// chave). `.definir` com partes que não somam `value` lança
     /// `ErroDivisaoNaoFecha` sem mexer no banco.
+    /// `quemPagou`: `.manter` (padrão) não mexe na marca nem no
+    /// `pagoPorMexido` — o `PUT` vai sem a chave e o servidor mantém a marca
+    /// posta em outro aparelho. `.definir` (inclusive `nil`, "não informado")
+    /// liga o `pagoPorMexido` e o `PUT` leva a chave.
     func editGasto(
         gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria,
-        moeda: MoedaDoGasto = .manter, divisao: MudancaNaDivisao = .manter
+        moeda: MoedaDoGasto = .manter, divisao: MudancaNaDivisao = .manter,
+        quemPagou: MudancaNoQuemPagou = .manter
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
@@ -1900,6 +1912,7 @@ final class CiclosViewModel: ObservableObject {
         gastoLocal.categoria = categoria
         moeda.aplicar(em: gastoLocal)
         divisao.aplicar(em: gastoLocal)
+        quemPagou.aplicar(em: gastoLocal)
         gastoLocal.syncStatus = .pending
         gastoLocal.syncError = nil
 

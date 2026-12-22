@@ -38,24 +38,27 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
   `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0),
-  `SoftSpendSchemaV4` (4.0.0) e `SoftSpendMigrationPlan`
-  (`schemas = [V1, V2, V3, V4]`, stages `.lightweight` V1 → V2, V2 → V3 e
-  V3 → V4), todos `nonisolated`. O `BancoLocal` abre com o V4.
-- O V1, o V2 e o V3 estão **congelados** em 7 classes aninhadas cada (só
-  propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
-  mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
+  `SoftSpendSchemaV4` (4.0.0), `SoftSpendSchemaV5` (5.0.0) e
+  `SoftSpendMigrationPlan` (`schemas = [V1, V2, V3, V4, V5]`, stages
+  `.lightweight` V1 → V2, V2 → V3, V3 → V4 e V4 → V5), todos
+  `nonisolated`. O `BancoLocal` abre com o V5.
+- O V1, o V2, o V3 e o V4 estão **congelados** em 7 classes aninhadas cada
+  (só propriedades armazenadas, nome de entidade curto, igual ao do banco).
+  Não mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
   `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`); o V3 acrescenta
   `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem"
-  abaixo). Logo depois de abrir, `BancoLocal.migrarDias` →
+  abaixo); o V4, a divisão da viagem (`CicloSoftex.participantesJSON` e
+  `GastosDia.divisaoJSON`, texto opcional; ver "Divisão da viagem" abaixo).
+  Logo depois de abrir, `BancoLocal.migrarDias` →
   `DiaSoftex.preencherDataLocal` preenche os dias antigos (idempotente, não
   mexe em `syncStatus`).
-- O V4 aponta para as classes vivas e acrescenta a divisão da viagem:
-  `CicloSoftex.participantesJSON` e `GastosDia.divisaoJSON` (texto opcional;
-  ver "Divisão da viagem" abaixo). **Qualquer mudança em um `@Model` exige,
-  antes, congelar o V4** em cópias aninhadas e criar o V5 (seção 5 da
-  spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift`,
-  `MigracaoV3Tests.swift` e `MigracaoV4Tests.swift` (este compara o V3
-  congelado com as classes vivas).
+- O V5 aponta para as classes vivas e acrescenta quem pagou o gasto:
+  `GastosDia.pagoPor` (`String?`) e `GastosDia.pagoPorMexido` (`Bool`,
+  default `false`; ver "Quem pagou" abaixo). **Qualquer mudança em um
+  `@Model` exige, antes, congelar o V5** em cópias aninhadas e criar o V6
+  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift`,
+  `MigracaoV3Tests.swift`, `MigracaoV4Tests.swift` e `MigracaoV5Tests.swift`
+  (este compara o V4 congelado com as classes vivas).
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -804,6 +807,46 @@ e nada de `participantes` no envio.
 - Testes em `SoftSpendTests/DivisaoNasTelasTests.swift` (estado puro) e
   `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
   `editCiclo`).
+
+**Quem pagou (envio e leitura, V5; sem tela ainda)**: a marca de pagamento
+do gasto, chave `pago_por` do servidor (desde 21/12; contrato em
+`docs/quem-pagou.md` do servidor). Não confundir com o `pago_por` de dentro
+da `divisao`.
+
+- `QuemPagou` (`Models/Enums/QuemPagouEnum.swift`): `proprio`, `empresa`,
+  `adiantamento`, com o texto cru (`PROPRIO`, `EMPRESA`, `ADIANTAMENTO`) e
+  os rótulos do relatório ("Do próprio bolso", "Cartão da empresa",
+  "Adiantamento"). Sem marca = "Não informado". `QuemPagou(texto:)` devolve
+  `nil` para valor desconhecido.
+- Banco: `GastosDia.pagoPor` (texto, sempre um valor conhecido ou `nil`;
+  leia pelo `@Transient quemPagou`) e `pagoPorMexido` (a pessoa mexeu e o
+  envio ainda não levou a marca).
+- Escrita: `createNewGasto(quemPagou:)`/`editGasto(quemPagou:)` recebem
+  `MudancaNoQuemPagou`: `.manter` (padrão) não mexe em nada; `.definir(_:)`
+  grava a marca (`nil` = "não informado") e liga `pagoPorMexido`, mesmo que
+  a marca seja a mesma.
+- Fio: o `POST` manda `pago_por` só com marca. O `PUT` só manda a chave com
+  `pagoPorMexido` (`GastoUpdateRequest.enviarPagoPor`), com `null` quando a
+  marca foi limpa; sem a chave o servidor mantém a dele (a posta em outro
+  aparelho). Depois do `POST`/`PUT` aceito, `pagoPorMexido` volta a `false`
+  se a `FotoGasto` (que inclui `pagoPor` e `pagoPorMexido`) ainda bate;
+  marcar durante o envio deixa `.pending` e o próximo `PUT` leva a marca.
+- Leitura: `GastosDiaResponse.pago_por` em três estados
+  (`CampoDaResposta<String>`, `campoDeTexto`): sem a chave (ou com tipo
+  errado) mantém a marca do aparelho (`pagoPorAusenteNaResposta`,
+  `receberPagoPorDoServidor`), `null` tira, valor conhecido troca e valor
+  desconhecido vira "não informado" — e não volta ao servidor, porque o
+  `PUT` só manda a chave quando a pessoa mexe. Só entra sem alteração
+  local, como o resto.
+- "A reembolsar": `Services/ReembolsoDaViagem.swift` (`nonisolated`, só
+  conta, `Decimal`) soma o `valor` em reais (nunca o `valorOriginal`) dos
+  gastos `PROPRIO` vivos de dias vivos. Calculado no aparelho, vale offline
+  e com gasto não enviado; o `a_reembolsar` do servidor não é guardado. Sem
+  log de título, valor ou marca.
+- Testes em `SoftSpendTests/QuemPagouSyncTests.swift` (o `FakeSyncAPI`
+  guarda o `pago_por`: `definirPagoPorNoServidor` põe a marca "de outro
+  aparelho", `responderSemPagoPor` responde sem a chave),
+  `ReembolsoDaViagemTests.swift` e `MigracaoV5Tests.swift`.
 
 ### Comparar viagens e sugestão de diária
 

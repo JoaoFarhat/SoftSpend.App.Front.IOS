@@ -60,6 +60,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var cotacao: Decimal? = nil
         /// `gastos.divisao`; `nil` no gasto só do dono.
         var divisao: JSONLivre? = nil
+        /// `gastos.pago_por` (texto cru); `nil` = "não informado".
+        var pagoPor: String? = nil
     }
 
     /// Pedido de gasto recebido (POST ou PUT), na ordem das chamadas.
@@ -91,6 +93,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private var omitidosDaResposta: Set<String> = []
     private var _comoServidorAntigo = false
     private var _semDivisaoNemGrupo = false
+    private var _semPagoPor = false
     private var participantesForcados: CampoDaResposta<JSONLivre>?
 
     /// Erro devolvido quando a resposta "se perde" (ver `perderResposta`).
@@ -181,6 +184,31 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         lock.withLock { participantesForcados = campo }
     }
 
+    /// Age como um servidor que não conhece o `pago_por`: ignora a chave
+    /// recebida e responde sem ela (`CampoDaResposta.ausente`).
+    func responderSemPagoPor() {
+        lock.withLock { _semPagoPor = true }
+    }
+
+    /// Troca a marca guardada no servidor, como se outro aparelho a tivesse
+    /// posto (texto cru: dá para gravar um valor desconhecido).
+    func definirPagoPorNoServidor(gastoId: Int, _ texto: String?) {
+        lock.withLock {
+            guard let i = _gastos.firstIndex(where: { $0.id == gastoId }) else { return }
+            _gastos[i].pagoPor = texto
+        }
+    }
+
+    /// O `pago_por` que a resposta de `g` traz.
+    func campoPagoPor(de g: GastoRemoto) -> CampoDaResposta<String> {
+        lock.withLock { campoPagoPorSemLock(g) }
+    }
+
+    /// Chamar com o lock.
+    private func campoPagoPorSemLock(_ g: GastoRemoto) -> CampoDaResposta<String> {
+        _semPagoPor ? .ausente : CampoDaResposta(g.pagoPor)
+    }
+
     /// A `divisao` que a resposta de `g` traz (para os testes montarem a
     /// leitura dos dias no mesmo formato).
     func campoDivisao(de g: GastoRemoto) -> CampoDaResposta<JSONLivre> {
@@ -266,7 +294,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             id: g.id, clientId: g.clientId, dia_id: g.diaId, valor: g.valor, titulo: g.titulo,
             categoria: g.categoria, comprovante_url: g.comprovanteUrl, openFinanceStatus: nil, openFinanceMatch: nil,
             moeda_original: g.moedaOriginal, valor_original: g.valorOriginal, cotacao: g.cotacao,
-            divisao: campoDivisaoSemLock(g)
+            divisao: campoDivisaoSemLock(g), pago_por: campoPagoPorSemLock(g)
         ))
     }
 
@@ -368,7 +396,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
                 titulo: request.titulo, valor: request.valor, categoria: request.categoria, comprovanteUrl: nil,
                 moedaOriginal: request.moeda_original, valorOriginal: request.valor_original,
                 cotacao: request.cotacao,
-                divisao: request.omitirDivisao || _semDivisaoNemGrupo ? nil : request.divisao
+                divisao: request.omitirDivisao || _semDivisaoNemGrupo ? nil : request.divisao,
+                pagoPor: _semPagoPor ? nil : request.pago_por?.rawValue
             )
             _gastos.append(gasto)
             return respostaGasto(gasto)
@@ -392,6 +421,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             // Como o servidor: `null` apaga a divisão; sem a chave
             // ("divisão a refazer"), fica a que está, sem validar.
             if !request.omitirDivisao && !_semDivisaoNemGrupo { _gastos[i].divisao = request.divisao }
+            // Como o servidor: sem a chave `pago_por`, a marca fica; `null` tira.
+            if request.enviarPagoPor && !_semPagoPor { _gastos[i].pagoPor = request.pago_por?.rawValue }
             if let diaId = request.dia_id { _gastos[i].diaId = diaId }
             return respostaGasto(_gastos[i])
         }
