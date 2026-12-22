@@ -355,6 +355,59 @@ struct CiclosViewModelTests {
         #expect(chamadas == 0)
         #expect(try diasNoBanco().map(\.id) == [antigo.id])
     }
+
+    @Test func editarViagemComDeletadoEmLancaViagemApagadaSemGravar() async throws {
+        let c = viagem(backendId: 42)
+        c.syncStatus = .synced
+        c.deletadoEm = .now
+        let diaOriginal = DiaSoftex(dia: .de("2026-09-01"), saldo: 100)
+        diaOriginal.syncStatus = .synced
+        ctx.insert(diaOriginal)
+        diaOriginal.ciclo = c
+        try ctx.save()
+
+        var envios = 0
+        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false }, observarRede: false)
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+        vm.allCiclos = [c]
+        let edicao = CicloSoftex(valor_total: 900, gasto_total: 0,
+                                 periodo: "02/09 - 03/09", diaria: 450,
+                                 titulo: "Recife, PE", dias: nil)
+        let novosDias = vm.createAllDiasLoteRequest(de: .de("2026-09-02"), ate: .de("2026-09-03"))
+
+        await #expect(throws: ViagemApagada.self) {
+            try await vm.editCiclo(cicloId: 42, ciclo: edicao, dias: novosDias)
+        }
+
+        #expect(c.titulo == "Cuiabá, MT")
+        #expect(c.syncStatus == .synced)
+        #expect(diaOriginal.deletadoEm == nil)
+        #expect((c.dias ?? []).map(\.id) == [diaOriginal.id])
+        #expect(try diasNoBanco().map(\.id) == [diaOriginal.id])
+        #expect(envios == 0)
+        #expect(ViagemApagada().localizedDescription == "Esta viagem foi apagada. A edição não foi salva.")
+    }
+
+    @Test func editarViagemForaDoAparelhoLancaViagemApagada() async throws {
+        var envios = 0
+        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false }, observarRede: false)
+        vm.pedirEnvio = { envios += 1 }
+        vm.modelContext = ctx
+        vm.allCiclos = []
+        let edicao = CicloSoftex(valor_total: 900, gasto_total: 0,
+                                 periodo: "02/09 - 03/09", diaria: 450,
+                                 titulo: "Recife, PE", dias: nil)
+        let novosDias = vm.createAllDiasLoteRequest(de: .de("2026-09-02"), ate: .de("2026-09-03"))
+
+        await #expect(throws: ViagemApagada.self) {
+            try await vm.editCiclo(cicloId: 42, ciclo: edicao, dias: novosDias)
+        }
+
+        #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).isEmpty)
+        #expect(try diasNoBanco().isEmpty)
+        #expect(envios == 0)
+    }
 }
 
 

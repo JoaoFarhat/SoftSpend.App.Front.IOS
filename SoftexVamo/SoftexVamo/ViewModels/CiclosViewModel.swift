@@ -1428,11 +1428,15 @@ final class CiclosViewModel: ObservableObject {
     /// 422 e a viagem ficaria falhando).
     func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
                    participantes: [Participante]? = nil) async throws {
-        try garantirGravavel()
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
-            return
+            throw ViagemApagada()
         }
+        guard cicloLocal.deletadoEm == nil else {
+            viewModelLogger.warning("editCiclo: ciclo apagado backendId=\(cicloId, privacy: .public)")
+            throw ViagemApagada()
+        }
+        try garantirGravavel()
         if let participantes {
             let ficam = Set(participantes.map(\.id)).union([AcertoDaViagem.idDono])
             if !GrupoDaViagem.idsEmGasto(cicloLocal).isSubset(of: ficam) {
@@ -1919,6 +1923,12 @@ final class CiclosViewModel: ObservableObject {
 nonisolated struct ErroSemEspaco: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         "Sem espaço no iPhone e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet."
+    }
+}
+
+nonisolated struct ViagemApagada: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        "Esta viagem foi apagada. A edição não foi salva."
     }
 }
 
