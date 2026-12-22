@@ -525,6 +525,10 @@ final class ImportarFaturaViewModel: ObservableObject {
             etapa = .pronto
         } catch {
             guard !Task.isCancelled else { return }
+            if acesso.tratarErroDeAcesso(error) {
+                etapa = .conferindo
+                return
+            }
             etapa = .erro(mensagemDeErro(error))
         }
     }
@@ -629,16 +633,21 @@ final class ImportarFaturaViewModel: ObservableObject {
         if (error as? APIError)?.limiteDiarioIA == true {
             return "Você chegou ao limite de leituras de fatura por hoje. Amanhã volta; OFX e CSV não passam pela IA e funcionam agora."
         }
-        if case APIError.serverError(let message, _, let code) = error {
+        if case APIError.serverError(_, _, let code) = error {
             if code == 503 {
                 return "Leitura por IA indisponível no momento. Tente de novo mais tarde — OFX e CSV não passam pela IA e podem funcionar."
             }
             if code == 429 {
                 return "Muitas leituras seguidas. Espere um minuto e tente de novo."
             }
+        }
+        if ErroDeConexao.eh(error) {
+            return "Sem conexão com o servidor. Confira a internet e tente de novo."
+        }
+        if case APIError.serverError(let message, _, _) = error {
             return message
         }
-        return "Sem conexão com o servidor. Confira a internet e tente de novo."
+        return ErrorManager.texto(de: error)
     }
 
     /// Título do gasto criado: a descrição da fatura, formatada como o
