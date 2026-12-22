@@ -930,28 +930,30 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   `.semUsuario`. Se o app acordou travado, o `AuthService` nasce sem token; o
   `SoftexVamoApp` repete `checkAuthentication()` quando a cena fica `.active`
   com `isAuthenticated == false` (só lê, nunca apaga).
+- `Services/ArquivoDeLista.swift` — regras compartilhadas dos JSON pequenos
+  fora do SwiftData (fila e cartões do Apple Pay): arquivo ausente lê vazio;
+  corrompido vai para `.corrompido-<data>-<uuid>` (`QuarentenaArquivo`, nome
+  único mesmo no mesmo segundo; a poda deixa só as 5 cópias mais novas) em vez
+  de ser sobrescrito — e se o move falhar, lança para não gravar por cima;
+  arquivo que existe mas não lê (permissão, I/O) também lança, porque ler como
+  vazio deixaria a próxima gravação apagar os itens de todos. Gravação é
+  atômica e ler+regravar é serializado por `comTrava` (`NSLock`). Os logs não
+  levam valor, nome de loja ou de cartão.
 - `Services/ComprasAguardandoViagem.swift` — fila "sem viagem" em JSON
-  (`Application Support/compras-apple-pay.json`, escrita atômica, teto de 50
-  por usuário, fora do SwiftData de propósito: nenhum `@Model` novo, sem V2).
-  Ler+regravar é serializado por `NSLock`; arquivo corrompido vai para
-  `.corrompido-<data>-<uuid>` (`QuarentenaArquivo`, nome único mesmo no
-  mesmo segundo; a poda deixa só as 5 cópias mais novas) em vez de ser
-  sobrescrito — e se o move falhar, lança para não gravar por cima. Arquivo
-  que existe mas não lê (permissão, I/O) também lança: ler como vazio
-  deixaria a próxima gravação apagar os itens de todos. `adicionar`
-  **lança** quando a leitura ou a gravação falha (o `registrar` propaga e
-  a ação responde "lance no app"), enquanto `remover` só loga e deixa o
-  item.
+  (`Application Support/compras-apple-pay.json`, teto de 50 por usuário, fora
+  do SwiftData de propósito: nenhum `@Model` novo, sem V2), usando
+  `ArquivoDeLista`. `adicionar` **lança** quando a leitura ou a gravação falha
+  (o `registrar` propaga e a ação responde "lance no app"), enquanto `remover`
+  só loga e deixa o item.
 - `Services/CartoesApplePay.swift` — cartões que já chegaram pela ação, em
-  JSON (`Application Support/cartoes-apple-pay.json`, por usuário, mesmas
-  regras de arquivo da fila: fora do SwiftData, escrita atômica, `NSLock`,
-  corrompido para quarentena). O nome é o `cartao` do intent aparado; sem
-  nome vira `"Cartão sem nome"` (`nomePadrao`). `registrarChegada` cria o
-  cartão **ligado**, atualiza `vistoEm` e devolve `ligado`; **lança** em
-  falha de leitura/gravação (sem a lista não dá para saber se está ligado).
-  `definirLigado` só loga em falha. No Perfil, a seção "Cartões do Apple
-  Pay" lista os cartões com uma chave cada (`recarregarCartoes` no
-  `onAppear`); desligar não apaga gastos já lançados.
+  JSON (`Application Support/cartoes-apple-pay.json`, por usuário), usando o
+  mesmo `ArquivoDeLista`. O nome é o `cartao` do intent aparado; sem nome vira
+  `"Cartão sem nome"` (`nomePadrao`). `registrarChegada` cria o cartão
+  **ligado**, atualiza `vistoEm` e devolve `ligado`; **lança** em falha de
+  leitura/gravação (sem a lista não dá para saber se está ligado).
+  `definirLigado` só loga em falha. No Perfil, a seção "Cartões do Apple Pay"
+  lista os cartões com uma chave cada (`recarregarCartoes` no `onAppear`);
+  desligar não apaga gastos já lançados.
 - Aviso da fila no `InicioView` (`AlertaPendencia` com `textoComprasApplePay`,
   lido por `recarregarFila` no `task(id: hoje)`) e folha
   `Scenes/ComprasSemViagemView.swift`: cada item mostra estabelecimento,
