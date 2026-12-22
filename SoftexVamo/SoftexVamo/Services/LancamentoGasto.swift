@@ -46,6 +46,13 @@ enum Consentimento {
     static func gravarAvisoFatura(_ valor: Bool, em defaults: UserDefaults) {
         defaults.set(valor, forKey: chaveAvisoFatura)
     }
+
+    /// Apaga só a escolha da leitura e o aviso da fatura; as demais
+    /// preferências do aparelho ficam como estão.
+    static func apagar(em defaults: UserDefaults) {
+        defaults.removeObject(forKey: chave)
+        defaults.removeObject(forKey: chaveAvisoFatura)
+    }
 }
 
 // MARK: - Cálculo
