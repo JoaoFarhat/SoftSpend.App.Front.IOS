@@ -159,7 +159,7 @@ nonisolated private func bearer(_ token: String) -> String { "Bearer \(token)" }
 /// Corpo do `POST /auth/refresh` com o par novo de A.
 nonisolated private let jsonRefreshA2 = #"{"id":"A","nome":"A","username":"a","email":"a@x.com","access_token":"\#(accessA2)","refresh_token":"refresh-A2","expires_in":3600,"token_type":"bearer"}"#
 
-nonisolated private let jsonFeatures = #"{"open_finance":true}"#
+nonisolated private let jsonAssinatura = #"{"status":"active","tem_acesso":true,"expira_em":null,"produto":null,"app_account_token":"token-teste"}"#
 
 nonisolated private func ehSessaoTrocada(_ erro: Error) -> Bool {
     guard case APIError.sessaoTrocada = erro else { return false }
@@ -200,11 +200,11 @@ struct SessaoTrocadaRedeTests {
         }
 
         await #expect {
-            _ = try await manager(cofre: cofre, deslogar: deslogar).fetchFeatures()
+            _ = try await manager(cofre: cofre, deslogar: deslogar).obterAssinatura()
         } throws: { ehSessaoTrocada($0) }
 
         #expect(URLProtocolSessaoTrocada.pedidos(para: "/auth/refresh").isEmpty)
-        #expect(URLProtocolSessaoTrocada.pedidos(para: "/api/features").count == 1)
+        #expect(URLProtocolSessaoTrocada.pedidos(para: "/api/assinatura").count == 1)
         #expect(deslogar.chamadas == 0)
         #expect(cofre.accessToken == accessB1)
         #expect(cofre.refreshToken == "refresh-B1")
@@ -225,14 +225,14 @@ struct SessaoTrocadaRedeTests {
                 cofre.trocar(accessToken: accessA2, refreshToken: "refresh-A2")
                 return .init(401, #"{"error":"expirado","request_id":"r2"}"#)
             }
-            return .init(200, jsonFeatures)
+            return .init(200, jsonAssinatura)
         }
 
-        let features = try await manager(cofre: cofre, deslogar: deslogar).fetchFeatures()
+        let assinatura = try await manager(cofre: cofre, deslogar: deslogar).obterAssinatura()
 
-        #expect(features.openFinance)
+        #expect(assinatura.temAcesso)
         #expect(URLProtocolSessaoTrocada.pedidos(para: "/auth/refresh").isEmpty)
-        let pedidos = URLProtocolSessaoTrocada.pedidos(para: "/api/features")
+        let pedidos = URLProtocolSessaoTrocada.pedidos(para: "/api/assinatura")
         try #require(pedidos.count == 2)
         #expect(pedidos[0].value(forHTTPHeaderField: "Authorization") == bearer(accessA1))
         #expect(pedidos[1].value(forHTTPHeaderField: "Authorization") == bearer(accessA2))
@@ -257,10 +257,10 @@ struct SessaoTrocadaRedeTests {
         }
 
         await #expect {
-            _ = try await manager(cofre: cofre, deslogar: deslogar).fetchFeatures()
+            _ = try await manager(cofre: cofre, deslogar: deslogar).obterAssinatura()
         } throws: { ehSessaoTrocada($0) }
 
-        #expect(URLProtocolSessaoTrocada.pedidos(para: "/api/features").count == 2)
+        #expect(URLProtocolSessaoTrocada.pedidos(para: "/api/assinatura").count == 2)
         #expect(deslogar.chamadas == 0)
         #expect(cofre.accessToken == accessB1)
     }
@@ -281,14 +281,14 @@ struct SessaoTrocadaRedeTests {
         }
 
         await #expect {
-            _ = try await manager(cofre: cofre, deslogar: deslogar).fetchFeatures()
+            _ = try await manager(cofre: cofre, deslogar: deslogar).obterAssinatura()
         } throws: { ehSessaoTrocada($0) }
 
         #expect(cofre.accessToken == accessB1)
         #expect(cofre.refreshToken == "refresh-B1")
         #expect(cofre.gravacoes.isEmpty)
         // O pedido de A não sai de novo (nem com o token de A, nem com o de B).
-        #expect(URLProtocolSessaoTrocada.pedidos(para: "/api/features").count == 1)
+        #expect(URLProtocolSessaoTrocada.pedidos(para: "/api/assinatura").count == 1)
         #expect(deslogar.chamadas == 0)
 
         // O par de A que voltou é descartado e o refresh dele revogado no
@@ -318,7 +318,7 @@ struct SessaoTrocadaRedeTests {
         }
 
         await #expect {
-            _ = try await manager(cofre: cofre, deslogar: deslogar).fetchFeatures()
+            _ = try await manager(cofre: cofre, deslogar: deslogar).obterAssinatura()
         } throws: { ehSessaoTrocada($0) }
 
         #expect(deslogar.chamadas == 0)
@@ -335,7 +335,7 @@ struct SessaoTrocadaRedeTests {
         }
 
         await #expect {
-            _ = try await manager(cofre: cofre, deslogar: deslogar).fetchFeatures()
+            _ = try await manager(cofre: cofre, deslogar: deslogar).obterAssinatura()
         } throws: { erro in
             guard case APIError.authentication = erro else { return false }
             return true
@@ -356,13 +356,13 @@ struct SessaoTrocadaRedeTests {
             if pedido.value(forHTTPHeaderField: "Authorization") == bearer(accessA1) {
                 return .init(401, #"{"error":"expirado","request_id":"r8"}"#)
             }
-            return .init(200, jsonFeatures)
+            return .init(200, jsonAssinatura)
         }
 
-        _ = try await manager(cofre: cofre, deslogar: deslogar).fetchFeatures()
+        _ = try await manager(cofre: cofre, deslogar: deslogar).obterAssinatura()
 
         #expect(cofre.gravacoes == ["refresh:refresh-A2", "access:\(accessA2)"])
-        let pedidos = URLProtocolSessaoTrocada.pedidos(para: "/api/features")
+        let pedidos = URLProtocolSessaoTrocada.pedidos(para: "/api/assinatura")
         try #require(pedidos.count == 2)
         #expect(pedidos[1].value(forHTTPHeaderField: "Authorization") == bearer(accessA2))
         #expect(deslogar.chamadas == 0)
