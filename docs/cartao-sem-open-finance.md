@@ -1,7 +1,7 @@
 # Cartão sem Open Finance
 
 Decisão do usuário (12/11): ligar o cartão ao SoftSpend **sem pagar o piso dos agregadores** (Pluggy e parecidos).
-O código do Open Finance continua no repositório, desligado (`OPEN_FINANCE_ENABLED=false`).
+No servidor, o código do Open Finance continua no repositório, desligado (`OPEN_FINANCE_ENABLED=false`). No app iOS, a tela antiga saiu; ficam os modelos exigidos pelo banco local e os campos do gasto que a conciliação da fatura usa.
 Dois caminhos, que se completam:
 
 1. **§1 (este documento, parte 1):** registrar o gasto na hora, pelo atalho do Apple Pay.
@@ -209,7 +209,7 @@ O Open Finance desligado já tem a parte difícil da conciliação. **O que é d
 | `CreditCardBillDetailResponse`, `CreditCardTransactionResponse`, `ExpenseTransactionMatchResponse` | **Reaproveitados** nas respostas |
 | `/api/open-finance/*` | **Ficam como estão**, atrás de `OPEN_FINANCE_ENABLED`. As rotas novas ficam em `/api/faturas`, sempre registradas (§2.4) |
 | `GastoResponse.open_finance_status` / `open_finance_match` e os campos já cacheados em `GastosDia` | **Reaproveitados:** o selo do gasto já chega ao app |
-| `OpenFinanceMatchStatus` (títulos, ícones, cores), `FaturaDetalheView` | **Reaproveitados** na conferência |
+| `OpenFinanceMatchStatus` (títulos, ícones, cores) | **Reaproveitado** na conferência da importação. A `FaturaDetalheView` antiga não é reutilizada: saiu junto com a tela morta do Open Finance |
 | `FaturaCartao` / `TransacaoCartao` / `CartaoOpenFinance` (SwiftData) | **Não usados na v1** (decisão abaixo) |
 
 **Decisão: sem cache SwiftData da fatura na v1.** Os três `@Model` exigem um `cartao` do Pluggy (`conexaoBackendId` obrigatório) e um campo novo (emissor, final do cartão) obrigaria a congelar o V1 e criar o V2 (`AGENTS.md`). A importação precisa de internet de qualquer forma; o app mostra a conferência com um `struct` em memória e o histórico lido do servidor. O que importa offline já está no gasto (`open_finance_status`). Se um dia o histórico precisar funcionar offline, é uma tarefa própria, com V2.

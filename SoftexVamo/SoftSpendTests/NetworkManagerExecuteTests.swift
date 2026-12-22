@@ -174,6 +174,8 @@ nonisolated private func corpoDoPedido(_ pedido: URLRequest) -> String {
 /// Resposta do `POST /auth/refresh` com o par de tokens novos.
 nonisolated private let jsonAuthRefresh = #"{"id":"u1","nome":"Teste","username":"u1","email":"u1@x.com","access_token":"token-novo","refresh_token":"refresh-novo","expires_in":3600,"token_type":"bearer"}"#
 
+nonisolated private let jsonAssinatura = #"{"status":"active","tem_acesso":true,"expira_em":null,"produto":null,"app_account_token":"token-teste"}"#
+
 /// `.serialized` porque o `URLProtocolDeTeste` guarda estado estático —
 /// duas execuções em paralelo misturariam as respostas enfileiradas.
 @Suite(.serialized)
@@ -209,7 +211,7 @@ struct NetworkManagerExecuteTests {
         URLProtocolDeTeste.enfileirar(.init(404, #"{"error":"não encontrado","request_id":"abc"}"#))
 
         await #expect {
-            _ = try await managerDeTeste().fetchFeatures()
+            _ = try await managerDeTeste().obterAssinatura()
         } throws: { erro in
             guard let e = servidorErro(erro) else { return false }
             return e.status == 404 && e.requestId == "abc" && e.mensagem == "não encontrado"
@@ -223,7 +225,7 @@ struct NetworkManagerExecuteTests {
         URLProtocolDeTeste.enfileirar(.init(404, #"{"detail":"Not Found"}"#))
 
         await #expect {
-            _ = try await managerDeTeste().fetchFeatures()
+            _ = try await managerDeTeste().obterAssinatura()
         } throws: { erro in
             guard let e = servidorErro(erro) else { return false }
             return e.status == 404 && e.requestId == "-" && e.mensagem == "Erro no servidor"
@@ -234,7 +236,7 @@ struct NetworkManagerExecuteTests {
         URLProtocolDeTeste.enfileirar(.init(502, "<html><body>Bad Gateway</body></html>"))
 
         await #expect {
-            _ = try await managerDeTeste().fetchFeatures()
+            _ = try await managerDeTeste().obterAssinatura()
         } throws: { erro in
             guard let e = servidorErro(erro) else { return false }
             return e.status == 502 && e.requestId == "-" && e.mensagem == "Erro no servidor"
@@ -249,7 +251,7 @@ struct NetworkManagerExecuteTests {
         )
 
         await #expect {
-            _ = try await managerDeTeste().fetchFeatures()
+            _ = try await managerDeTeste().obterAssinatura()
         } throws: { erro in
             guard let e = servidorErro(erro) else { return false }
             return e.status == 422
@@ -268,20 +270,20 @@ struct NetworkManagerExecuteTests {
             if pedido.value(forHTTPHeaderField: "Authorization") == "Bearer token-velho" {
                 return .init(401, #"{"error":"expirado","request_id":"r-exp"}"#)
             }
-            return .init(200, #"{"open_finance":true}"#)
+            return .init(200, jsonAssinatura)
         }
         let cofre = CofreEmMemoria(accessToken: "token-velho", refreshToken: "refresh-velho")
         let deslogar = RegistroDeslogar()
         let manager = managerDeTeste(cofre: cofre, aoDeslogar: { deslogar.registrar() })
 
-        let features = try await manager.fetchFeatures()
+        let assinatura = try await manager.obterAssinatura()
 
-        #expect(features.openFinance)
+        #expect(assinatura.temAcesso)
 
-        let pedidosFeatures = URLProtocolDeTeste.pedidos(para: "/api/features")
-        try #require(pedidosFeatures.count == 2)
-        #expect(pedidosFeatures[0].value(forHTTPHeaderField: "Authorization") == "Bearer token-velho")
-        #expect(pedidosFeatures[1].value(forHTTPHeaderField: "Authorization") == "Bearer token-novo")
+        let pedidosAssinatura = URLProtocolDeTeste.pedidos(para: "/api/assinatura")
+        try #require(pedidosAssinatura.count == 2)
+        #expect(pedidosAssinatura[0].value(forHTTPHeaderField: "Authorization") == "Bearer token-velho")
+        #expect(pedidosAssinatura[1].value(forHTTPHeaderField: "Authorization") == "Bearer token-novo")
 
         let pedidosRefresh = URLProtocolDeTeste.pedidos(para: "/auth/refresh")
         try #require(pedidosRefresh.count == 1)
@@ -303,7 +305,7 @@ struct NetworkManagerExecuteTests {
         let manager = managerDeTeste(aoDeslogar: { deslogar.registrar() })
 
         await #expect {
-            _ = try await manager.fetchFeatures()
+            _ = try await manager.obterAssinatura()
         } throws: { erro in
             guard case APIError.authentication = erro else { return false }
             return true
@@ -346,7 +348,7 @@ struct NetworkManagerExecuteTests {
         let renovar = RegistroRenovacao()
         let manager = managerComAvisosDeExclusao(deslogar: deslogar, recusar: recusar, renovar: renovar)
 
-        await #expect(throws: APIError.self) { _ = try await manager.fetchFeatures() }
+        await #expect(throws: APIError.self) { _ = try await manager.obterAssinatura() }
 
         #expect(recusar.chamadas == 1)
         #expect(deslogar.chamadas == 0)
@@ -366,7 +368,7 @@ struct NetworkManagerExecuteTests {
         let renovar = RegistroRenovacao()
         let manager = managerComAvisosDeExclusao(deslogar: deslogar, recusar: recusar, renovar: renovar)
 
-        await #expect(throws: APIError.self) { _ = try await manager.fetchFeatures() }
+        await #expect(throws: APIError.self) { _ = try await manager.obterAssinatura() }
 
         #expect(deslogar.chamadas == 1)
         #expect(recusar.chamadas == 0)
@@ -381,13 +383,13 @@ struct NetworkManagerExecuteTests {
             if pedido.value(forHTTPHeaderField: "Authorization") == "Bearer token-velho" {
                 return .init(401, #"{"error":"expirado","request_id":"r8"}"#)
             }
-            return .init(200, #"{"open_finance":true}"#)
+            return .init(200, jsonAssinatura)
         }
         let deslogar = RegistroDeslogar(), recusar = RegistroDeslogar()
         let renovar = RegistroRenovacao()
         let manager = managerComAvisosDeExclusao(deslogar: deslogar, recusar: recusar, renovar: renovar)
 
-        _ = try await manager.fetchFeatures()
+        _ = try await manager.obterAssinatura()
 
         #expect(renovar.ids == ["u1"])
         #expect(deslogar.chamadas == 0)
@@ -423,7 +425,7 @@ struct NetworkManagerExecuteTests {
             if pedido.value(forHTTPHeaderField: "Authorization") == "Bearer token-velho" {
                 return .init(401, #"{"error":"expirado","request_id":"r9"}"#)
             }
-            return .init(200, #"{"open_finance":true}"#)
+            return .init(200, jsonAssinatura)
         }
         let instantes = RegistroInstantes()
         let sessao = sessaoDeTeste()
@@ -437,7 +439,7 @@ struct NetworkManagerExecuteTests {
             relogio: { relogio.agora }
         )
 
-        _ = try await manager.fetchFeatures()
+        _ = try await manager.obterAssinatura()
 
         #expect(instantes.itens.count == 1)
         #expect(instantes.itens.first?.0 == "u1")
@@ -461,7 +463,7 @@ struct NetworkManagerExecuteTests {
             relogio: { 1 }
         )
 
-        await #expect(throws: APIError.self) { _ = try await manager.fetchFeatures() }
+        await #expect(throws: APIError.self) { _ = try await manager.obterAssinatura() }
 
         #expect(instantes.itens.isEmpty)
     }
@@ -492,13 +494,13 @@ struct NetworkManagerExecuteTests {
         let manager = managerDeTeste(aoDeslogar: { deslogar.registrar() })
 
         await #expect {
-            _ = try await manager.fetchFeatures()
+            _ = try await manager.obterAssinatura()
         } throws: { erro in
             guard case APIError.authentication = erro else { return false }
             return true
         }
         #expect(deslogar.chamadas == 1)
-        #expect(URLProtocolDeTeste.pedidos(para: "/api/features").count == 2)
+        #expect(URLProtocolDeTeste.pedidos(para: "/api/assinatura").count == 2)
     }
 
     @Test func reenvioQueVolta500NaoDesloga() async {
@@ -516,7 +518,7 @@ struct NetworkManagerExecuteTests {
         let manager = managerDeTeste(aoDeslogar: { deslogar.registrar() })
 
         await #expect {
-            _ = try await manager.fetchFeatures()
+            _ = try await manager.obterAssinatura()
         } throws: { erro in
             guard let e = servidorErro(erro) else { return false }
             return e.status == 500
@@ -534,7 +536,7 @@ struct NetworkManagerExecuteTests {
         let manager = managerDeTeste(aoDeslogar: { deslogar.registrar() })
 
         await #expect {
-            _ = try await manager.fetchFeatures()
+            _ = try await manager.obterAssinatura()
         } throws: { erro in
             guard case APIError.serverError = erro else { return false }
             return (erro as? APIError)?.assinaturaNecessaria == true
