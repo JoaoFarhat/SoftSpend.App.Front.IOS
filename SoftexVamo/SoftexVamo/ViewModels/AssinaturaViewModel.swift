@@ -78,7 +78,7 @@ final class AssinaturaViewModel: ObservableObject {
     @Published private(set) var ocupado = false
     @Published var mensagem: MensagemAssinatura? {
         didSet {
-            if newValue != nil { tentativasComErro += 1 }
+            if mensagem != nil { tentativasComErro += 1 }
         }
     }
     @Published private(set) var tentativasComErro = 0

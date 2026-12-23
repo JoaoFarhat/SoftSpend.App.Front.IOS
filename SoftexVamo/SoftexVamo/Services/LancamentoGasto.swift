@@ -274,7 +274,7 @@ final class RascunhoGasto {
     var leuComprovante = false
     var aviso: String? {
         didSet {
-            if newValue != nil { tentativasComErro += 1 }
+            if aviso != nil { tentativasComErro += 1 }
         }
     }
     private(set) var tentativasComErro = 0
