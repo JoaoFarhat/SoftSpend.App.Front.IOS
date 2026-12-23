@@ -4,6 +4,44 @@ import UIKit
 import SwiftData
 @testable import SoftSpend
 
+private func portaoChegou(_ portao: Portao, tentativas: Int = 200) async -> Bool {
+    for _ in 0..<tentativas {
+        if await portao.jaChegou { return true }
+        do {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        } catch {
+            return false
+        }
+    }
+    return await portao.jaChegou
+}
+
+@MainActor
+private final class LeituraFalsa {
+    let portao = Portao()
+    let fim = Portao()
+    let titulo: String
+    let valor: Decimal
+    let categoria: Categoria
+
+    init(titulo: String, valor: Decimal, categoria: Categoria) {
+        self.titulo = titulo
+        self.valor = valor
+        self.categoria = categoria
+    }
+
+    func ler(
+        _ aplicar: @MainActor (_ titulo: String?, _ valor: Decimal?, _ categoria: Categoria?) -> Void
+    ) async -> String? {
+        await portao.esperar()
+        if !Task.isCancelled {
+            aplicar(titulo, valor, categoria)
+        }
+        await fim.esperar()
+        return nil
+    }
+}
+
 /// `.serialized` porque os testes de leitura mexem na chave real de
 /// consentimento (mesmo cuidado de `BloqueiosAssinaturaTests`: guarda e
 /// restaura).
@@ -126,6 +164,125 @@ struct LancamentoGastoTests {
             loja: FakeLojaAssinatura(), api: FakeAssinaturaAPI(),
             usuarioLogado: { "usuario-1" }, sincronizar: {}
         )
+    }
+
+    private func arquivoPdfTemporario() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nota-\(UUID().uuidString).pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: url)
+        return url
+    }
+
+    @Test func removerComprovanteCancelaLeituraEmAndamento() async {
+        let restaurar = permitirLeitura()
+        defer { restaurar() }
+        let leitura = LeituraFalsa(titulo: "Padaria", valor: 10, categoria: .ALIMENTACAO)
+        let rascunho = RascunhoGasto(dia: nil, lerComprovante: { _, aplicar in
+            return await leitura.ler(aplicar)
+        })
+
+        rascunho.receberImagem(imagemTeste(), ler: true)
+
+        #expect(await portaoChegou(leitura.portao))
+        #expect(rascunho.lendo)
+        rascunho.removerComprovante()
+        #expect(rascunho.lendo == false)
+
+        await leitura.portao.liberar()
+        #expect(await portaoChegou(leitura.fim))
+        await leitura.fim.liberar()
+
+        #expect(rascunho.titulo == "")
+        #expect(rascunho.valorTexto == "")
+        #expect(rascunho.lendo == false)
+    }
+
+    @Test func trocarPorPdfCancelaLeituraEmAndamento() async throws {
+        let restaurar = permitirLeitura()
+        defer { restaurar() }
+        let url = try arquivoPdfTemporario()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let leitura = LeituraFalsa(titulo: "Padaria", valor: 10, categoria: .ALIMENTACAO)
+        let rascunho = RascunhoGasto(dia: nil, lerComprovante: { _, aplicar in
+            return await leitura.ler(aplicar)
+        })
+
+        rascunho.receberImagem(imagemTeste(), ler: true)
+        #expect(await portaoChegou(leitura.portao))
+
+        rascunho.receberArquivo(url, ler: true)
+        #expect(rascunho.comprovanteEhPdf)
+        #expect(rascunho.lendo == false)
+
+        await leitura.portao.liberar()
+        #expect(await portaoChegou(leitura.fim))
+        await leitura.fim.liberar()
+
+        #expect(rascunho.titulo == "")
+        #expect(rascunho.valorTexto == "")
+        #expect(rascunho.lendo == false)
+    }
+
+    @Test func trocarFotoNaoAplicaLeituraCanceladaDaAnterior() async {
+        let restaurar = permitirLeitura()
+        defer { restaurar() }
+        let leituraA = LeituraFalsa(titulo: "Nota A", valor: 10, categoria: .ALIMENTACAO)
+        let leituraB = LeituraFalsa(titulo: "Nota B", valor: 20, categoria: .TRANSPORTE)
+        var chamadas = 0
+        let rascunho = RascunhoGasto(dia: nil, lerComprovante: { _, aplicar in
+            chamadas += 1
+            let leitura = chamadas == 1 ? leituraA : leituraB
+            return await leitura.ler(aplicar)
+        })
+
+        rascunho.receberImagem(imagemTeste(), ler: true)
+        #expect(await portaoChegou(leituraA.portao))
+        rascunho.receberImagem(imagemTeste(), ler: true)
+        #expect(await portaoChegou(leituraB.portao))
+
+        await leituraB.portao.liberar()
+        #expect(await portaoChegou(leituraB.fim))
+        await leituraB.fim.liberar()
+
+        await leituraA.portao.liberar()
+        #expect(await portaoChegou(leituraA.fim))
+        await leituraA.fim.liberar()
+
+        #expect(chamadas == 2)
+        #expect(rascunho.titulo == "Nota B")
+        #expect(rascunho.valor == 20)
+        #expect(rascunho.categoria == .TRANSPORTE)
+    }
+
+    @Test func leituraCanceladaDuranteLocalNaoAplicaResultado() async {
+        let restaurar = permitirLeitura()
+        defer { restaurar() }
+        let portao = Portao()
+        var aplicacoes = 0
+
+        let tarefa: Task<String?, Never> = Task {
+            await LeituraComprovante.ler(
+                imagemTeste(), acesso: acessoLivre(),
+                lerLocal: { _ in
+                    await portao.esperar()
+                    return GastoLocalExtraido(titulo: "Padaria", valor: 10, categoria: .ALIMENTACAO)
+                },
+                extrair: { _ in
+                    GastoExtraidoResponse(titulo: "Servidor", valor: 30, categoria: .ALIMENTACAO)
+                },
+                aplicar: { _, _, _ in
+                    aplicacoes += 1
+                }
+            )
+        }
+
+        #expect(await portaoChegou(portao))
+        tarefa.cancel()
+        await portao.liberar()
+        let aviso = await tarefa.value
+
+        #expect(aviso == nil)
+        #expect(aplicacoes == 0)
     }
 
     /// 429 `daily_ai_limit` (teto diário, limite_ia.py): aviso próprio, e a

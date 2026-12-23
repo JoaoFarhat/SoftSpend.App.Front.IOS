@@ -215,6 +215,7 @@ enum LeituraComprovante {
         guard let dadosOCR = NotaFiscal.comprimirParaOCR(imagem) else { return nil }
 
         let local = await lerLocal(imagem)
+        guard !Task.isCancelled else { return nil }
         let teveLeituraLocal = local.temAlgoUtil
         if teveLeituraLocal {
             aplicar(local.titulo, local.valor, local.categoria)
@@ -242,6 +243,11 @@ enum LeituraComprovante {
         }
     }
 }
+
+typealias LeituraDeComprovante = @MainActor (
+    _ imagem: UIImage,
+    _ aplicar: @MainActor (_ titulo: String?, _ valor: Decimal?, _ categoria: Categoria?) -> Void
+) async -> String?
 
 // MARK: - Rascunho do gasto
 
@@ -281,6 +287,7 @@ final class RascunhoGasto {
     private(set) var valorAntesDaEdicao: Decimal = 0
     private(set) var diaOriginal: DiaSoftex?
     private var tarefaLeitura: Task<Void, Never>?
+    private let lerComprovante: LeituraDeComprovante
 
     // MARK: Moeda (gasto em outra moeda)
 
@@ -393,20 +400,28 @@ final class RascunhoGasto {
     /// (a tela chama ao aparecer): o `init` pode rodar várias vezes no
     /// `State(initialValue:)` da view.
     init(dia: DiaSoftex?, moeda: String? = nil,
-         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
+             await LeituraComprovante.ler(imagem, aplicar: aplicar)
+         }) {
         self.dia = dia
         self.moeda = MoedaNaTela.codigoValido(moeda ?? dia?.ciclo?.moeda)
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.lerComprovante = lerComprovante
         divisao = GrupoDaViagem.participantes(dia?.ciclo).map { EdicaoDivisao(grupo: $0) }
     }
 
     /// Abre com a moeda, o valor original e a cotação guardados no gasto,
     /// sem buscar a cotação de novo (regra 4). Sem os três juntos, em reais.
     init(editando gasto: GastosDia, imagemComprovante: UIImage? = nil,
-         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
+             await LeituraComprovante.ler(imagem, aplicar: aplicar)
+         }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.lerComprovante = lerComprovante
         let guardado: (moeda: String, valor: Decimal, cotacao: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
            let original = gasto.valorOriginal, let cotacao = gasto.cotacao, cotacao > 0 {
@@ -465,9 +480,13 @@ final class RascunhoGasto {
     /// Os campos copiados não entram em `camposEditados`: a leitura da nota
     /// de hoje pode trocá-los, como em qualquer gasto novo.
     init(copiando gasto: GastosDia, dia: DiaSoftex?,
-         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
+             await LeituraComprovante.ler(imagem, aplicar: aplicar)
+         }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.lerComprovante = lerComprovante
         self.dia = dia
         let original: (moeda: String, valor: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
@@ -577,6 +596,7 @@ final class RascunhoGasto {
     func receberArquivo(_ url: URL, ler: Bool) {
         switch NotaFiscal.abrir(url) {
         case .pdf(let dados):
+            cancelarLeitura()
             dadosComprovante = dados
             mime = "application/pdf"
             imagem = nil
@@ -589,6 +609,7 @@ final class RascunhoGasto {
     }
 
     func removerComprovante() {
+        cancelarLeitura()
         if imagem != nil || dadosComprovante != nil {
             imagem = nil
             dadosComprovante = nil
@@ -603,8 +624,9 @@ final class RascunhoGasto {
         tarefaLeitura?.cancel()
         lendo = true
         aviso = nil
+        let lerComprovante = self.lerComprovante
         tarefaLeitura = Task { [weak self] in
-            let aviso = await LeituraComprovante.ler(foto) { titulo, valor, categoria in
+            let aviso = await lerComprovante(foto) { titulo, valor, categoria in
                 self?.aplicar(titulo: titulo, valor: valor, categoria: categoria)
             }
             guard let self, !Task.isCancelled else { return }
