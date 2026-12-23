@@ -748,14 +748,18 @@ acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
 - Diária com grupo (regra 7): o `ResumoViagem` soma em `DiaResumo.gasto` e
   `gastoHoje` só a parte de `"eu"` quando a viagem tem participantes —
   barras, estouro, `livreHoje` e previsão seguem essa conta; `AvisoDiaria`
-  e `PainelHoje` saem do mesmo resumo. A parte usa a validação do
-  `AcertoDaViagem` (sem divisão = gasto inteiro do dono; quem pagou não
-  importa). Divisão ilegível ou a refazer conta o valor inteiro, leitura
-  conservadora enquanto a pendência não é resolvida. O `gastoTotal` (total
-  pago da viagem e relatório) continua integral. Para o caminho imutável do
-  início bater com o `@Model`, `GastoObservado` carrega `divisao` e
-  `ViagemObservada` carrega `participantes`. Testes em
-  `SoftSpendTests/ResumoViagemTests.swift` e `PainelHojeTests.swift`.
+  e `PainelHoje` saem do mesmo resumo. A conta do caminho `@Model` mora na
+  `gastoNaDiariaPorDia` (`Tema/ResumoViagem.swift`), que o total das seções
+  de "Todos os gastos" usa também — estouro, "+N" e rótulo acessível batem
+  com o Início, enquanto cada linha de gasto segue com o valor inteiro. A
+  parte usa a validação do `AcertoDaViagem` (sem divisão = gasto inteiro do
+  dono; quem pagou não importa). Divisão ilegível ou a refazer conta o valor
+  inteiro, leitura conservadora enquanto a pendência não é resolvida. O
+  `gastoTotal` (total pago da viagem e relatório) continua integral. Para o
+  caminho imutável do início bater com o `@Model`, `GastoObservado` carrega
+  `divisao` e `ViagemObservada` carrega `participantes`. Testes em
+  `SoftSpendTests/ResumoViagemTests.swift`, `PainelHojeTests.swift` e
+  `TodosGastosGrupoTests.swift`.
 - Testes em `SoftSpendTests/DivisaoSyncTests.swift` e
   `MigracaoV4Tests.swift`; o `FakeSyncAPI` guarda os dois campos (`PUT` da
   viagem sem a chave mantém o grupo; `PUT` do gasto com `null` apaga e sem
