@@ -568,6 +568,18 @@ actor SyncActor: ModelActor {
         }
     }
 
+    /// A viagem devolvida pelo `POST` não é a que foi enviada (título, total,
+    /// diária, período ou moeda)? Acontece quando o servidor já tinha o
+    /// `client_id` de um envio anterior, cuja resposta se perdeu, e a viagem
+    /// foi editada no aparelho antes do reenvio. Sem log dos campos.
+    nonisolated static func respostaDiferenteDoEnviado(_ resposta: CicloSoftex, _ enviado: CicloCreateRequest) -> Bool {
+        resposta.titulo != enviado.titulo
+            || resposta.valor_total != enviado.valor_total
+            || resposta.diaria != enviado.diaria
+            || resposta.periodo != enviado.periodo
+            || resposta.moeda != enviado.moeda
+    }
+
     private func syncCiclos(agora: Date, userId: String, forcar: Bool = false) async {
         guard !deveParar else { return }
         let contexto = contextoNovo()
@@ -606,6 +618,11 @@ actor SyncActor: ModelActor {
                     try await api.postCiclo(request: createRequest)
                 }
                 guard await mesmoUsuario() else { break }
+                // Deduplicado pelo `client_id`: um POST anterior chegou ao
+                // servidor (resposta perdida) e a viagem foi editada depois. A
+                // resposta traz a versão antiga; o `PUT` da passada seguinte
+                // manda a nova.
+                let servidorTemOutraVersao = Self.respostaDiferenteDoEnviado(response, createRequest)
                 gravarCiclo(cicloUUID, etapa: "syncCiclos") { atual, _ in
                     atual.backendId = response.backendId
                     // O `gasto_total` local fica: a viagem acabou de nascer no
@@ -613,7 +630,8 @@ actor SyncActor: ModelActor {
                     // só sobem com este `backendId`). Copiar o 0 da resposta
                     // apagava do total os gastos feitos sem internet, e o
                     // descarte de um 404 nos dias depois o deixava negativo.
-                    let desfecho: Desfecho = FotoCiclo(atual) == foto ? .sucesso : .mudouDuranteEnvio
+                    let desfecho: Desfecho = FotoCiclo(atual) == foto && !servidorTemOutraVersao
+                        ? .sucesso : .mudouDuranteEnvio
                     aplicar(desfecho, em: atual, agora: agora)
                 }
                 logger.info("syncCiclos: POST ok, backendId=\(response.backendId.map(String.init) ?? "nil", privacy: .public)")
