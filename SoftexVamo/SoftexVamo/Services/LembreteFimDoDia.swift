@@ -9,7 +9,7 @@ import Foundation
 nonisolated enum LembreteFimDoDia {
     nonisolated struct LembretePlanejado: Equatable {
         let id: String
-        /// Ano, mês, dia, hora e minuto no calendário usado no cálculo.
+        /// Componentes da hora no calendário usado no cálculo (`era` só fora do gregoriano).
         let quando: DateComponents
         let titulo: String
         let corpo: String
@@ -41,6 +41,8 @@ nonisolated enum LembreteFimDoDia {
         let titulo = "Você não lançou nada hoje em \(cidade)"
         let corpo = "Lance agora para a diária e o relatório ficarem certos."
         var lembretes: [LembretePlanejado] = []
+        var gregoriano = Calendar(identifier: .gregorian)
+        gregoriano.timeZone = calendario.timeZone
 
         for dia in resumo.dias.filter({ $0.data >= hoje }).prefix(maxDias) {
             if dia.ehHoje && passouDaHora(agora, hora: hora, calendario: calendario) {
@@ -50,9 +52,19 @@ nonisolated enum LembreteFimDoDia {
                 continue
             }
 
-            var quando = DateComponents(year: dia.data.ano, month: dia.data.mes, day: dia.data.dia)
-            quando.hour = hora
-            quando.minute = 0
+            guard let instante = gregoriano.date(from: DateComponents(
+                year: dia.data.ano, month: dia.data.mes, day: dia.data.dia,
+                hour: hora, minute: 0
+            )) else { continue }
+            let extraidos = calendario.dateComponents(
+                [.era, .year, .month, .day, .hour, .minute],
+                from: instante
+            )
+            let quando = DateComponents(
+                era: calendario.identifier == .gregorian ? nil : extraidos.era,
+                year: extraidos.year, month: extraidos.month, day: extraidos.day,
+                hour: extraidos.hour, minute: extraidos.minute
+            )
             lembretes.append(LembretePlanejado(
                 id: "lembrete-\(ciclo.id.uuidString)-\(dia.data.texto)",
                 quando: quando,
@@ -65,20 +77,10 @@ nonisolated enum LembreteFimDoDia {
 
     /// `true` quando `agora` já passou das `hora`:00 do próprio dia.
     private static func passouDaHora(_ agora: Date, hora: Int, calendario: Calendar) -> Bool {
-        var componentes = calendario.dateComponents([.year, .month, .day], from: agora)
+        var componentes = calendario.dateComponents([.era, .year, .month, .day], from: agora)
         componentes.hour = hora
         componentes.minute = 0
         guard let limite = calendario.date(from: componentes) else { return false }
         return agora > limite
-    }
-
-    /// `"yyyy-MM-dd"` no calendário gregoriano, no fuso do calendário do
-    /// cálculo — a parte da data do identificador não muda com o calendário
-    /// do aparelho.
-    private static func dataGregoriana(de data: Date, calendario: Calendar) -> String {
-        var gregoriano = Calendar(identifier: .gregorian)
-        gregoriano.timeZone = calendario.timeZone
-        let c = gregoriano.dateComponents([.year, .month, .day], from: data)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 }

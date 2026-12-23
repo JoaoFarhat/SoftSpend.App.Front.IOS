@@ -82,6 +82,7 @@ struct LembreteFimDoDiaTests {
                                 id(c, "2026-07-23"), id(c, "2026-07-24")])
         #expect(r.map { $0.quando.day } == [21, 22, 23, 24])
         #expect(r.allSatisfy { $0.quando.year == 2026 && $0.quando.month == 7 })
+        #expect(r.allSatisfy { $0.quando.era == nil })
         #expect(r.allSatisfy { $0.quando.hour == 20 && $0.quando.minute == 0 })
         #expect(r.allSatisfy { $0.titulo == "Você não lançou nada hoje em Cuiabá" })
         #expect(r.allSatisfy { $0.corpo == "Lance agora para a diária e o relatório ficarem certos." })
@@ -96,6 +97,34 @@ struct LembreteFimDoDiaTests {
 
         #expect(r.map(\.id) == [id(c, "2026-07-22"), id(c, "2026-07-23"),
                                 id(c, "2026-07-24")])
+    }
+
+    @Test(arguments: [Calendar.Identifier.buddhist, .japanese])
+    func calendarioDoAparelhoDaHoraCerta(_ identificador: Calendar.Identifier) throws {
+        var aparelho = Calendar(identifier: identificador)
+        aparelho.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        let c = viagem(de: 21, ate: 24)
+
+        let r = LembreteFimDoDia.planejar(ciclos: [c], userId: userId,
+                                          agora: d(21, hora: 10), calendario: aparelho)
+
+        var convertidos: [Date] = []
+        for lembrete in r {
+            let data = try #require(aparelho.date(from: lembrete.quando))
+            convertidos.append(data)
+        }
+        #expect(r.count == 4)
+        #expect(convertidos == (21...24).map { d($0, hora: 20) })
+        #expect(r.map { String($0.id.suffix(10)) } == ["2026-07-21", "2026-07-22",
+                                                        "2026-07-23", "2026-07-24"])
+        #expect(r.allSatisfy { $0.quando.era != nil })
+        #expect(r.allSatisfy { $0.quando.calendar == nil && $0.quando.timeZone == nil })
+
+        let depois = LembreteFimDoDia.planejar(ciclos: [c], userId: userId,
+                                               agora: d(21, hora: 20, minuto: 1),
+                                               calendario: aparelho)
+        #expect(depois.map { String($0.id.suffix(10)) } == ["2026-07-22", "2026-07-23",
+                                                             "2026-07-24"])
     }
 
     /// Um gasto vivo num dia futuro tira só aquele dia.
