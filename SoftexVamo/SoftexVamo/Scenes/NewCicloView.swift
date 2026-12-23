@@ -593,13 +593,8 @@ struct NewCicloView: View {
         let participantes = grupo?.paraSalvar
         Task {
             if let ciclo {
-                guard let cicloId = ciclo.backendId else {
-                    // `editCiclo` localiza o ciclo pelo id do backend; antes dele, não edita
-                    // (a tela antiga criava uma viagem nova por engano).
-                    salvando = false
-                    erroSalvar = "A viagem ainda está sincronizando. Tente editar daqui a pouco."
-                    return
-                }
+                // Viagem que ainda não subiu (sem `backendId`) também edita: o
+                // `editCiclo` a acha pelo id local e o envio sobe a versão nova.
                 guard (ciclo.dias ?? []).contains(where: { $0.deletadoEm == nil }) else {
                     // Sem os dias locais, `editCiclo` recriaria todos os dias com clientIds novos:
                     // a viagem ficaria com dias duplicados ou em datas erradas.
@@ -617,7 +612,7 @@ struct NewCicloView: View {
                                              diaria: ValoresViagem.diaria(total: total, dias: novosDias.count),
                                              titulo: titulo, dias: nil)
                 do {
-                    try await cicloViewModel.editCiclo(cicloId: cicloId, ciclo: cicloEditado, dias: novosDias,
+                    try await cicloViewModel.editCiclo(id: ciclo.id, ciclo: cicloEditado, dias: novosDias,
                                                        moeda: moeda, participantes: participantes)
                 } catch {
                     salvando = false

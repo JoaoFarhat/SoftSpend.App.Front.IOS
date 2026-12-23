@@ -1698,14 +1698,31 @@ final class CiclosViewModel: ObservableObject {
     /// vazia). Quem ainda está em algum gasto vivo não pode sair: lança
     /// `ErroGrupoComGasto` antes de mexer no banco (o servidor recusaria com
     /// 422 e a viagem ficaria falhando).
+    ///
+    /// Forma antiga, pelo id do servidor: acha a viagem e segue pelo id local
+    /// (`editCiclo(id:)`).
     func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
                    participantes: [Participante]? = nil) async throws {
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
             throw ViagemApagada()
         }
+        try await editCiclo(id: cicloLocal.id, ciclo: ciclo, dias: dias, moeda: moeda, participantes: participantes)
+    }
+
+    /// Edita a viagem pelo id local (`UUID`): vale também para a viagem que
+    /// ainda não subiu (sem `backendId`, criada sem internet ou parada em
+    /// "Assinatura necessária"). Ela fica `.pending` e o `syncCiclos` a sobe
+    /// num `POST` só, já com os campos novos; os dias tirados que nunca
+    /// subiram saem sem pedido (T7) e os novos sobem no lote.
+    func editCiclo(id: UUID, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
+                   participantes: [Participante]? = nil) async throws {
+        guard let cicloLocal = self.allCiclos.first(where: { $0.id == id }) else {
+            viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos id=\(id, privacy: .public)")
+            throw ViagemApagada()
+        }
         guard cicloLocal.deletadoEm == nil else {
-            viewModelLogger.warning("editCiclo: ciclo apagado backendId=\(cicloId, privacy: .public)")
+            viewModelLogger.warning("editCiclo: ciclo apagado id=\(id, privacy: .public)")
             throw ViagemApagada()
         }
         // Viagem compartilhada: só o dono edita a viagem (e cria ou apaga dia).
@@ -1718,7 +1735,8 @@ final class CiclosViewModel: ObservableObject {
             }
         }
 
-        viewModelLogger.info("editCiclo: atualizando cicloLocal backendId=\(cicloId, privacy: .public) titulo=\(ciclo.titulo, privacy: .private)")
+        // Sem título nem valor no log.
+        viewModelLogger.info("editCiclo: atualizando cicloLocal id=\(id, privacy: .public) backendId=\(cicloLocal.backendId.map(String.init) ?? "nil", privacy: .public)")
         cicloLocal.titulo = LimiteTexto.titulo(ciclo.titulo)
         cicloLocal.valor_total = ciclo.valor_total
         cicloLocal.diaria = ciclo.diaria
@@ -1767,11 +1785,11 @@ final class CiclosViewModel: ObservableObject {
             }
         }
 
-        if let index = self.allCiclos.firstIndex(where: { $0.backendId == cicloId }) {
+        if let index = self.allCiclos.firstIndex(where: { $0.id == id }) {
             self.allCiclos[index] = cicloLocal
         }
 
-        if self.atualCiclo.backendId == cicloId {
+        if self.atualCiclo.id == id {
             self.atualCiclo = cicloLocal
         }
 
