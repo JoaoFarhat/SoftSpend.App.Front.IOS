@@ -272,7 +272,12 @@ final class RascunhoGasto {
     var lendo = false
     /// Algum resultado da leitura já preencheu os campos.
     var leuComprovante = false
-    var aviso: String?
+    var aviso: String? {
+        didSet {
+            if newValue != nil { tentativasComErro += 1 }
+        }
+    }
+    private(set) var tentativasComErro = 0
     var salvando = false
 
     private(set) var camposEditados: Set<Campo> = []

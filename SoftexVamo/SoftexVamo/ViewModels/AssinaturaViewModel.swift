@@ -76,7 +76,12 @@ final class AssinaturaViewModel: ObservableObject {
     @Published private(set) var erroAoCarregarPlanos: String?
     /// Compra ou restauração em andamento (desliga os botões).
     @Published private(set) var ocupado = false
-    @Published var mensagem: MensagemAssinatura?
+    @Published var mensagem: MensagemAssinatura? {
+        didSet {
+            if newValue != nil { tentativasComErro += 1 }
+        }
+    }
+    @Published private(set) var tentativasComErro = 0
 
     private let loja: LojaAssinaturaProtocolo
     private let api: AssinaturaAPI

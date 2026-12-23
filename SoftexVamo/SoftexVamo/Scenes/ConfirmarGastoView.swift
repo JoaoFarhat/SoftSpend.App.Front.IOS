@@ -191,6 +191,7 @@ struct ConfirmarGastoView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Tema.fundo.ignoresSafeArea())
+        .anunciarErro(rascunho.aviso, tentativa: rascunho.tentativasComErro)
         // Gasto novo em outra moeda: pede a sugestão da cotação. Na edição a
         // cotação guardada já está fixada e nada é buscado (regra 4).
         .task { rascunho.prepararCotacao() }
