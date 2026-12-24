@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import SwiftData
+import SwiftUI
 @testable import SoftSpend
 
 /// Modelo da tela "Comparar viagens": porcentagens, cópia local incompleta,
@@ -106,6 +107,20 @@ struct ComparacaoViagensTelaTests {
         #expect(ModeloComparacaoViagens.indiceDaBarra(x: 299, largura: 300, quantidade: 1) == 0)
         #expect(ModeloComparacaoViagens.indiceDaBarra(x: 300, largura: 300, quantidade: 3) == nil)
         #expect(ModeloComparacaoViagens.indiceDaBarra(x: -1, largura: 300, quantidade: 3) == nil)
+    }
+
+    @Test func linhaEmpilhaNosTamanhosDeAcessibilidade() {
+        let comuns: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
+        let acessibilidade: [DynamicTypeSize] = [
+            .accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5
+        ]
+
+        for tamanho in acessibilidade {
+            #expect(ModeloComparacaoViagens.empilharLinha(tamanho))
+        }
+        for tamanho in comuns {
+            #expect(!ModeloComparacaoViagens.empilharLinha(tamanho))
+        }
     }
 
     @Test func viagemComGastosFaltandoFicaForaComAviso() {
