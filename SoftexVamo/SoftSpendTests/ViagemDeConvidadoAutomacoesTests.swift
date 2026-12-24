@@ -132,6 +132,49 @@ struct ViagemDeConvidadoAutomacoesTests {
         #expect(lidos == autores)
     }
 
+    // MARK: Leitura do servidor
+
+    /// Caminho real da lista: a resposta montada ainda não tem conta no
+    /// `userId` local (o servidor nem manda esse campo); quem grava é o upsert do
+    /// `CiclosViewModel`. A viagem em que Bia é convidada precisa ficar com o
+    /// id da Bia — não com o da Ana — porque painel, lembrete, aviso, Apple
+    /// Pay, comparação e sugestão leem por `CiclosLocais.vivosOuErro(userId:)`.
+    @Test func leituraDoServidorGravaConvidadaComUserIdDaContaEAutomacoesAEncontram() async throws {
+        let membros = JSONLivre.lista([
+            membro(dono, "ana", .dono),
+            membro(userId, "bia", .convidado),
+        ])
+        let resposta = CicloSoftex(from: CicloResponse(
+            id: 77, clientId: "servidor-77", valor_total: 540, gasto_total: 0,
+            periodo: "10/07 - 12/07", diaria: 180, titulo: "Lisboa", dias: nil,
+            moeda: "BRL", participantes: .ausente,
+            papel: PapelNaViagem.convidado.rawValue, membros: .valor(membros)
+        ))
+        #expect(resposta.userId == "")
+
+        let api = FakeListasAPI(paginas: [[resposta]], diasPorCiclo: [77: []])
+        let vm = CiclosViewModel(api: api, estaConectado: { true }, semEspaco: { false }, observarRede: false)
+        let usuario = UserModel(id: userId, nome: "Bia", username: "bia", email: "bia@teste.com")
+        vm.lerUsuario = { usuario }
+        vm.modelContext = ctx
+        vm.pedirEnvio = {}
+        vm.replanejarLembretes = { _, _ in }
+
+        vm.fetchCiclosResumo()
+        await vm.loadCiclosTask?.value
+        await vm.loadMoreDiasTask?.value
+
+        let gravada = try #require(try ctx.fetch(FetchDescriptor<CicloSoftex>())
+            .first { $0.backendId == 77 })
+        #expect(gravada.userId == userId)
+        #expect(gravada.userId != dono)
+        #expect(gravada.papelNaViagem == .convidado)
+        #expect(gravada.membros?.map(\.id) == [dono, userId])
+
+        let lidasPelaConta = try CiclosLocais.vivosOuErro(userId: userId, em: ctx)
+        #expect(lidasPelaConta.map(\.id).contains(gravada.id))
+    }
+
     // MARK: Painel "quanto posso gastar hoje"
 
     /// Separados, os gastos não contam a história inteira; somados, os
