@@ -10,9 +10,9 @@
 //  `ParticipantesDaViagemViewModel`.
 //
 //  Viagem só do dono (sem convidados, ou `membros` ainda não carregado)
-//  não ganha item novo no menu nem selo no cartão. Se a tela "Quem está na
-//  viagem" já está aberta quando o último convidado sai, o dono fica na
-//  lista com a explicação "Só você está nesta viagem.".
+//  não ganha item novo no menu nem selo no cartão. A explicação "Só você
+//  está nesta viagem." só aparece na sessão da tela em que o dono removeu
+//  o último convidado.
 //
 
 import Foundation
@@ -114,14 +114,14 @@ nonisolated enum MembrosNaTela {
     }
 
     /// A lista da tela "Quem está na viagem". Com convidado, é a mesma de
-    /// `linhas` e não tem aviso. Quando o último convidado sai, o dono fica
-    /// na lista e o aviso explica que só ele restou — a tela já aberta não
-    /// fica vazia nem mostra o dono sem explicação.
+    /// `linhas` e não tem aviso. `ficouSozinho` é só da sessão da tela em que
+    /// o dono removeu o último convidado: sem ele, `[dono]` é uma viagem
+    /// própria como outra qualquer e não ganha explicação.
     static func lista(membros: [MembroDaViagem]?, papelDeQuemVe: PapelNaViagem,
-                      userIdLogado: String?) -> Lista {
+                      userIdLogado: String?, ficouSozinho: Bool = false) -> Lista {
         let normais = linhas(membros: membros, papelDeQuemVe: papelDeQuemVe, userIdLogado: userIdLogado)
         guard normais.isEmpty else { return Lista(linhas: normais, aviso: nil) }
-        guard papelDeQuemVe == .dono, let membros, membros.count == 1,
+        guard ficouSozinho, papelDeQuemVe == .dono, let membros, membros.count == 1,
               let dono = membros.first, dono.papelNaViagem == .dono else {
             return Lista(linhas: [], aviso: nil)
         }

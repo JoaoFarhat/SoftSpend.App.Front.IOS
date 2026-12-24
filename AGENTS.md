@@ -987,11 +987,11 @@ folha de planos do `MainView` precisa abrir por cima.
 
 **Participantes, sair e "lançado por" (telas)**. Regras e frases puras em
 `Services/MembrosNaTela.swift`; rede em
-`ViewModels/ParticipantesDaViagemViewModel.swift`. Tudo sai dos `membros`
-que já vêm na viagem (nenhuma consulta extra). Viagem "compartilhada" =
-`membros` com pelo menos um convidado (`MembrosNaTela.compartilhada`); a
-viagem só do dono (ou com `membros` não carregado) não ganha nenhuma linha
-nem item de menu.
+`ViewModels/ParticipantesDaViagemViewModel.swift`. A lista sai dos `membros`
+que já vêm na viagem; só o "Remover" relê a viagem depois do `DELETE`.
+Viagem "compartilhada" = `membros` com pelo menos um convidado
+(`MembrosNaTela.compartilhada`); a viagem só do dono (ou com `membros` não
+carregado) não ganha nenhuma linha nem item de menu.
 
 - "Quem está na viagem" (`Scenes/QuemEstaNaViagemView.swift`, rota
   `.quemEstaNaViagem(UUID)`, item do menu "Ações da viagem" só com
@@ -1018,10 +1018,13 @@ nem item de menu.
   "Não foi possível concluir agora. Tente de novo." sem chamar a rede e sem
   tirar a viagem do aparelho. 404 da API vale como feito (a pessoa já
   não estava). Remover tira a conta do `membrosJSON` guardado
-  (`CicloSoftex.tirarMembro`, sem mexer no `syncStatus`); sair tira a
-  viagem do aparelho (`CiclosViewModel.saiuDaViagem`: lista, viagem aberta,
-  widget e lembretes pelo `salvarLocal`), sem o aviso "Você não participa
-  mais".
+  (`CicloSoftex.tirarMembro`, sem mexer no `syncStatus`) e depois relê a
+  viagem pelo `GET /ciclos/{id}` (`ViagemCompartilhadaAPI.fetchCicloById`,
+  aplicada por `CiclosViewModel.receberViagemRelida`): falha dessa
+  releitura não vira erro na tela — só a falha do próprio `DELETE` mostra
+  erro. Sair tira a viagem do aparelho (`CiclosViewModel.saiuDaViagem`:
+  lista, viagem aberta, widget e lembretes pelo `salvarLocal`), sem o aviso
+  "Você não participa mais".
 - Sair com alteração da viagem ainda não enviada: o envio é tentado antes
   (`alteracoesAntesDeSair`, sync forçado com teto `tetoSyncAntesDeSair`, 20
   s; injetável em `sincronizarAntesDeSair`); se ainda sobrar, o

@@ -1175,11 +1175,24 @@ final class CiclosViewModel: ObservableObject {
         viewModelLogger.info("Viagem compartilhada removida do aparelho: a conta saiu")
     }
 
-    /// O servidor aceitou o "Remover" do dono: a conta sai da lista de
-    /// membros guardada (a próxima leitura traz a do servidor por cima).
+    /// O servidor aceitou o "Remover" do dono: a conta já sai da lista de
+    /// membros guardada; a releitura logo depois traz a do servidor por cima.
     func membroRemovido(cicloId: UUID, userId: String) {
         guard let ciclo = cicloNoBanco(id: cicloId) else { return }
         ciclo.tirarMembro(id: userId)
+        salvarLocal()
+    }
+
+    /// A viagem relida depois do "Remover". Papel e membros são só do
+    /// servidor e entram mesmo com alteração local; o resto da viagem segue
+    /// as leituras de sempre, para uma resposta em voo não atropelar edição.
+    func receberViagemRelida(_ lida: CicloSoftex, cicloId: UUID) {
+        guard let backendId = lida.backendId,
+              let ciclo = cicloNoBanco(id: cicloId), ciclo.backendId == backendId else { return }
+        let papelAntes = ciclo.papel
+        let membrosAntes = ciclo.membrosJSON
+        ciclo.receberCompartilhamentoDoServidor(de: lida)
+        guard ciclo.papel != papelAntes || ciclo.membrosJSON != membrosAntes else { return }
         salvarLocal()
     }
 

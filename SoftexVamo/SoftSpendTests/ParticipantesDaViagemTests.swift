@@ -57,6 +57,15 @@ struct ParticipantesDaViagemTests {
         return ciclo
     }
 
+    /// A viagem como o `GET /ciclos/{id}` devolve depois do "Remover".
+    nonisolated static func viagemRelida(_ id: Int = 7, membros: JSONLivre) -> CicloSoftex {
+        CicloSoftex(from: CicloResponse(
+            id: id, clientId: "client-\(id)", valor_total: 300, gasto_total: 0,
+            periodo: "01/07 - 03/07", diaria: 100, titulo: "Lisboa", dias: nil,
+            moeda: "BRL", participantes: .ausente, papel: "dono", membros: .valor(membros)
+        ))
+    }
+
     func ciclosVM(conta: String, avisos: CaixaDeAvisosEmMemoria = CaixaDeAvisosEmMemoria()) -> CiclosViewModel {
         let vm = CiclosViewModel(api: FakeListasAPI(paginas: []), estaConectado: { true },
                                  semEspaco: { false }, observarRede: false)
@@ -161,16 +170,22 @@ struct ParticipantesDaViagemTests {
         let vm = ciclosVM(conta: Self.dona)
         vm.allCiclos = [ciclo]
         let api = FakeConviteAPI()
+        let depois = JSONLivre.lista([
+            Self.membro(Self.dona, "ana", "dono", nil),
+            Self.membro(Self.caio, "caio", "convidado", "2026-12-20T09:00:00+00:00"),
+        ])
+        api.responderViagem { Self.viagemRelida(membros: depois) }
         let modelo = participantes(api)
 
         let removeu = await modelo.remover(membroId: Self.bia, de: ciclo, ciclos: vm)
 
         #expect(removeu)
-        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia)])
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia), .viagem(cicloId: 7)])
         #expect(modelo.erro == nil)
-        #expect(ciclo.membros?.map(\.id) == [Self.caio, Self.dona])
+        #expect(ciclo.membros?.map(\.id) == [Self.dona, Self.caio])
         // A viagem continua do dono, sem nada a enviar.
         #expect(ciclo.syncStatus == .synced)
+        #expect(!modelo.ficouSozinho)
         #expect(try ctx.fetch(FetchDescriptor<CicloSoftex>()).count == 1)
     }
 
@@ -212,6 +227,129 @@ struct ParticipantesDaViagemTests {
         #expect(ciclo.membros?.count == 3)
     }
 
+    /// 404 do `DELETE`: Ana já tinha saído em outro aparelho. Vale como
+    /// remoção feita, a viagem é relida e Ana sai da lista sem erro na tela.
+    @Test func removerComDeleteQuatrocentosEQuatroAtualizaSemErro() async throws {
+        let anaConvidada = "conta-ana-convidada"
+        let antes = JSONLivre.lista([
+            Self.membro(anaConvidada, "ana", "convidado", "2026-12-19T09:00:00+00:00"),
+            Self.membro(Self.caio, "caio", "convidado", "2026-12-20T09:00:00+00:00"),
+            Self.membro(Self.dona, "dona", "dono", nil),
+        ])
+        let ciclo = try viagem(papel: .dono, membros: antes, userId: Self.dona)
+        let vm = ciclosVM(conta: Self.dona)
+        vm.allCiclos = [ciclo]
+        let api = FakeConviteAPI()
+        api.falharRemocao(com: APIError.serverError(message: "Participante não encontrado", requestId: "r1", statusCode: 404))
+        let depois = JSONLivre.lista([
+            Self.membro(Self.dona, "dona", "dono", nil),
+            Self.membro(Self.caio, "caio", "convidado", "2026-12-20T09:00:00+00:00"),
+        ])
+        api.responderViagem { Self.viagemRelida(membros: depois) }
+        let modelo = participantes(api)
+
+        let removeu = await modelo.remover(membroId: anaConvidada, de: ciclo, ciclos: vm)
+
+        #expect(removeu)
+        #expect(modelo.erro == nil)
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: anaConvidada), .viagem(cicloId: 7)])
+        #expect(ciclo.membros?.map(\.id) == [Self.dona, Self.caio])
+    }
+
+    /// O `DELETE` deu certo, mas a releitura falhou: a remoção continua
+    /// valendo e a tela não mostra erro de algo que funcionou.
+    @Test func falhaDaReleituraDepoisDoDeleteNaoViraErro() async throws {
+        let ciclo = try viagem(papel: .dono, membros: Self.membrosTres, userId: Self.dona)
+        let vm = ciclosVM(conta: Self.dona)
+        vm.allCiclos = [ciclo]
+        let api = FakeConviteAPI()
+        api.falharViagem(com: URLError(.networkConnectionLost))
+        let modelo = participantes(api)
+
+        let removeu = await modelo.remover(membroId: Self.bia, de: ciclo, ciclos: vm)
+
+        #expect(removeu)
+        #expect(modelo.erro == nil)
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia), .viagem(cicloId: 7)])
+        #expect(ciclo.membros?.map(\.id) == [Self.caio, Self.dona])
+    }
+
+    /// Com 404 no `DELETE` a remoção também já valeu: falha da releitura
+    /// depois dele continua sem erro na tela.
+    @Test func falhaDaReleituraDepoisDoQuatrocentosEQuatroNaoViraErro() async throws {
+        let ciclo = try viagem(papel: .dono, membros: Self.membrosTres, userId: Self.dona)
+        let vm = ciclosVM(conta: Self.dona)
+        vm.allCiclos = [ciclo]
+        let api = FakeConviteAPI()
+        api.falharRemocao(com: APIError.serverError(message: "Participante não encontrado", requestId: "r1", statusCode: 404))
+        api.falharViagem(com: URLError(.networkConnectionLost))
+        let modelo = participantes(api)
+
+        let removeu = await modelo.remover(membroId: Self.bia, de: ciclo, ciclos: vm)
+
+        #expect(removeu)
+        #expect(modelo.erro == nil)
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia), .viagem(cicloId: 7)])
+        #expect(ciclo.membros?.map(\.id) == [Self.caio, Self.dona])
+    }
+
+    @Test func removerComQuinhentosMostraErroENaoRele() async throws {
+        let ciclo = try viagem(papel: .dono, membros: Self.membrosTres, userId: Self.dona)
+        let api = FakeConviteAPI()
+        api.falharRemocao(com: APIError.serverError(message: "erro interno", requestId: "r1", statusCode: 500))
+        let modelo = participantes(api)
+
+        let removeu = await modelo.remover(membroId: Self.bia, de: ciclo, ciclos: ciclosVM(conta: Self.dona))
+
+        #expect(!removeu)
+        #expect(modelo.erro == ConviteDaViagem.fraseInesperada)
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia)])
+        #expect(ciclo.membros?.count == 3)
+    }
+
+    @Test func removerComFalhaDeRedeMostraErroENaoRele() async throws {
+        let ciclo = try viagem(papel: .dono, membros: Self.membrosTres, userId: Self.dona)
+        let api = FakeConviteAPI()
+        api.falharRemocao(com: URLError(.notConnectedToInternet))
+        let modelo = participantes(api)
+
+        let removeu = await modelo.remover(membroId: Self.bia, de: ciclo, ciclos: ciclosVM(conta: Self.dona))
+
+        #expect(!removeu)
+        #expect(modelo.erro == ConviteDaViagem.fraseSemConexao)
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia)])
+        #expect(ciclo.membros?.count == 3)
+    }
+
+    /// Mesmo quando Ana já tinha saído (404 no `DELETE`), era a última
+    /// convidada visível nesta tela: o dono fica com a explicação.
+    @Test func removerOUltimoConvidadoComQuatrocentosEQuatroMostraSoVoce() async throws {
+        let anaConvidada = "conta-ana-convidada"
+        let antes = JSONLivre.lista([
+            Self.membro(anaConvidada, "ana", "convidado", "2026-12-19T09:00:00+00:00"),
+            Self.membro(Self.dona, "dona", "dono", nil),
+        ])
+        let ciclo = try viagem(papel: .dono, membros: antes, userId: Self.dona)
+        let vm = ciclosVM(conta: Self.dona)
+        vm.allCiclos = [ciclo]
+        let api = FakeConviteAPI()
+        api.falharRemocao(com: APIError.serverError(message: "Participante não encontrado", requestId: "r1", statusCode: 404))
+        let depois = JSONLivre.lista([Self.membro(Self.dona, "dona", "dono", nil)])
+        api.responderViagem { Self.viagemRelida(membros: depois) }
+        let modelo = participantes(api)
+
+        let removeu = await modelo.remover(membroId: anaConvidada, de: ciclo, ciclos: vm)
+
+        #expect(removeu)
+        #expect(modelo.erro == nil)
+        #expect(modelo.ficouSozinho)
+        #expect(ciclo.membros?.map(\.id) == [Self.dona])
+        let lista = MembrosNaTela.lista(membros: ciclo.membros, papelDeQuemVe: .dono,
+                                        userIdLogado: Self.dona, ficouSozinho: modelo.ficouSozinho)
+        #expect(lista.linhas.map(\.id) == [Self.dona])
+        #expect(lista.aviso == "Só você está nesta viagem.")
+    }
+
     @Test func confirmacaoDoRemover() {
         #expect(MembrosNaTela.tituloRemover("bia") == "Remover bia da viagem?")
         #expect(MembrosNaTela.mensagemRemover == "Os gastos que a pessoa lançou ficam nela.")
@@ -228,6 +366,8 @@ struct ParticipantesDaViagemTests {
         let vm = ciclosVM(conta: Self.dona)
         vm.allCiclos = [ciclo]
         let api = FakeConviteAPI()
+        let depois = JSONLivre.lista([Self.membro(Self.dona, "ana", "dono", nil)])
+        api.responderViagem { Self.viagemRelida(membros: depois) }
         let modelo = participantes(api)
         let calendario = Calendar(identifier: .gregorian)
 
@@ -239,15 +379,28 @@ struct ParticipantesDaViagemTests {
         let removeu = await modelo.remover(membroId: Self.bia, de: ciclo, ciclos: vm)
 
         #expect(removeu)
-        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia)])
+        #expect(api.chamadas == [.remover(cicloId: 7, userId: Self.bia), .viagem(cicloId: 7)])
         #expect(ciclo.membros?.map(\.id) == [Self.dona])
-        let lista = MembrosNaTela.lista(membros: ciclo.membros, papelDeQuemVe: .dono, userIdLogado: Self.dona)
+        #expect(modelo.ficouSozinho)
+        let lista = MembrosNaTela.lista(membros: ciclo.membros, papelDeQuemVe: .dono,
+                                        userIdLogado: Self.dona, ficouSozinho: modelo.ficouSozinho)
         #expect(lista.linhas.map(\.id) == [Self.dona])
         #expect(lista.linhas.first?.ehVoce == true)
         #expect(lista.aviso == "Só você está nesta viagem.")
         let observada = ViagemObservada(ciclo: ciclo, calendario: calendario)
         #expect(observada.pessoas == nil)
         #expect(MembrosNaTela.textoDoCartao(pessoas: observada.pessoas) == nil)
+    }
+
+    /// O servidor manda `[dono]` inclusive numa viagem que nunca foi
+    /// compartilhada. Sem a remoção ter acontecido nesta sessão da tela, a
+    /// frase não aparece.
+    @Test func soODonoForaDaSessaoDaRemocaoNaoMostraSoVoce() {
+        let lista = MembrosNaTela.lista(membros: membros(Self.soODono), papelDeQuemVe: .dono,
+                                        userIdLogado: Self.dona)
+
+        #expect(lista.linhas.isEmpty)
+        #expect(lista.aviso == nil)
     }
 
     // MARK: Sair

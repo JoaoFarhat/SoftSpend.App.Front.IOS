@@ -11,6 +11,7 @@ nonisolated final class FakeConviteAPI: ViagemCompartilhadaAPI, @unchecked Senda
         case cancelar(cicloId: Int)
         case aceitar(codigo: String)
         case membros(cicloId: Int)
+        case viagem(cicloId: Int)
         case remover(cicloId: Int, userId: String)
     }
 
@@ -18,6 +19,9 @@ nonisolated final class FakeConviteAPI: ViagemCompartilhadaAPI, @unchecked Senda
     private var _chamadas: [Chamada] = []
     private var _codigos: [String]
     private var _erro: (any Error)?
+    private var _erroDaRemocao: (any Error)?
+    private var _erroDaViagem: (any Error)?
+    private var _viagemRelida: (@Sendable () -> CicloSoftex)?
     /// Monta a viagem que o `POST /convites/aceitar` devolve (um objeto novo
     /// por chamada, como a resposta decodificada de verdade).
     private let viagemDoAceite: @Sendable () -> CicloSoftex?
@@ -34,6 +38,21 @@ nonisolated final class FakeConviteAPI: ViagemCompartilhadaAPI, @unchecked Senda
     /// Toda chamada seguinte lança `erro` (`nil` volta a responder).
     func falhar(com erro: (any Error)?) {
         lock.withLock { _erro = erro }
+    }
+
+    /// Só o `DELETE` do membro lança `erro`; a releitura pode responder.
+    func falharRemocao(com erro: (any Error)?) {
+        lock.withLock { _erroDaRemocao = erro }
+    }
+
+    /// Só a releitura da viagem lança `erro`; o `DELETE` pode responder.
+    func falharViagem(com erro: (any Error)?) {
+        lock.withLock { _erroDaViagem = erro }
+    }
+
+    /// Resposta da releitura da viagem depois do "Remover".
+    func responderViagem(_ montar: @escaping @Sendable () -> CicloSoftex) {
+        lock.withLock { _viagemRelida = montar }
     }
 
     private func registrar(_ chamada: Chamada) throws {
@@ -67,7 +86,19 @@ nonisolated final class FakeConviteAPI: ViagemCompartilhadaAPI, @unchecked Senda
         return []
     }
 
+    func fetchCicloById(cicloId: Int) async throws -> CicloSoftex {
+        try registrar(.viagem(cicloId: cicloId))
+        let (erro, montar) = lock.withLock { (_erroDaViagem, _viagemRelida) }
+        if let erro { throw erro }
+        guard let viagem = montar?() else {
+            throw APIError.serverError(message: "Não encontrado", requestId: "r-fake", statusCode: 404)
+        }
+        return viagem
+    }
+
     func removerMembro(cicloId: Int, userId: String) async throws {
         try registrar(.remover(cicloId: cicloId, userId: userId))
+        let erro = lock.withLock { _erroDaRemocao }
+        if let erro { throw erro }
     }
 }

@@ -7,7 +7,8 @@
 //  (`docs/viagem-compartilhada.md` do servidor, §8.3). Não entram na fila de
 //  envio: sem internet a tela os desliga ("Precisa de conexão.") e, se
 //  chegarem aqui assim mesmo, nada é chamado. As regras puras e as frases
-//  ficam em `Services/MembrosNaTela.swift`.
+//  ficam em `Services/MembrosNaTela.swift`. O "Remover" relê a viagem depois
+//  do `DELETE`; essa releitura é só conferência e nunca vira erro na tela.
 //
 
 import Combine
@@ -17,6 +18,9 @@ import Foundation
 final class ParticipantesDaViagemViewModel: ObservableObject {
     @Published private(set) var ocupado = false
     @Published private(set) var erro: String?
+    /// O último convidado saiu pelo "Remover" desta tela (esta instância é a
+    /// sessão da tela). Só ele deixa o dono com "Só você está nesta viagem.".
+    @Published private(set) var ficouSozinho = false
 
     /// Resultado do "Sair da viagem".
     enum ResultadoSair: Equatable, Sendable {
@@ -60,6 +64,8 @@ final class ParticipantesDaViagemViewModel: ObservableObject {
             return false
         }
         let cicloId = ciclo.id
+        let convidados = ciclo.membros?.filter { $0.papelNaViagem == .convidado } ?? []
+        let eraUltimoConvidado = convidados.count == 1 && convidados.first?.id == membroId
         ocupado = true
         defer { ocupado = false }
         do {
@@ -72,7 +78,16 @@ final class ParticipantesDaViagemViewModel: ObservableObject {
             }
         }
         ciclos.membroRemovido(cicloId: cicloId, userId: membroId)
+        if eraUltimoConvidado { ficouSozinho = true }
+        await relerViagemDepoisDeRemover(cicloId: cicloId, backendId: backendId, ciclos: ciclos)
         return true
+    }
+
+    /// A releitura é só conferência depois de uma remoção que o servidor já
+    /// aceitou: qualquer falha nela é engolida e nunca vira erro na tela.
+    private func relerViagemDepoisDeRemover(cicloId: UUID, backendId: Int, ciclos: CiclosViewModel) async {
+        guard let lida = try? await api.fetchCicloById(cicloId: backendId) else { return }
+        ciclos.receberViagemRelida(lida, cicloId: cicloId)
     }
 
     /// O convidado sai da viagem (`DELETE` com o próprio id). Com alteração

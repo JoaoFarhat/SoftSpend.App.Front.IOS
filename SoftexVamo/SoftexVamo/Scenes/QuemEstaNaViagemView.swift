@@ -4,7 +4,8 @@
 //
 //  "Quem está na viagem" (viagem compartilhada): o dono primeiro, depois os
 //  convidados por ordem de entrada, com o papel e o nome de usuário (nunca
-//  e-mail). Lido dos `membros` que já vêm na viagem, sem consulta extra.
+//  e-mail). A lista lê os `membros` guardados na viagem; só o "Remover"
+//  relê a viagem depois do `DELETE`, para conferir a resposta do servidor.
 //  Para o dono, cada convidado tem "Remover" (desligado sem internet).
 //  Regras e frases em `Services/MembrosNaTela.swift`.
 //
@@ -25,7 +26,8 @@ struct QuemEstaNaViagemView: View {
     var body: some View {
         let lista = ciclo.map {
             MembrosNaTela.lista(membros: $0.membros, papelDeQuemVe: $0.papelNaViagem,
-                                userIdLogado: viewModel.idDoUsuarioLogado)
+                                userIdLogado: viewModel.idDoUsuarioLogado,
+                                ficouSozinho: modelo.ficouSozinho)
         }
         let linhas = lista?.linhas ?? []
 
