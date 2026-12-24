@@ -346,7 +346,8 @@ uma data de calendário pura em todo o app — `DiaCivil`
   `recebidaEm`, `DatePicker`): `DiaCivil(instante:fuso:)`. **Nenhuma função de
   domínio tem fuso padrão**: `ResumoViagem`, `cicloDoInicio`,
   `intervaloViagem`, `viagemDoInicio`, `gruposViagens`, `PainelHoje.situacao`,
-  `PainelHojeApp`, `RegistroApplePay.registrar`/`viagemEDia`,
+  `PainelHojeApp`, `RespostaQuantoPosso.texto`,
+  `RegistroApplePay.registrar`/`viagemEDia`,
   `AvisoDiaria.verificar`, `ComparacaoViagens.comparar`, `FormularioViagem`,
   `horaCurta`, `diaPorExtenso(Date)`, `dataCurta(Date)` pedem o
   `calendario`/`fuso`. As telas passam `DiaDoCalendario.calendarioDoAparelho()`
@@ -1254,14 +1255,18 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 ### Atalho da Siri "Quanto posso gastar hoje"
 
 - `Services/RespostaQuantoPosso.swift` (só Foundation, `nonisolated`) monta a
-  frase a partir do `PainelHoje` já gravado: só responde se `painel.userId`
-  for o usuário salvo; `.semViagem`, resumo ausente/ilegível ou conta
-  diferente caem na neutra "Não achei uma viagem em andamento. Abra o
-  SoftSpend." Usa `painel.vigente(em:calendario:)` — depois do último dia da
+  frase a partir do `ConteudoWidget` (`PainelHoje.conteudoDoWidget`, a única
+  leitura permitida com o bloqueio ligado): `.bloqueado` cai em
+  `RespostaQuantoPosso.bloqueado` ("Abra o SoftSpend para ver o saldo de
+  hoje."), sem cidade, dia nem valor; `.semViagem` cai na neutra "Não achei
+  uma viagem em andamento. Abra o SoftSpend." Com `.painel`, só responde se
+  `painel.userId` for o usuário salvo; resumo de conta diferente também cai
+  na neutra. Usa `painel.vigente(em:calendario:)` — depois do último dia da
   viagem atual, a `proxima` gravada — e dele tira cidade, diária e situação,
   com `nomeCidade` e `formatarBRL`.
 - `Intents/QuantoPossoGastarIntent.swift` só lê
-  `PainelHoje.ler(de: PainelHojeApp.userDefaults)` e `UsuarioSalvo.id()` e
+  `PainelHoje.conteudoDoWidget(de: PainelHojeApp.userDefaults)` e
+  `UsuarioSalvo.id()`, passa `DiaDoCalendario.calendarioDoAparelho()` e
   devolve `.result(dialog:)`; não abre o app, o banco, o cofre nem chama rede
   ou sync. `SoftSpendAtalhos` expõe esse segundo atalho ("Quanto posso gastar
   hoje", "Quanto sobra da diária", "Saldo de hoje", ícone `banknote`) e o de
@@ -1343,6 +1348,8 @@ linha a linha).
 - A chave `bloqueioAtivo` mora no `UserDefaults` do App Group
   (`PainelHoje.chaveBloqueio`): ligada, o `PainelHojeApp.atualizar` apaga o
   resumo e o widget só pode ler `PainelHoje.conteudoDoWidget` (`.bloqueado`).
+  O atalho da Siri lê o mesmo conteúdo e responde
+  `RespostaQuantoPosso.bloqueado`.
   O atalho do Apple Pay grava mesmo assim, sem detalhes na resposta
   (`RegistrarGastoIntent.resposta`); avisos de diária sem valor nem cidade.
 - Todo `logout` desliga (`AuthService.desligarBloqueio`). iPhone sem código

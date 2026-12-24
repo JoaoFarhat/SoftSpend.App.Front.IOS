@@ -67,6 +67,9 @@ Erro e cancelamento terminam igual na tabela (continua trancado, espera o toque)
 - Atalho "Registrar gasto" (Apple Pay): a automação roda sem abrir o app e com o iPhone trancado, então não dá para
   pedir o Face ID. A compra continua sendo gravada, mas a resposta (que aparece na tela bloqueada) não mostra valor,
   estabelecimento, viagem, dia nem cartão (`RegistrarGastoIntent.resposta`).
+- Atalho da Siri "Quanto posso gastar hoje": lê só `PainelHoje.conteudoDoWidget`; com a chave ligada responde
+  `RespostaQuantoPosso.bloqueado` ("Abra o SoftSpend para ver o saldo de hoje."), sem cidade, dia nem valor,
+  mesmo que um resumo antigo ainda esteja gravado.
 - Avisos de diária: com a chave ligada, os mesmos textos do Android, sem valor nem cidade.
 
 ## Perfil
