@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Um dia de "Todos os gastos": o total do dia inteiro contra a diária e os
-/// gastos que passam no filtro. Value type: filtrar nunca muta o `@Model`
-/// durante o body (`AGENTS.md`, armadilha 2).
+/// Um dia de "Todos os gastos": o total que conta contra a diária (a parte
+/// de "eu" numa viagem com grupo, como no Início) e os gastos que passam no
+/// filtro. Value type: filtrar nunca muta o `@Model` durante o body
+/// (`AGENTS.md`, armadilha 2).
 struct SecaoGastosDia: Identifiable {
     /// A data de calendário do dia.
     let id: DiaCivil
@@ -34,6 +35,7 @@ func secoesTodosGastos(_ ciclo: CicloSoftex?, filtro: FiltroGastos, busca: Strin
     for dia in ciclo.dias ?? [] where dia.deletadoEm == nil {
         porDia[dia.diaCivil, default: []] += dia.gastos.filter { $0.deletadoEm == nil }
     }
+    let naDiariaPorDia = gastoNaDiariaPorDia(ciclo)
     let termo = busca.trimmingCharacters(in: .whitespaces)
     return porDia.keys.sorted(by: >).compactMap { inicio in
         let doDia = porDia[inicio] ?? []
@@ -41,7 +43,7 @@ func secoesTodosGastos(_ ciclo: CicloSoftex?, filtro: FiltroGastos, busca: Strin
             .filter { filtro.aceita($0) && (termo.isEmpty || $0.titulo.localizedStandardContains(termo)) }
             .sorted { $0.criadoEm > $1.criadoEm }
         guard !visiveis.isEmpty else { return nil }
-        return SecaoGastosDia(id: inicio, total: doDia.reduce(0) { $0 + $1.valor },
+        return SecaoGastosDia(id: inicio, total: naDiariaPorDia[inicio] ?? 0,
                               diaria: ciclo.diaria, gastos: visiveis)
     }
 }
@@ -132,6 +134,8 @@ struct TodosGastosView: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Tema.textoFraco)
                 }
                 .buttonStyle(.plain)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityLabel("Limpar busca")
             }
         }
@@ -276,7 +280,8 @@ private struct EstiloChip: ViewModifier {
             .padding(.horizontal, Espaco.m + 2)
             .padding(.vertical, 7)
             .background(selecionado ? Tema.texto : (alerta ? Tema.alertaFundo : Tema.superficie2), in: Capsule())
-            .contentShape(Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 

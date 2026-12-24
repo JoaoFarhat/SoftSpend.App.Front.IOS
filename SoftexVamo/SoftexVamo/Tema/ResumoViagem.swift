@@ -81,6 +81,30 @@ private nonisolated func valorNaDiaria(id: UUID, valor: Decimal, partes: [UUID: 
     return partes[id] ?? valor
 }
 
+/// Quanto cada dia da viagem conta contra a diária: a parte de "eu" nos
+/// gastos quando há grupo; o valor inteiro fora dela. Divisão ilegível ou a
+/// refazer conta inteira, a leitura conservadora da regra 7. É a conta das
+/// barras do Início no caminho do `@Model`, aberta para as outras telas que
+/// mostram dia contra diária com o mesmo significado.
+nonisolated func gastoNaDiariaPorDia(_ ciclo: CicloSoftex) -> [DiaCivil: Decimal] {
+    var porDia: [DiaCivil: [GastosDia]] = [:]
+    for dia in ciclo.dias ?? [] where dia.deletadoEm == nil {
+        porDia[dia.diaCivil, default: []] += dia.gastos.filter { $0.deletadoEm == nil }
+    }
+    let gastosEmOrdem = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }
+    let partes = partesDoDono(participantes: ciclo.participantes, gastos: gastosEmOrdem.map {
+        AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
+    })
+
+    var naDiaria: [DiaCivil: Decimal] = [:]
+    for (data, gastos) in porDia {
+        naDiaria[data] = gastos.reduce(Decimal(0)) { soma, gasto in
+            soma + valorNaDiaria(id: gasto.id, valor: gasto.valor, partes: partes)
+        }
+    }
+    return naDiaria
+}
+
 /// O saldo previsto no fim da viagem, já arredondado para o real inteiro
 /// (`.plain`); `nil` fora das regras: sem dias, hoje fora do intervalo,
 /// primeiro dia ou total não positivo.
@@ -200,18 +224,14 @@ nonisolated struct ResumoViagem {
             porDia[dia.diaCivil, default: []] += validos
         }
         let gastosEmOrdem = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }
-        let partes = partesDoDono(participantes: ciclo.participantes, gastos: gastosEmOrdem.map {
-            AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
-        })
+        let naDiariaPorDia = gastoNaDiariaPorDia(ciclo)
         var integralPorDia: [DiaCivil: Decimal] = [:]
         for (data, gastos) in porDia {
             integralPorDia[data] = gastos.reduce(Decimal(0)) { $0 + $1.valor }
         }
 
         let (lista, estadoCalculado) = diasEEstado(ini: ini, fim: fim, hoje: hojeDia, diaria: diariaCiclo) { dia in
-            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in
-                soma + valorNaDiaria(id: gasto.id, valor: gasto.valor, partes: partes)
-            }
+            naDiariaPorDia[dia] ?? 0
         }
         estado = estadoCalculado
         dias = lista

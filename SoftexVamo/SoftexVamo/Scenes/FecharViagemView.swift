@@ -162,6 +162,8 @@ struct FecharViagemView: View {
                         }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Tema.marcaTexto)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                         .accessibilityLabel("Resolver gastos sem foto")
                         .padding(.trailing, Espaco.g)
                     }
