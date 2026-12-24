@@ -45,11 +45,27 @@ struct ComparacaoViagensTests {
     }
     @discardableResult
     func gasto(_ valor: String, em dia: DiaSoftex, categoria: Categoria = .ALIMENTACAO,
-               deletado: Bool = false) -> GastosDia {
+               deletado: Bool = false, divisao: DivisaoDoGasto? = nil) -> GastosDia {
         let g = GastosDia(valor: dec(valor), titulo: "x", categoria: categoria, dia: dia)
+        if let divisao { g.divisaoJSON = JSONLivre.texto(de: divisao) }
         ctx.insert(g)
         if deletado { g.deletadoEm = d("20/07") }
         return g
+    }
+
+    func grupo3() -> [Participante] {
+        [Participante(id: "ana", nome: "Ana"),
+         Participante(id: "beto", nome: "Beto")]
+    }
+
+    func grupo4() -> [Participante] {
+        [Participante(id: "ana", nome: "Ana"),
+         Participante(id: "beto", nome: "Beto"),
+         Participante(id: "caio", nome: "Caio")]
+    }
+
+    func divisaoIgual(_ entre: [String], pagoPor: String = "eu") -> DivisaoDoGasto {
+        DivisaoDoGasto(pagoPor: pagoPor, modo: .igual, entre: entre, partes: nil)
     }
     /// Viagem encerrada com `total` gasto no primeiro dia, terminando em
     /// `fimDia`/`mes`. `mediaPorDia` = total ÷ `dias`.
@@ -58,6 +74,18 @@ struct ComparacaoViagensTests {
                         id: UUID = UUID()) -> CicloSoftex {
         let c = ciclo(titulo: titulo, de: fimDia - dias + 1, ate: fimDia, mes: mes, diaria: diaria, id: id)
         gasto(total, em: dia(c, fimDia - dias + 1, mes))
+        return c
+    }
+
+    /// A mesma viagem de `viagemComTotal`, com grupo de 3 e o gasto dividido
+    /// igualmente entre "eu", Ana e Beto.
+    func viagemDeGrupoComTotal(_ total: String, fimDia: Int, mes: Int = 7, dias: Int = 2,
+                               diaria: Decimal = 100, titulo: String = "V") -> CicloSoftex {
+        let c = ciclo(titulo: titulo, de: fimDia - dias + 1, ate: fimDia, mes: mes, diaria: diaria)
+        c.definirParticipantes(grupo3())
+        gasto(total, em: dia(c, fimDia - dias + 1, mes),
+              divisao: divisaoIgual(["eu", "ana", "beto"]))
+        c.gasto_total = dec(total)
         return c
     }
     func comparar(_ ciclos: [CicloSoftex], hoje: String = "20/07") -> [ComparacaoViagens.ViagemComparada] {
@@ -219,6 +247,140 @@ struct ComparacaoViagensTests {
         #expect(lista.count == 6)
         #expect(lista.first?.titulo == "R0")
         #expect(ComparacaoViagens.sugestaoDiaria(lista) == dec("160"))
+    }
+
+    /// O caso da regra 7: 3 pessoas, R$ 450 por dia no total e R$ 150 da
+    /// parte de "eu". A média é 150 — e, como a diária também é 150, nenhum
+    /// dia aparece acima dela.
+    @Test func grupoDe3Com450PorDiaDaMedia150ENenhumDiaAcima() {
+        let c = ciclo(de: 1, ate: 3, diaria: 150)
+        c.definirParticipantes(grupo3())
+        let divisao = divisaoIgual(["eu", "ana", "beto"])
+        for n in 1...3 {
+            gasto("450", em: dia(c, n), divisao: divisao)
+        }
+
+        let v = comparar([c]).first!
+
+        #expect(v.gastoTotal == dec("450"))
+        #expect(v.mediaPorDia == dec("150"))
+        #expect(v.diasAcimaDaDiaria == 0)
+        #expect(v.porCategoria == [.ALIMENTACAO: dec("450")])
+    }
+
+    /// O mesmo marco da diária no Início: jantar de R$ 200 dividido por 4
+    /// conta R$ 50 no total da comparação e na categoria.
+    @Test func jantarDe200DivididoPor4Conta50NoTotalENaCategoria() {
+        let c = ciclo(de: 1, ate: 2)
+        c.definirParticipantes(grupo4())
+        gasto("200", em: dia(c, 1),
+              divisao: divisaoIgual(["eu", "ana", "beto", "caio"]))
+
+        let v = comparar([c]).first!
+
+        #expect(v.gastoTotal == dec("50"))
+        #expect(v.porCategoria == [.ALIMENTACAO: dec("50")])
+    }
+
+    /// Quem pagou não muda a conta: mesmo pago por outra pessoa, o gasto
+    /// entra só com a parte de "eu".
+    @Test func gastoPagoPorOutroContaSoASuaParte() {
+        let c = ciclo(de: 1, ate: 2)
+        c.definirParticipantes(grupo4())
+        gasto("200", em: dia(c, 1),
+              divisao: divisaoIgual(["eu", "ana", "beto", "caio"], pagoPor: "ana"))
+
+        let v = comparar([c]).first!
+
+        #expect(v.gastoTotal == dec("50"))
+        #expect(v.porCategoria[.ALIMENTACAO] == dec("50"))
+    }
+
+    /// Sem grupo a comparação fica como antes, mesmo se um gasto ainda traz
+    /// uma divisão antiga.
+    @Test func viagemSemGrupoContaOValorInteiroMesmoComDivisaoGuardada() {
+        let c = ciclo(de: 1, ate: 2)
+        gasto("200", em: dia(c, 1),
+              divisao: divisaoIgual(["eu", "ana", "beto", "caio"]))
+
+        let v = comparar([c]).first!
+
+        #expect(v.gastoTotal == dec("200"))
+        #expect(v.mediaPorDia == dec("100"))
+        #expect(v.porCategoria[.ALIMENTACAO] == dec("200"))
+    }
+
+    @Test func gastoSemDivisaoContaInteiroNaViagemComGrupo() {
+        let c = ciclo(de: 1, ate: 2)
+        c.definirParticipantes(grupo4())
+        gasto("200", em: dia(c, 1))
+
+        let v = comparar([c]).first!
+
+        #expect(v.gastoTotal == dec("200"))
+        #expect(v.porCategoria[.ALIMENTACAO] == dec("200"))
+    }
+
+    @Test func divisaoIlegivelContaInteiraNaViagemComGrupo() {
+        let c = ciclo(de: 1, ate: 2)
+        c.definirParticipantes(grupo4())
+        let g = gasto("200", em: dia(c, 1))
+        g.divisaoJSON = "{}"
+
+        let v = comparar([c]).first!
+
+        #expect(v.gastoTotal == dec("200"))
+        #expect(v.porCategoria[.ALIMENTACAO] == dec("200"))
+    }
+
+    /// A leitura conservadora da divisão a refazer vale para a comparação:
+    /// enquanto as partes não fecham o valor novo, conta o valor inteiro.
+    @Test func divisaoARefazerContaInteiraNaViagemComGrupo() {
+        let c = ciclo(de: 1, ate: 2)
+        c.definirParticipantes(grupo4())
+        let aRefazer = DivisaoDoGasto(
+            pagoPor: "eu", modo: .valores,
+            entre: ["eu", "ana"],
+            partes: ["eu": dec("80"), "ana": dec("40")]
+        )
+        gasto("200", em: dia(c, 1), divisao: aRefazer)
+
+        let v = comparar([c]).first!
+
+        #expect(v.gastoTotal == dec("200"))
+        #expect(v.porCategoria[.ALIMENTACAO] == dec("200"))
+    }
+
+    /// Também com centavos repartidos no modo igual, total e categorias saem
+    /// da mesma parte por gasto — a soma das categorias não pode divergir.
+    @Test func somaDasCategoriasDaOGastoTotalNaViagemComGrupo() {
+        let c = ciclo(de: 1, ate: 3)
+        c.definirParticipantes(grupo3())
+        let divisao = divisaoIgual(["eu", "ana", "beto"])
+        gasto("100", em: dia(c, 1), categoria: .ALIMENTACAO, divisao: divisao)
+        gasto("40.25", em: dia(c, 1), categoria: .TRANSPORTE)
+        gasto("9.25", em: dia(c, 2), categoria: .LAZER, divisao: divisao)
+
+        let v = comparar([c]).first!
+
+        #expect(v.porCategoria[.ALIMENTACAO] == dec("33.34"))
+        #expect(v.porCategoria[.TRANSPORTE] == dec("40.25"))
+        #expect(v.porCategoria[.LAZER] == dec("3.09"))
+        #expect(v.gastoTotal == dec("76.68"))
+        #expect(v.porCategoria.values.reduce(0, +) == v.gastoTotal)
+    }
+
+    /// A sugestão não muda de forma: recebe a média já calculada pela parte
+    /// de "eu" e aplica a mesma mediana de sempre.
+    @Test func sugestaoComDuasViagensDeGrupoDaMedianaDasPartes() {
+        let a = viagemDeGrupoComTotal("1800", fimDia: 5, dias: 4, titulo: "A")   // parte 600, média 150
+        let b = viagemDeGrupoComTotal("2064", fimDia: 10, dias: 4, titulo: "B")  // parte 688, média 172
+
+        let lista = comparar([a, b])
+
+        #expect(lista.map(\.mediaPorDia) == [dec("172"), dec("150")])
+        #expect(ComparacaoViagens.sugestaoDiaria(lista) == dec("165"))
+        #expect(ComparacaoViagens.sugestaoDiaria(ciclos: [a, b], hoje: d("20/07"), calendario: cal) == dec("165"))
     }
 
     @Test func viagemDeConvidadoNaoEntraEPropriaAoLadoEntra() {

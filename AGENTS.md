@@ -1018,13 +1018,16 @@ nem item de menu.
 `Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas,
 próprias (a viagem de convidado mistura gastos de outras contas) e com gasto
 vivo (máx. 10, da que terminou por último; desempate pelo
-`cicloId`). `sugestaoDiaria` é a mediana da média por dia das até 5 mais
-recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens. Antes da
-conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a viagem
-encerrada cuja soma dos gastos vivos no aparelho não bate com o `gasto_total`
-gravado — a leitura está incompleta e distorceria a média. A soma é a
-mesma do `ResumoViagem` (gastos não apagados de dias não apagados); gasto
-local ainda não enviado já entrou no `gasto_total`, então não vira
+`cicloId`). Total, média e categorias seguem a regra 7: em viagem com grupo
+entra só a parte de "eu" (`parteDoDonoPorGasto`, a mesma conta do
+`DiaResumo.gasto`; sem grupo, sem divisão, divisão ilegível ou a refazer
+conta o valor inteiro). `sugestaoDiaria` é a mediana da média por dia das até
+5 mais recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens.
+Antes da conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a
+viagem encerrada cuja soma integral dos gastos vivos no aparelho não bate com
+o `gasto_total` gravado — a leitura está incompleta e distorceria a média.
+A soma é a mesma do `ResumoViagem` (gastos não apagados de dias não apagados);
+gasto local ainda não enviado já entrou no `gasto_total`, então não vira
 divergência. A tela "Comparar viagens" usa esta mesma função.
 
 - Rota `.compararViagens` em `SubViews/Rota.swift`, montada no
