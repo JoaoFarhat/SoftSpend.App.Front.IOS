@@ -1244,10 +1244,16 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   vazia ou ter só a primeira página. Se a leitura falha, o resumo gravado
   fica como estava: nada é gravado nem apagado, o widget não recarrega e o
   log leva só o tipo do erro; uma leitura boa e vazia continua apagando.
-  A mesma regra vale para a leitura única do painel e dos lembretes no
+  Com o banco só em memória (`BancoLocal.semEspacoNoDisco`, parâmetro
+  `soEmMemoria` das duas `atualizar`) e o bloqueio desligado, nada é lido,
+  gravado nem apagado e o retorno é `false` — a lista vazia desse banco não
+  significa "sem viagem", então o último resumo bom fica no widget. Com
+  "Bloquear o app" ligado o resumo sai como sempre. A mesma regra de falha
+  de leitura vale para a leitura única do painel e dos lembretes no
   `CiclosViewModel.atualizarDepoisDeGravar` e no `RegistroApplePay.registrar`.
   `ApagarDadosLocais.apagar` limpa a chave na exclusão de conta e
-  `AuthService.logout` chama `PainelHojeApp.apagar` em toda saída de sessão.
+  `AuthService.logout` chama `PainelHojeApp.apagar` em toda saída de sessão
+  (esse `apagar` não muda).
 - O App Group ainda não existe no provisioning — sem ele,
   `UserDefaults(suiteName:)` cai no `.standard` (fallback já embutido).
   Testes em `SoftSpendTests/PainelHojeTests.swift`.
