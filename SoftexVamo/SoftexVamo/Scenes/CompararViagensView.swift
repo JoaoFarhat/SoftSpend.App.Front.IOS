@@ -18,6 +18,7 @@ struct CompararViagensView: View {
 
     @Environment(\.modelContext) private var contexto
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @StateObject private var vm = ComparacaoViagensViewModel()
     @ScaledMetric(relativeTo: .body) private var larguraPorBarra: CGFloat = 76
     @ScaledMetric(relativeTo: .body) private var alturaDoGrafico: CGFloat = 240
@@ -213,33 +214,27 @@ struct CompararViagensView: View {
     }
 
     private func linha(_ viagem: ViagemNaComparacao) -> some View {
+        let empilhar = ModeloComparacaoViagens.empilharLinha(dynamicTypeSize)
         Button {
             vm.alternarSelecao(viagem.id)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(viagem.titulo)
-                        .font(.headline)
-                        .foregroundStyle(Tema.texto)
-                        .lineLimit(1)
-                    Spacer(minLength: Espaco.p)
-                    Text(formatarBRL(viagem.gastoTotal))
-                        .font(.body)
-                        .monospacedDigit()
-                        .foregroundStyle(Tema.texto)
-                        .lineLimit(1)
-                }
-                HStack(alignment: .firstTextBaseline) {
-                    Text(viagem.textoDias)
-                        .font(.subheadline)
-                        .foregroundStyle(Tema.textoFraco)
-                    Spacer(minLength: Espaco.p)
-                    Text("Média \(formatarBRL(viagem.mediaPorDia)) por dia")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(Tema.textoFraco)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                if empilhar {
+                    titulo(viagem)
+                    total(viagem)
+                    dias(viagem)
+                    media(viagem, alinhamento: .leading)
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        titulo(viagem)
+                        Spacer(minLength: Espaco.p)
+                        total(viagem)
+                    }
+                    HStack(alignment: .firstTextBaseline) {
+                        dias(viagem)
+                        Spacer(minLength: Espaco.p)
+                        media(viagem, alinhamento: .trailing)
+                    }
                 }
                 Text(viagem.textoDiasAcima)
                     .font(.subheadline)
@@ -255,5 +250,38 @@ struct CompararViagensView: View {
         .accessibilityLabel(viagem.descricaoAcessivel)
         .accessibilityHint("Mostra a divisão por categoria")
         .accessibilityAddTraits(vm.selecionada == viagem.id ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func titulo(_ viagem: ViagemNaComparacao) -> some View {
+        Text(viagem.titulo)
+            .font(.headline)
+            .foregroundStyle(Tema.texto)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func total(_ viagem: ViagemNaComparacao) -> some View {
+        Text(formatarBRL(viagem.gastoTotal))
+            .font(.body)
+            .monospacedDigit()
+            .foregroundStyle(Tema.texto)
+            .lineLimit(1)
+            .layoutPriority(1)
+    }
+
+    private func dias(_ viagem: ViagemNaComparacao) -> some View {
+        Text(viagem.textoDias)
+            .font(.subheadline)
+            .foregroundStyle(Tema.textoFraco)
+            .layoutPriority(1)
+    }
+
+    private func media(_ viagem: ViagemNaComparacao, alinhamento: TextAlignment) -> some View {
+        Text("Média \(formatarBRL(viagem.mediaPorDia)) por dia")
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(Tema.textoFraco)
+            .multilineTextAlignment(alinhamento)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

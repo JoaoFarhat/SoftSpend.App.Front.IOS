@@ -829,9 +829,12 @@ divergência. A tela "Comparar viagens" usa esta mesma função.
   barra tocada é a função pura `ModeloComparacaoViagens.indiceDaBarra`; a
   largura por barra e a altura usam `@ScaledMetric`. As porcentagens dividem
   pela soma das partes positivas, não pelo total líquido, para um estorno não
-  inflar a pilha. A frase única do VoiceOver (`descricaoAcessivel`) tem total
-  e média; o gráfico fica escondido da acessibilidade para não ler segmento
-  por segmento.
+  inflar a pilha. Na tabela, o título quebra em até 2 linhas e a média quebra
+  linha sem encolher; nos tamanhos de acessibilidade
+  (`ModeloComparacaoViagens.empilharLinha`), o total vai para baixo do título
+  e a média para baixo dos dias, tudo à esquerda. A frase única do VoiceOver
+  (`descricaoAcessivel`) tem total e média; o gráfico fica escondido da
+  acessibilidade para não ler segmento por segmento.
 - A leitura é só local e acontece no `.task` da tela com
   `CiclosLocais.vivosOuErro` — nunca no `body` e nunca `allCiclos` (que é
   paginado). Erro do banco vira a mensagem "Não foi possível ler suas

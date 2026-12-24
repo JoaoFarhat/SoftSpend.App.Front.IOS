@@ -3,12 +3,13 @@
 //  SoftSpend
 //
 //  Modelo da tela "Comparar viagens": monta os números prontos para a view,
-//  sem SwiftUI e sem rede. O carregamento recebe a busca ao banco por
+//  sem rede. O carregamento recebe a busca ao banco por
 //  parâmetro — a tela passa `CiclosLocais.vivosOuErro` dentro do `.task`.
 //
 
 import Foundation
 import Combine
+import SwiftUI
 
 /// Uma categoria da viagem com a parte inteira que a tela mostra.
 nonisolated struct CategoriaDaComparacao: Identifiable, Equatable, Sendable {
@@ -133,6 +134,12 @@ nonisolated struct ModeloComparacaoViagens: Equatable, Sendable {
     static func indiceDaBarra(x: CGFloat, largura: CGFloat, quantidade: Int) -> Int? {
         guard x >= 0, x < largura, largura > 0, quantidade > 0 else { return nil }
         return min(Int(x / largura * CGFloat(quantidade)), quantidade - 1)
+    }
+
+    /// Nos tamanhos de letra de acessibilidade, os pares título/total e
+    /// dias/média deixam de ficar lado a lado e sobem um por linha.
+    static func empilharLinha(_ tamanho: DynamicTypeSize) -> Bool {
+        tamanho.isAccessibilitySize
     }
 
     /// Aplica primeiro a regra de dados completos e só depois o
