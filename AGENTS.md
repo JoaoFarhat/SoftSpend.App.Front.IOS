@@ -1044,8 +1044,9 @@ carregado) não ganha nenhuma linha nem item de menu.
 
 ### Comparar viagens e sugestão de diária
 
-`Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas
-e com gasto vivo (máx. 10, da que terminou por último; desempate pelo
+`Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas,
+próprias (a viagem de convidado mistura gastos de outras contas) e com gasto
+vivo (máx. 10, da que terminou por último; desempate pelo
 `cicloId`). `sugestaoDiaria` é a mediana da média por dia das até 5 mais
 recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens. Antes da
 conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a viagem

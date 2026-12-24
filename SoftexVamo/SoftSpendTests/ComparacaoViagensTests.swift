@@ -220,4 +220,42 @@ struct ComparacaoViagensTests {
         #expect(lista.first?.titulo == "R0")
         #expect(ComparacaoViagens.sugestaoDiaria(lista) == dec("160"))
     }
+
+    @Test func viagemDeConvidadoNaoEntraEPropriaAoLadoEntra() {
+        let convidada = viagemComTotal("240", fimDia: 15, dias: 2, titulo: "Convidada")
+        convidada.papel = PapelNaViagem.convidado.rawValue
+        let propria = viagemComTotal("200", fimDia: 10, dias: 2, titulo: "Própria")
+
+        let lista = comparar([convidada, propria])
+
+        #expect(convidada.ehConvidado)
+        #expect(comparar([convidada]).isEmpty)
+        #expect(lista.map(\.cicloId) == [propria.id])
+    }
+
+    @Test func sugestaoComUmaConvidadaEUmaPropriaDaNil() {
+        let convidada = viagemComTotal("240", fimDia: 15, dias: 2, titulo: "Convidada")
+        convidada.papel = PapelNaViagem.convidado.rawValue
+        let propria = viagemComTotal("200", fimDia: 10, dias: 2, titulo: "Própria")
+
+        let lista = comparar([convidada, propria])
+
+        #expect(lista.map(\.cicloId) == [propria.id])
+        #expect(ComparacaoViagens.sugestaoDiaria(lista) == nil)
+    }
+
+    @Test func sugestaoComDuasPropriasEUmaConvidadaDaMedianaSoDasProprias() {
+        // Médias: convidada 120, próprias 100 e 200. Sem a convidada a mediana
+        // é 150; se ela entrasse, a mediana das três seria 120.
+        let convidada = viagemComTotal("240", fimDia: 15, dias: 2, titulo: "Convidada")
+        convidada.papel = PapelNaViagem.convidado.rawValue
+        let propria100 = viagemComTotal("200", fimDia: 10, dias: 2, titulo: "Própria 100")
+        let propria200 = viagemComTotal("400", fimDia: 5, dias: 2, titulo: "Própria 200")
+
+        let lista = comparar([convidada, propria100, propria200])
+
+        #expect(lista.count == 2)
+        #expect(!lista.contains { $0.cicloId == convidada.id })
+        #expect(ComparacaoViagens.sugestaoDiaria(lista) == dec("150"))
+    }
 }

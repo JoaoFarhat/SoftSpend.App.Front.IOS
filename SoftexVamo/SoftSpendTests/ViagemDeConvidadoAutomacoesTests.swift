@@ -302,10 +302,10 @@ struct ViagemDeConvidadoAutomacoesTests {
 
     // MARK: Comparar viagens e sugestão da próxima diária
 
-    /// A convidada encerrada entra na comparação e os gastos valem
-    /// independentemente de quem lançou. Com R$ 300 em 2 dias (média 150) e
-    /// uma viagem própria com média 200, a sugestão é a mediana R$ 175.
-    @Test func viagemDeConvidadoEncerradaEntraNaComparacaoENaSugestao() throws {
+    /// A convidada encerrada não entra na comparação: os gastos dela misturam
+    /// as contas. Mesmo com R$ 300 em 2 dias (média 150) e uma viagem própria
+    /// com média 200, sobra só uma viagem comparável e a sugestão não existe.
+    @Test func viagemDeConvidadoEncerradaNaoEntraNaComparacaoNemNaSugestao() throws {
         let convidada = viagem(titulo: "Convidada", de: 1, ate: 2,
                                convidada: true, diaria: 100, gastoTotalGravado: 300)
         gasto("200", em: dia(convidada, 1), autor: dono, categoria: .ALIMENTACAO)
@@ -319,18 +319,17 @@ struct ViagemDeConvidadoAutomacoesTests {
 
         let lidas = try vivos()
         let comparadas = ComparacaoViagens.comparar(lidas, hoje: agora(20), calendario: cal)
-        let comparada = try #require(comparadas.first { $0.cicloId == convidada.id })
+        #expect(!comparadas.contains { $0.cicloId == convidada.id })
+        let comparada = try #require(comparadas.first { $0.cicloId == propria.id })
+        #expect(comparadas.count == 1)
         #expect(comparada.dias == 2)
-        #expect(comparada.gastoTotal == dec("300"))
-        #expect(comparada.mediaPorDia == dec("150"))
-        #expect(comparada.porCategoria[.ALIMENTACAO] == dec("200"))
-        #expect(comparada.porCategoria[.TRANSPORTE] == dec("100"))
+        #expect(comparada.gastoTotal == dec("400"))
+        #expect(comparada.mediaPorDia == dec("200"))
 
         var sugestao = SugestaoDiariaNovaViagem()
         sugestao.carregar(hoje: agora(20), calendario: cal) { lidas }
 
-        #expect(sugestao.diaria == dec("175"))
-        #expect(sugestao.texto(criando: true, diariaTexto: "")
-            == "Nas suas últimas viagens: R$ 175 por dia")
+        #expect(sugestao.diaria == nil)
+        #expect(sugestao.texto(criando: true, diariaTexto: "") == nil)
     }
 }

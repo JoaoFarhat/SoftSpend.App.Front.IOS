@@ -27,14 +27,15 @@ nonisolated enum ComparacaoViagens {
         let fim: DiaCivil
     }
 
-    /// Viagens encerradas para comparar: sem `deletadoEm`, com estado
-    /// `.encerrada` no `ResumoViagem` e com ao menos um gasto vivo. Ordenadas
-    /// da que terminou por último para a mais antiga, no máximo 10. O
-    /// `calendario` (fuso de quem chama, sem padrão) só acha a data de `hoje`.
+    /// Viagens encerradas para comparar: sem `deletadoEm`, próprias (a viagem
+    /// de convidado mistura gastos de outras contas), com estado `.encerrada`
+    /// no `ResumoViagem` e com ao menos um gasto vivo. Ordenadas da que
+    /// terminou por último para a mais antiga, no máximo 10. O `calendario`
+    /// (fuso de quem chama, sem padrão) só acha a data de `hoje`.
     static func comparar(_ ciclos: [CicloSoftex], hoje: Date,
                          calendario: Calendar) -> [ViagemComparada] {
         let viagens = ciclos.compactMap { ciclo -> ViagemComparada? in
-            guard ciclo.deletadoEm == nil else { return nil }
+            guard ciclo.deletadoEm == nil, !ciclo.ehConvidado else { return nil }
             let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
             guard resumo.estado == .encerrada, let fim = resumo.dias.last?.data else { return nil }
 
