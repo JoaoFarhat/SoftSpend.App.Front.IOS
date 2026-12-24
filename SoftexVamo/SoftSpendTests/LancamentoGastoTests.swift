@@ -459,4 +459,38 @@ struct LancamentoGastoTests {
             try await rascunhoDeEdicao(cenario.gasto).salvar(em: cenario.vm)
         }
     }
+
+    private func salvarMostrandoAviso(_ rascunho: RascunhoGasto, vm: CiclosViewModel) async {
+        do {
+            try await rascunho.salvar(em: vm)
+        } catch {
+            rascunho.aviso = error.localizedDescription
+        }
+    }
+
+    @Test func mesmoAvisoEmDoisSalvamentosContaCadaTentativa() async throws {
+        let cenario = try cenarioDeEdicao()
+        let rascunho = rascunhoDeEdicao(cenario.gasto)
+        cenario.ctx.delete(cenario.gasto)
+        try cenario.ctx.save()
+
+        await salvarMostrandoAviso(rascunho, vm: cenario.vm)
+        #expect(rascunho.aviso == "Este gasto foi apagado. A edição não foi salva.")
+        #expect(rascunho.tentativasComErro == 1)
+
+        await salvarMostrandoAviso(rascunho, vm: cenario.vm)
+        #expect(rascunho.aviso == "Este gasto foi apagado. A edição não foi salva.")
+        #expect(rascunho.tentativasComErro == 2)
+    }
+
+    @Test func limparAvisoNaoContaPostagem() {
+        let rascunho = RascunhoGasto(dia: nil)
+        rascunho.aviso = "Não foi possível salvar o gasto. Tente novamente."
+        #expect(rascunho.tentativasComErro == 1)
+
+        rascunho.aviso = nil
+        #expect(rascunho.tentativasComErro == 1)
+        rascunho.aviso = nil
+        #expect(rascunho.tentativasComErro == 1)
+    }
 }

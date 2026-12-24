@@ -46,6 +46,7 @@ struct PlanosAssinaturaView: View {
             .larguraLegivel()
         }
         .background(Tema.fundo.ignoresSafeArea())
+        .anunciarErro(vm.mensagem?.texto, tentativa: vm.tentativasComErro)
         .navigationTitle("Assinatura")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -254,13 +255,33 @@ struct PlanosAssinaturaView: View {
     }
 
     private var linksLegais: some View {
-        HStack(spacing: Espaco.g) {
-            Link("Termos de Uso", destination: LinksLegais.termos)
-            Link("Política de Privacidade", destination: LinksLegais.privacidade)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Espaco.g) {
+                linkTermos
+                linkPrivacidade
+            }
+            VStack(spacing: 0) {
+                linkTermos
+                linkPrivacidade
+            }
         }
         .font(.footnote)
         .tint(Tema.marcaTexto)
         .frame(maxWidth: .infinity)
+    }
+
+    private var linkTermos: some View {
+        Link("Termos de Uso", destination: LinksLegais.termos)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    private var linkPrivacidade: some View {
+        Link("Política de Privacidade", destination: LinksLegais.privacidade)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 

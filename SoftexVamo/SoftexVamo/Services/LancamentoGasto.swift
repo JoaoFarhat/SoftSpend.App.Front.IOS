@@ -278,7 +278,16 @@ final class RascunhoGasto {
     var lendo = false
     /// Algum resultado da leitura já preencheu os campos.
     var leuComprovante = false
-    var aviso: String?
+    private var avisoGuardado: String?
+    /// Sem `didSet`: o `@Observable` não aceita observador em propriedade armazenada.
+    var aviso: String? {
+        get { avisoGuardado }
+        set {
+            avisoGuardado = newValue
+            if newValue != nil { tentativasComErro += 1 }
+        }
+    }
+    private(set) var tentativasComErro = 0
     var salvando = false
 
     private(set) var camposEditados: Set<Campo> = []
