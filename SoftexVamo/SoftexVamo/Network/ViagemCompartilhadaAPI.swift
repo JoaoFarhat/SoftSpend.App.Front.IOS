@@ -21,6 +21,8 @@ nonisolated protocol ViagemCompartilhadaAPI: Sendable {
     func aceitarConvite(codigo: String) async throws -> CicloSoftex
     /// `GET /ciclos/{id}/participantes`: dono ou convidado.
     func fetchMembros(cicloId: Int) async throws -> [MembroDaViagem]
+    /// `GET /ciclos/{id}`: releitura da viagem depois do "Remover".
+    func fetchCicloById(cicloId: Int) async throws -> CicloSoftex
     /// `DELETE /ciclos/{id}/participantes/{user_id}`: o dono remove qualquer
     /// convidado; o convidado só a si.
     func removerMembro(cicloId: Int, userId: String) async throws
