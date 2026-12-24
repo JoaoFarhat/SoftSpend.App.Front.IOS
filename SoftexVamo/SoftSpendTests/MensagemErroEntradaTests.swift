@@ -18,12 +18,13 @@ struct MensagemErroEntradaTests {
             "Sem conexão com o servidor. Confira a internet e tente de novo.")
     }
 
-    /// Os outros `URLError.Code` da lista (conexão perdida, host não
-    /// encontrado, host inalcançável, dados celulares bloqueados) dão a
-    /// mesma frase de conexão.
+    /// Os outros `URLError.Code` da classificação (conexão perdida, host não
+    /// encontrado, host inalcançável, dados celulares bloqueados, roaming
+    /// desligado, DNS e TLS do portal de Wi-Fi) dão a mesma frase de conexão.
     @Test func outrosCodigosDeRedeViramFraseDeConexao() {
         for code in [URLError.Code.networkConnectionLost, .cannotFindHost,
-                     .cannotConnectToHost, .dataNotAllowed] {
+                     .cannotConnectToHost, .dataNotAllowed, .dnsLookupFailed,
+                     .internationalRoamingOff, .callIsActive, .secureConnectionFailed] {
             #expect(AuthService.mensagemDeErroDeEntrada(URLError(code)) ==
                 "Sem conexão com o servidor. Confira a internet e tente de novo.")
         }

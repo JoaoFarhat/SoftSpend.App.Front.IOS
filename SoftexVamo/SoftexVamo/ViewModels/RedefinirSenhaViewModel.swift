@@ -246,7 +246,7 @@ final class RedefinirSenhaViewModel: ObservableObject {
             default:
                 erro = mensagem.isEmpty ? Texto.inesperado : mensagem
             }
-        } else if error is URLError {
+        } else if ErroDeConexao.tipo(error) != nil {
             erro = Texto.semConexao
         } else {
             erro = Texto.inesperado

@@ -74,6 +74,21 @@ struct ExportarComPendenciasTests {
         return vm
     }
 
+    @Test func mensagemDoExportarSeparaSemRedeServidorEDemaisErros() throws {
+        let semRede = try #require(mensagemDoExportar(URLError(.notConnectedToInternet)))
+        #expect(semRede.titulo == "Sem conexão")
+        #expect(semRede.mensagem == "Você precisa estar online para exportar o relatório.")
+
+        for erro in [URLError(.timedOut), URLError(.secureConnectionFailed)] {
+            let mensagem = try #require(mensagemDoExportar(erro))
+            #expect(mensagem.titulo == "Erro")
+            #expect(mensagem.mensagem == "Sem conexão com o servidor. Confira a internet e tente de novo.")
+        }
+
+        let apiError = APIError.serverError(message: "subscription_required", requestId: "req-9", statusCode: 403)
+        #expect(mensagemDoExportar(apiError) == nil)
+    }
+
     /// Viagem toda enviada: exporta sem chamar o sync.
     @Test func viagemTodaEnviadaExportaSemSync() async throws {
         let (c, _, _) = try viagemSincronizada()
