@@ -253,7 +253,7 @@ struct LancarDeNovoTests {
                                       dias: [diaCivil(10), diaCivil(15)], criadoEm: instante(1))
         let propria = viagem(titulo: "Própria", dias: [diaCivil(12), diaCivil(15)],
                              criadoEm: instante(2))
-        let diaOrigem = try #require(dia(diaCivil(12), de: convidadaDoGasto))
+        let diaOrigem = try #require(dia(diaCivil(10), de: convidadaDoGasto))
         let original = gasto(em: diaOrigem)
 
         let destino = try #require(LancarDeNovo.destino(

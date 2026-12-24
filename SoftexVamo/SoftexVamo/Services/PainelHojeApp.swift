@@ -96,7 +96,7 @@ enum PainelHojeApp {
     @discardableResult
     static func atualizar(contexto: ModelContext, userId: String, hoje: Date = .now,
                           defaults: UserDefaults? = nil, calendario: Calendar,
-                          soEmMemoria: Bool = BancoLocal.semEspacoNoDisco,
+                          soEmMemoria: Bool = BancoLocal.soEmMemoria,
                           buscarCiclos: @MainActor (String, ModelContext) throws -> [CicloSoftex] = {
                               try CiclosLocais.vivosOuErro(userId: $0, em: $1)
                           }) -> Bool {
@@ -155,7 +155,7 @@ enum PainelHojeApp {
     @discardableResult
     static func atualizar(ciclos: [CicloSoftex], userId: String, hoje: Date = .now,
                           defaults: UserDefaults? = nil, calendario: Calendar,
-                          soEmMemoria: Bool = BancoLocal.semEspacoNoDisco) -> Bool {
+                          soEmMemoria: Bool = BancoLocal.soEmMemoria) -> Bool {
         let destino = defaults ?? userDefaults
         let mudou: Bool
         // Com "Bloquear o app" ligado nenhum valor da viagem sai do app: o
