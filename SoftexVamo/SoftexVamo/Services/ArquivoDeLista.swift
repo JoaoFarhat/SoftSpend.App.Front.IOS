@@ -28,7 +28,7 @@ import os
 /// seguida de gravação não correr com outra. O log nunca leva valor, nome de
 /// loja ou de cartão — só o `nomeNoLog` fixo da lista, o nome do arquivo de
 /// quarentena e o erro do sistema.
-final class ArquivoDeLista<Item: Codable> {
+nonisolated final class ArquivoDeLista<Item: Codable> {
     /// Arquivo JSON da lista.
     let arquivo: URL
 
