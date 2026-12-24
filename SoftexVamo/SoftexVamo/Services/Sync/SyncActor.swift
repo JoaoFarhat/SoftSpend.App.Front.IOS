@@ -794,6 +794,7 @@ actor SyncActor: ModelActor {
         )
         let todos = (try? contexto.fetch(descriptor)) ?? []
         // T8: gasto de dia ou ciclo apagado não sobe — o DELETE do pai o remove em cascata.
+        // P4: o gasto parado fica de fora pelo `deveTentar`, mesmo com `forcar`.
         let gastos = todos.filter {
             $0.dia?.ciclo?.userId == userId
                 && $0.dia?.deletadoEm == nil
@@ -875,8 +876,14 @@ actor SyncActor: ModelActor {
                     let erro = classe == .naoEncontrado && estavaNoServidor
                         ? PoliticaDeReenvio.erroGastoNaoEncontrado
                         : PoliticaDeReenvio.textoDaFalha(error)
+                    // P4: a 3ª recusa de conteúdo para o gasto.
+                    let conteudo = PoliticaDeReenvio.ehErroDeConteudo(error)
                     gravarGasto(gastoUUID, etapa: "syncGastos-catch") { atual in
-                        aplicar(.falha(erro), em: atual, agora: agora)
+                        let desfecho = PoliticaDeReenvio.desfechoDaFalhaDoGasto(
+                            erroDeConteudo: conteudo, mudou: FotoGasto(atual) != foto,
+                            tentativasAntes: atual.tentativas, mensagem: erro
+                        )
+                        aplicar(desfecho, em: atual, agora: agora)
                     }
                 }
             }
@@ -925,8 +932,14 @@ actor SyncActor: ModelActor {
                 }
                 registrarFalha("syncComprovantes: envio falhou", error)
                 let erro = PoliticaDeReenvio.textoDaFalha(error)
+                // P4: a 3ª recusa de conteúdo (ex.: 413, nota grande demais) para o gasto.
+                let conteudo = PoliticaDeReenvio.ehErroDeConteudo(error)
                 gravarGasto(gastoUUID, etapa: "syncComprovantes-catch") { atual in
-                    aplicar(.falha(erro), em: atual, agora: agora)
+                    let desfecho = PoliticaDeReenvio.desfechoDaFalhaDoGasto(
+                        erroDeConteudo: conteudo, mudou: FotoGasto(atual) != foto,
+                        tentativasAntes: atual.tentativas, mensagem: erro
+                    )
+                    aplicar(desfecho, em: atual, agora: agora)
                 }
             }
         }

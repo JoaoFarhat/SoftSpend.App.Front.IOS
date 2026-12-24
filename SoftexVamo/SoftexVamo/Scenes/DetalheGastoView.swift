@@ -20,6 +20,8 @@ struct DetalheGastoView: View {
     @State private var confirmandoDescarte = false
     @State private var adicionandoComprovante = false
     @State private var apagando = false
+    /// "Tentar de novo" do gasto parado em andamento (evita o toque duplo).
+    @State private var tentandoDeNovo = false
     /// Falha ao apagar ou anexar. A tela não tem o alerta do ErrorManager, então avisa aqui.
     @State private var erro: String?
     /// Leitura da nota feita uma vez em segundo plano; `nil` enquanto não chegou.
@@ -323,6 +325,13 @@ struct DetalheGastoView: View {
             }
             divisoria
             linha("Envio") { envio(gasto) }
+            // P4: fora da `linha` (que junta tudo num elemento só do
+            // VoiceOver), para cada botão ser um elemento próprio.
+            if EstadoEnvio.de(gasto) == .parouDeEnviar {
+                BotoesGastoParado(aoTocar: { tocar($0, gasto: gasto) }, desabilitado: apagando || tentandoDeNovo)
+                    .padding(.horizontal, Espaco.g)
+                    .padding(.bottom, Espaco.m)
+            }
         }
         .background(Tema.superficie, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
         .padding(.horizontal, Espaco.g + 2)
@@ -335,12 +344,14 @@ struct DetalheGastoView: View {
         let cor: Color = switch estado {
         case .enviado: Tema.texto
         case .aguardando, .aguardandoAssinatura: Tema.textoFraco
-        case .falhou, .apagadoEmOutroAparelho: Tema.estouro
+        case .falhou, .apagadoEmOutroAparelho, .parouDeEnviar: Tema.estouro
         }
         VStack(alignment: .trailing, spacing: 2) {
             if let simbolo = estado.simbolo {
                 Label(estado.rotulo, systemImage: simbolo)
                     .labelStyle(RotuloCompacto())
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(cor)
             } else {
                 Text(estado.rotulo)
@@ -411,6 +422,29 @@ struct DetalheGastoView: View {
             return LeituraComprovanteLocal(situacao: .semNota, imagem: nil)
         }
         return nil
+    }
+
+    /// Botões do gasto parado (P4). "Apagar" abre a mesma confirmação do
+    /// "Apagar gasto" do fim da tela; nada é apagado sem ela.
+    private func tocar(_ acao: AcaoGastoParado, gasto: GastosDia) {
+        switch acao {
+        case .tentarDeNovo:
+            let id = gasto.id
+            tentandoDeNovo = true
+            Task {
+                do {
+                    try await viewModel.tentarDeNovoGasto(gastoId: id)
+                    tentandoDeNovo = false
+                } catch {
+                    tentandoDeNovo = false
+                    // `GastoApagado` e a falha de gravação local já trazem a
+                    // frase de sempre: nenhuma frase nova aqui.
+                    erro = error.localizedDescription
+                }
+            }
+        case .apagar:
+            confirmandoApagar = true
+        }
     }
 
     private func apagar(_ gasto: GastosDia, ciclo: CicloSoftex) {

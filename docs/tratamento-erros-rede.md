@@ -20,7 +20,8 @@ usuário ter o mesmo resultado nos dois aparelhos.
 3. **Só falha de verdade conta tentativa.** Esperar (sem internet, limite por minuto, iPhone
    trancado, assinatura pendente) deixa o item `pending`, sem somar tentativa e sem mensagem de
    erro na tela.
-4. **Erro que repetir não resolve não deve ser repetido para sempre.** Ver §5 (lacuna).
+4. **Erro que repetir não resolve não deve ser repetido para sempre.** Ver §5 (P4: o gasto
+   recusado pelo conteúdo para na 3ª falha).
 5. **Nunca mexer na sessão por erro que não é de sessão.** Só `401` renova token ou desloga.
 
 ## 2. A fila
@@ -104,14 +105,15 @@ Legenda da ação: **Esperar** = `pending` sem tentativa; **Falha** = `marcarFal
 | Sem rede / `URLError` offline | sem conexão | Esperar (rodada nem sai) | HOJE |
 | Timeout (8 s comum, 90 s/300 s upload) | rede lenta ou servidor preso; **não se sabe se o servidor gravou** | Falha. Reenviar é seguro (`client_id`). Conta para o freio P3 | HOJE |
 | `2xx` | ok | `marcarSucesso` (se o item não mudou durante o envio) | HOJE |
-| `400` / `422` | o servidor recusou o conteúdo; repetir igual dá o mesmo erro | Falha hoje; **PROPOSTA P4** (§5) | lacuna |
+| `400` / `422` | o servidor recusou o conteúdo; repetir igual dá o mesmo erro | Gasto: falha nas 2 primeiras e **para** na 3ª (P4, §5). Viagem e dia: falha comum | HOJE |
 | `401` | token vencido | Renovar uma vez e reenviar; se o refresh falha de vez, deslogar. Token de outra conta: `sessaoTrocada`, sem renovar nem deslogar | HOJE |
 | `403 subscription_required` | sem assinatura | Esperar (viagem nova); sem logout; sem descarte | HOJE |
 | Outro `403` | recusa de permissão | Falha | HOJE |
 | `404` com `request_id` | pai ou item apagado em outro aparelho | **Descartar** (viagem no PUT; gasto/dia no POST); **falha** com `erroGastoNaoEncontrado` no PUT do gasto (pode ser só o dia de destino que sumiu; a leitura completa da viagem confirma); exclusão já feita no DELETE | HOJE |
 | `404` sem `request_id` (`"-"`) | rota inexistente: servidor velho ou deploy quebrado, não prova que o item sumiu | Falha, nunca descartar | HOJE |
-| `409` | conflito (ex.: `email_in_use` no cadastro) | Falha hoje; **P4** | lacuna |
-| `413` / `415` | arquivo grande ou tipo não aceito (nota/foto) | Falha hoje; **P4** | lacuna |
+| `409` | conflito (ex.: `email_in_use` no cadastro) | Como o `422` (P4) | HOJE |
+| `413` | arquivo grande demais (nota/foto) | Como o `422` (P4); vale também no envio da nota | HOJE |
+| `415` | tipo de arquivo não aceito | Falha comum (fora da P4, como no Android) | HOJE |
 | `429` limite por minuto | excesso de pedidos | Esperar 60 s e **Parar** a rodada | HOJE |
 | `429 daily_ai_limit` | cota diária de IA (só libera amanhã) | Falha (não é de sync de fila; aparece na leitura por IA) | HOJE |
 | `500` / `502` / `503` / `504` | servidor ou nginx com problema | Falha com backoff. Conta para o freio P3 | HOJE |
@@ -142,24 +144,38 @@ item. Os três itens que falharam seguem o backoff normal; os não alcançados n
 `tentativas` nem `proximaTentativaEm`. Não é uma espera fixa de 60 s: o próximo gatilho decide
 de novo conforme o backoff de cada item (ou `forcar`).
 
-## 5. Lacuna: erro permanente em loop (PROPOSTA P4)
+## 5. Erro de conteúdo: o gasto para e pede ajuda (P4, HOJE)
 
-Hoje **todo** erro que não é 401, um 404-da-API dos casos de descarte, 429 por minuto ou 403 de assinatura cai em
-`marcarFalha` e é retentado **para sempre**, no máximo a cada 1 h. Isso é certo para rede,
-timeout e `5xx`, mas errado para `400`/`422`/`413`/`409` (o mesmo corpo vai dar o mesmo erro):
-o item fica para sempre `failed`, tentando de hora em hora, e o contador "N aguardando envio"
-nunca zera. Proposta, a decidir pelo produto:
+Decidido em 24/12, igual nos dois apps (desenho no §6 do `docs/tratamento-erros-rede.md` do
+Android). Antes, **todo** erro que não era 401, 404 de descarte, 429 por minuto ou 403 de
+assinatura caía em `marcarFalha` e era retentado para sempre, de hora em hora, sem aviso.
 
-- Erros **de conteúdo** (`400`, `409`, `413`, `415`, `422`): depois de **3** falhas seguidas com
-  o mesmo status, o item para de ser retentado sozinho e fica `failed` **"precisa de você"**:
-  a tela mostra o motivo (já existe, via `syncError`) e um botão "Tentar de novo" (zera
-  `tentativas`) e, onde couber, "Editar" ou "Descartar". Sai da contagem de "aguardando envio"
-  e entra num aviso próprio ("N itens precisam de ajuda").
+- **Quem para:** só o **gasto** (POST e PUT do gasto e o envio da nota dele). Viagem e dia
+  seguem a falha comum.
+- **Quando:** `APIError.serverError` com `400`, `409`, `413` ou `422`
+  (`PoliticaDeReenvio.ehErroDeConteudo`). Na falha que leva `tentativas` a **3** o gasto fica
+  `failed`, `proximaTentativaEm = nil` e `syncError = PoliticaDeReenvio.erroParouDeEnviar`
+  ("Não foi possível enviar este gasto"). As falhas 1 e 2 são backoff comum. Rede, `5xx`, `403`,
+  `404` (com ou sem `request_id`), `429` e `daily_ai_limit` **nunca** param. Gasto que já tinha
+  3 ou mais falhas antes da versão para no próximo erro de conteúdo (aceito).
+- **Mudança durante o envio:** recusa de conteúdo com o gasto mexido no meio foi da versão
+  antiga — vira "mudou durante o envio" (`pending`, `tentativas = 0`) e a versão nova sobe na
+  passada seguinte.
+- **Sem migração:** o marcador é o `syncError` (`Syncavel.parouDeEnviar` = `failed` com esse
+  texto). Como "sem prazo" quer dizer "tentar já", o `PoliticaDeReenvio.deveTentar` devolve
+  `false` para o parado **inclusive com `forcar`**: ele fica fora de `syncGastos`,
+  `syncComprovantes` e `syncDeletions` (abrir o app, rede voltar e compra não o reativam).
+- **Saídas:** "Tentar de novo" (`CiclosViewModel.tentarDeNovoGasto`): `pending`, sem erro,
+  `tentativas = 0`, sem prazo, e pede `sync(forcar: true)`. Editar o gasto, mexer na nota ou
+  apagar (`deleteGasto`, com a confirmação de sempre) zeram do mesmo jeito
+  (`PoliticaDeReenvio.recomecar`). Apagado sem `backendId` sai sem requisição; com `backendId`,
+  o DELETE sobe.
+- **Tela:** `EstadoEnvio.parouDeEnviar` (triângulo, rótulo "Não foi possível enviar este
+  gasto", sem detalhe) na linha "Envio" do `DetalheGastoView`, com `BotoesGastoParado`
+  ("Tentar de novo" e "Apagar"; com letra de acessibilidade um embaixo do outro, texto
+  quebrando em linhas). A lista usa o mesmo triângulo (`IconeEstadoEnvio`).
+- O gasto parado continua na contagem "N alterações aguardando envio" (não há aviso próprio).
 - Erros **transitórios** (timeout, rede, `5xx`): sem teto de tentativas, mantém a espera de 1 h.
-  O freio P3 só economiza a rodada atual depois de 3 seguidas; não descarta o item nem impede a
-  retentativa depois. Tentar mais que isso não custa nada, e perder o gasto custa muito.
-- O `422` do total da viagem acima do limite (`total_da_viagem_acima_do_limite`) já tem texto
-  próprio; seria o primeiro caso da lista.
 
 ## 6. Como o Android deve implementar
 
@@ -223,12 +239,16 @@ Com um servidor falso que devolve o status configurado e uma hora controlada:
 16. Texto do `syncError`: timeout vira "Sem conexão com o servidor. O app tenta de novo
     sozinho."; `APIError` com frase mantém a frase; erro de sistema/decodificação vira
     "Não foi possível enviar. O app tenta de novo sozinho." — nunca o texto cru em inglês.
-17. (se P4 for aprovada) `422` três vezes seguidas: para de retentar, mostra o motivo, sai da
-    contagem de aguardando; "Tentar de novo" zera.
+17. P4 (casos 15 a 23 do §7 do Android, em `SoftSpendTests/GastoParadoSyncTests.swift`,
+    `GastoParadoTelaTests.swift` e `PoliticaDeReenvioTests.swift`): `400`/`409`/`413`/`422`
+    no POST, `422` no PUT e `413` na nota — falhas 1 e 2 com backoff, a 3ª para; `500`, `503`,
+    rede, `403`, `404` sem `request_id` e `daily_ai_limit` dez vezes nunca param; parado não é
+    tentado nem com `forcar` e os outros sobem; "Tentar de novo", editar e apagar (com e sem
+    `backendId`); falha, falha, sucesso, falha, falha não para; troca de conta na 3ª falha não
+    grava; os botões inteiros com a maior letra.
 
 ## 8. Decisões que não são só técnicas
 
-- **P4** muda o que o usuário vê (um estado novo "precisa de ajuda" e um botão): decidir se
-  entra agora ou depois do Android alcançar o iOS.
+- **P4** decidida em 24/12 (sim, nos dois apps) e feita no iOS (§5).
 - **P2** é só técnica e barata; pode entrar nos dois apps na mesma rodada. **P3** já
   vale no iOS e o Android deve acompanhar (§6).

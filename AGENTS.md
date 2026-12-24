@@ -393,6 +393,21 @@ restantes não rodam, mesmo com `forcar: true`. Testes em
 `SoftSpendTests/BackoffComSorteioTests.swift` e
 `SoftSpendTests/LimitePorMinutoTests.swift`.
 
+**Gasto parado por erro de conteúdo (P4, `docs/tratamento-erros-rede.md` §5, igual ao
+Android)**: só o gasto (POST, PUT e nota). `400`/`409`/`413`/`422`
+(`PoliticaDeReenvio.ehErroDeConteudo`) na falha que leva `tentativas` a 3 →
+`desfechoDaFalhaDoGasto` devolve `.parouDeEnviar`: `.failed`, sem prazo,
+`syncError = erroParouDeEnviar` ("Não foi possível enviar este gasto"; é o marcador, sem
+V5). Falhas 1 e 2 são backoff comum; recusa de conteúdo com o gasto mexido no meio é
+`.mudouDuranteEnvio`. Viagem e dia nunca param. `deveTentar` devolve `false` para o
+parado (`Syncavel.parouDeEnviar`) **mesmo com `forcar`**, então ele fica fora de todas as
+etapas e das exclusões. Saídas zeram com `PoliticaDeReenvio.recomecar`:
+`CiclosViewModel.tentarDeNovoGasto` (pede o envio), `editGasto`, `anexarComprovante`,
+`removerComprovante` e `deleteGasto`. Tela: `EstadoEnvio.parouDeEnviar` e
+`BotoesGastoParado` ("Tentar de novo"/"Apagar", empilhados com letra de acessibilidade)
+no `DetalheGastoView`; "Apagar" abre a confirmação de sempre. Testes em
+`SoftSpendTests/GastoParadoSyncTests.swift` e `GastoParadoTelaTests.swift`.
+
 **Token trancado (iPhone bloqueado no meio do envio)**: os tokens ficam no
 Keychain com `WhenUnlockedThisDeviceOnly`. Além do `lerAccessToken`/
 `lerRefreshToken` (`String?`), o `CofreDeTokens` tem `buscarAccessToken`/
