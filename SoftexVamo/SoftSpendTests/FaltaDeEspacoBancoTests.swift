@@ -7,25 +7,29 @@ import SwiftData
 /// `BancoLocal.acaoAposFalhaDeAbertura` decide pelo erro que derrubou a
 /// abertura do `ModelContainer`: falta de espaço não move arquivo nenhum
 /// (o banco abre só em memória e o app avisa para liberar espaço — o
-/// `.sqlite` com o que ainda não subiu fica intacto); qualquer outro erro
-/// segue como sempre, para a quarentena.
+/// `.sqlite` com o que ainda não subiu fica intacto), com ou sem o arquivo;
+/// o erro passageiro está em `ErroPassageiroBancoTests`; qualquer outro
+/// erro segue como sempre, para a quarentena.
 struct FaltaDeEspacoBancoTests {
-    @Test func arquivoSemEspaco() {
+    @Test(arguments: [true, false])
+    func arquivoSemEspaco(arquivoExiste: Bool) {
         // 640 = NSFileWriteOutOfSpaceError: escrita recusada por disco cheio.
         let erro = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
-        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro) == .emMemoriaSemEspaco)
+        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro, arquivoExiste: arquivoExiste) == .emMemoriaSemEspaco)
     }
 
-    @Test func sqliteCheio() {
+    @Test(arguments: [true, false])
+    func sqliteCheio(arquivoExiste: Bool) {
         // 13 = SQLITE_FULL, a forma que o Core Data dá ao erro do SQLite.
         let erro = NSError(domain: NSSQLiteErrorDomain, code: 13)
-        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro) == .emMemoriaSemEspaco)
+        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro, arquivoExiste: arquivoExiste) == .emMemoriaSemEspaco)
     }
 
-    @Test func enospc() {
+    @Test(arguments: [true, false])
+    func enospc(arquivoExiste: Bool) {
         // ENOSPC (28): a mesma falta de espaço um andar abaixo, em POSIX.
         let erro = NSError(domain: NSPOSIXErrorDomain, code: 28)
-        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro) == .emMemoriaSemEspaco)
+        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro, arquivoExiste: arquivoExiste) == .emMemoriaSemEspaco)
     }
 
     @Test func espacoEmErroSubjacente() {
@@ -34,47 +38,43 @@ struct FaltaDeEspacoBancoTests {
         let sqlite = NSError(domain: NSSQLiteErrorDomain, code: 13)
         let erro = NSError(domain: NSCocoaErrorDomain, code: 256,
                            userInfo: [NSUnderlyingErrorKey: sqlite])
-        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro) == .emMemoriaSemEspaco)
+        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro, arquivoExiste: true) == .emMemoriaSemEspaco)
     }
 
-    @Test func bancoIncompativelMoveParaQuarentena() {
+    @Test(arguments: [true, false])
+    func bancoIncompativelMoveParaQuarentena(arquivoExiste: Bool) {
         // 134100 = NSPersistentStoreIncompatibleVersionHashError, o erro
         // típico de banco de build antiga que não bate com o plano.
         let erro = NSError(domain: NSCocoaErrorDomain, code: 134100)
-        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro) == .quarentena)
-    }
-
-    @Test func sqliteOcupadoMoveParaQuarentena() {
-        // SQLITE_BUSY (5) não é falta de espaço.
-        let erro = NSError(domain: NSSQLiteErrorDomain, code: 5)
-        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro) == .quarentena)
+        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro, arquivoExiste: arquivoExiste) == .quarentena)
     }
 
     @Test func erroQualquerMoveParaQuarentena() {
         let erro = NSError(domain: "dominio.qualquer", code: 42)
-        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro) == .quarentena)
+        #expect(BancoLocal.acaoAposFalhaDeAbertura(erro, arquivoExiste: true) == .quarentena)
     }
 
     @Test func textoDoAviso() {
         #expect(BancoLocal.avisoSemEspaco == "Sem espaço no iPhone; libere espaço e abra de novo")
+        #expect(BancoLocal.MotivoSoEmMemoria.semEspaco.aviso == BancoLocal.avisoSemEspaco)
     }
 
     /// O atalho do Apple Pay não grava nada com o banco só em memória (o
     /// gasto sumiria ao fechar o app e a resposta "registrado" enganaria a
-    /// pessoa): `true` devolve a resposta honesta, `false` segue o fluxo
+    /// pessoa): com motivo devolve a resposta honesta, `nil` segue o fluxo
     /// normal.
     @Test func atalhoRecusaQuandoSemEspaco() {
-        #expect(RegistrarGastoIntent.respostaSemEspaco(semEspaco: true)
+        #expect(RegistrarGastoIntent.respostaSoEmMemoria(.semEspaco)
             == "Sem espaço no iPhone; libere espaço e lance no app.")
     }
 
     @Test func atalhoSegueNormalComEspaco() {
-        #expect(RegistrarGastoIntent.respostaSemEspaco(semEspaco: false) == nil)
+        #expect(RegistrarGastoIntent.respostaSoEmMemoria(nil) == nil)
     }
 }
 
-/// "Lançar em …" da folha das compras sem viagem com o iPhone sem espaço
-/// (`BancoLocal.semEspacoNoDisco`, banco aberto só em memória):
+/// "Lançar em …" da folha das compras sem viagem com o banco só em memória
+/// (`BancoLocal.soEmMemoria`: sem espaço ou erro passageiro):
 /// `RegistroApplePay.lancar` recusa com `ErroRegistro.semEspaco` **antes**
 /// de gravar — o gasto não entra no contexto e a compra fica na fila para
 /// ser lançada depois; gravar perderia os dois ao fechar o app. Com espaço,

@@ -56,11 +56,11 @@ final class AuthService: ObservableObject {
     /// Costura de teste: a limpeza local da conta excluída (exigência das
     /// lojas, docs/publicacao.md §2 e docs/exclusao-de-conta.md). Em produção
     /// roda no `mainContext` do `BancoLocal.container`, o mesmo das telas.
-    /// Com o banco só em memória (sem espaço no iPhone), "apagar" não tiraria
-    /// nada do arquivo de verdade: lança e o marcador fica para a próxima
-    /// abertura.
+    /// Com o banco só em memória (sem espaço no iPhone ou erro passageiro na
+    /// abertura), "apagar" não tiraria nada do arquivo de verdade: lança e o
+    /// marcador fica para a próxima abertura.
     var apagarDadosLocais: (String) throws -> Void = { userId in
-        guard !BancoLocal.semEspacoNoDisco else { throw ErroApagarDadosLocais.bancoSoEmMemoria }
+        guard !BancoLocal.soEmMemoria else { throw ErroApagarDadosLocais.bancoSoEmMemoria }
         try ApagarDadosLocais.apagar(userId: userId, contexto: BancoLocal.container.mainContext)
     }
 

@@ -52,7 +52,7 @@ enum LembreteFimDoDiaApp {
     static func replanejar(ciclos: [CicloSoftex], userId: String, agora: Date = .now,
                            central: CentralDeLembretes? = nil,
                            defaults: UserDefaults = .standard,
-                           semEspaco: Bool = BancoLocal.semEspacoNoDisco,
+                           semEspaco: Bool = BancoLocal.soEmMemoria,
                            bloqueado: Bool? = nil,
                            calendario: Calendar = .current) -> Task<Void, Never>? {
         guard !semEspaco else { return nil }
@@ -78,7 +78,7 @@ enum LembreteFimDoDiaApp {
     static func replanejar(contexto: ModelContext, userId: String, agora: Date = .now,
                            central: CentralDeLembretes? = nil,
                            defaults: UserDefaults = .standard,
-                           semEspaco: Bool = BancoLocal.semEspacoNoDisco,
+                           semEspaco: Bool = BancoLocal.soEmMemoria,
                            bloqueado: Bool? = nil,
                            calendario: Calendar = .current,
                            buscarCiclos: @MainActor (String, ModelContext) throws -> [CicloSoftex] = {

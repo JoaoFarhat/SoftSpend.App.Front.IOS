@@ -32,8 +32,8 @@ nonisolated enum ResultadoRegistro: Equatable {
 nonisolated enum ErroRegistro: Error, Equatable {
     /// `lancar` num dia sem viagem ligada (não há `gasto_total` a atualizar).
     case diaSemViagem
-    /// iPhone sem espaço (`BancoLocal.semEspacoNoDisco`): o banco abriu só em
-    /// memória — gravar agora perderia o gasto ao fechar o app, e a compra
+    /// Banco só em memória (`BancoLocal.soEmMemoria`: iPhone sem espaço ou
+    /// erro passageiro na abertura) — gravar agora perderia o gasto ao fechar o app, e a compra
     /// sairia da fila para sempre. A recusa vem antes de gravar e sem tirar
     /// da fila: liberado o espaço, a compra ainda está lá para lançar.
     case semEspaco
@@ -267,7 +267,8 @@ enum RegistroApplePay {
     /// é lançado. Assim a compra nunca fica lançada e ao mesmo tempo visível
     /// para um segundo toque criar o gasto de novo.
     ///
-    /// `semEspaco` espelha `BancoLocal.semEspacoNoDisco` e entra por parâmetro
+    /// `semEspaco` espelha `BancoLocal.soEmMemoria` (sem espaço ou erro
+    /// passageiro; o nome ficou do primeiro caso) e entra por parâmetro
     /// para o teste: `true` recusa com `ErroRegistro.semEspaco` **antes** de
     /// gravar e sem tirar da fila — com o banco só em memória, o gasto e a
     /// compra se perderiam ao fechar o app. `salvar` é a costura que deixa o
@@ -275,7 +276,7 @@ enum RegistroApplePay {
     static func lancar(_ compra: CompraAguardandoViagem, em dia: DiaSoftex,
                        contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
-                       semEspaco: Bool = BancoLocal.semEspacoNoDisco,
+                       semEspaco: Bool = BancoLocal.soEmMemoria,
                        salvar: @MainActor (ModelContext) throws -> Void = { try $0.save() }) throws {
         guard !semEspaco else { throw ErroRegistro.semEspaco }
         guard dia.ciclo != nil else { throw ErroRegistro.diaSemViagem }
