@@ -135,7 +135,7 @@ struct AvisoDiariaAgendaTests {
         "\(tipo)-\(ciclo.id.uuidString)-\(dia)"
     }
 
-    func verificar(_ ciclo: CicloSoftex, central: CentralDeAvisosFalsa,
+    private func verificar(_ ciclo: CicloSoftex, central: CentralDeAvisosFalsa,
                    defaults: UserDefaults, podePedirPermissao: Bool = true) -> Task<Void, Never>? {
         AvisoDiaria.verificar(ciclo: ciclo, hoje: d(21), calendario: cal,
                               central: central, defaults: defaults,
