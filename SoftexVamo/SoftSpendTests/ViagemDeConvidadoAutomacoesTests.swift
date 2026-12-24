@@ -221,9 +221,9 @@ struct ViagemDeConvidadoAutomacoesTests {
 
     // MARK: Viagem do Apple Pay em sobreposição
 
-    /// A viagem de convidado entra na escolha do Apple Pay como qualquer
-    /// outra: contendo hoje e tendo começado antes, ela vence a viagem própria.
-    @Test func viagemEDiaEscolheConvidadaQuandoElaComecouPrimeiro() throws {
+    /// A viagem própria vence a de convidado quando as duas cobrem o dia,
+    /// mesmo que a convidada tenha começado antes.
+    @Test func viagemEDiaEscolhePropriaMesmoComConvidadaComecandoAntes() throws {
         let convidada = viagem(titulo: "Convidada", de: 18, ate: 24, convidada: true)
         let propria = viagem(titulo: "Própria", de: 20, ate: 25)
         gasto("30", em: dia(convidada, 21), autor: dono)
@@ -234,13 +234,13 @@ struct ViagemDeConvidadoAutomacoesTests {
         let destino = try #require(RegistroApplePay.viagemEDia(
             para: agora(21), userId: userId, ciclos: try vivos(), calendario: cal))
 
-        #expect(destino.ciclo.id == convidada.id)
-        #expect(destino.ciclo.id != propria.id)
+        #expect(destino.ciclo.id == propria.id)
+        #expect(destino.ciclo.id != convidada.id)
         #expect(destino.dia.diaCivil == DiaCivil.de("2026-07-21"))
     }
 
-    /// A regra continua simétrica: quando a viagem própria começou antes, é
-    /// ela que vence a convidada no mesmo dia.
+    /// Quando a viagem própria começou antes, também é ela que vence a
+    /// convidada no mesmo dia.
     @Test func viagemEDiaEscolhePropriaQuandoElaComecouPrimeiro() throws {
         let propria = viagem(titulo: "Própria", de: 18, ate: 24)
         let convidada = viagem(titulo: "Convidada", de: 20, ate: 25, convidada: true)

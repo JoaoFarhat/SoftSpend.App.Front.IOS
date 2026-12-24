@@ -336,6 +336,14 @@ nonisolated func comecouAntes(_ a: CicloSoftex, _ iniA: DiaCivil, que b: CicloSo
     iniA != iniB ? iniA < iniB : a.criadoEm < b.criadoEm
 }
 
+/// Ordem da sobreposição para receber um gasto: a viagem que não é de
+/// convidado vence; entre duas do mesmo papel, vale `comecouAntes`.
+nonisolated func venceParaReceberGasto(_ a: CicloSoftex, _ iniA: DiaCivil,
+                                       que b: CicloSoftex, _ iniB: DiaCivil) -> Bool {
+    if a.ehConvidado != b.ehConvidado { return !a.ehConvidado }
+    return comecouAntes(a, iniA, que: b, iniB)
+}
+
 enum ValoresViagem {
     /// Diária = total / dias, arredondada a 2 casas (`.plain`). `dias <= 0` devolve 0.
     nonisolated static func diaria(total: Decimal, dias: Int) -> Decimal {

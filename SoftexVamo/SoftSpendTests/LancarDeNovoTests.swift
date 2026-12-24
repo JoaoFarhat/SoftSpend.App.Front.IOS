@@ -41,11 +41,12 @@ struct LancarDeNovoTests {
 
     @discardableResult
     func viagem(titulo: String = "Cuiabá, MT", userId: String? = nil,
-                dias: [DiaCivil], criadoEm: Date? = nil) -> CicloSoftex {
+                convidada: Bool = false, dias: [DiaCivil], criadoEm: Date? = nil) -> CicloSoftex {
         let ciclo = CicloSoftex(userId: userId ?? self.userId, valor_total: 700,
                                 gasto_total: 0, periodo: "13/12 - 15/12", diaria: 100,
                                 titulo: titulo, dias: [])
         ciclo.criadoEm = criadoEm ?? instante(1)
+        if convidada { ciclo.papel = PapelNaViagem.convidado.rawValue }
         ctx.insert(ciclo)
         for data in dias {
             let dia = DiaSoftex(dia: data, saldo: 100)
@@ -229,7 +230,7 @@ struct LancarDeNovoTests {
         #expect(destino.dia.diaCivil != diaCivil(13))
     }
 
-    @Test func viagemDoGastoValeQuandoContemHojeMesmoComSobreposicao() throws {
+    @Test func viagemEmSobreposicaoUsaAMesmaEscolhaDoRegistroRapido() throws {
         let maisAntiga = viagem(titulo: "Mais antiga", dias: [diaCivil(10), diaCivil(15)],
                                 criadoEm: instante(1))
         let doGasto = viagem(titulo: "Do gasto", dias: [diaCivil(12), diaCivil(15)],
@@ -237,13 +238,27 @@ struct LancarDeNovoTests {
         let diaOrigem = try #require(dia(diaCivil(12), de: doGasto))
         let original = gasto(em: diaOrigem)
 
-        // A escolha geral do registro rápido usa a sobreposta que começou
-        // primeiro; no "Lançar de novo", a viagem do gasto tem preferência
-        // quando ela contém hoje.
+        // Mesmo sendo a viagem do gasto copiado, ela não tem preferência: a
+        // escolha por data é única e, entre duas próprias, vence a que começou antes.
         let destino = try #require(LancarDeNovo.destino(
             gasto: original, ciclos: [maisAntiga, doGasto], hoje: instante(15), calendario: cal))
 
-        #expect(destino.ciclo === doGasto)
+        #expect(destino.ciclo === maisAntiga)
+        #expect(destino.dia.diaCivil == diaCivil(15))
+    }
+
+    @Test func viagemPropriaVenceConvidadaDoGastoQuandoAsDuasContemHoje() throws {
+        let convidadaDoGasto = viagem(titulo: "Convidada", convidada: true,
+                                      dias: [diaCivil(10), diaCivil(15)], criadoEm: instante(1))
+        let propria = viagem(titulo: "Própria", dias: [diaCivil(12), diaCivil(15)],
+                             criadoEm: instante(2))
+        let diaOrigem = try #require(dia(diaCivil(12), de: convidadaDoGasto))
+        let original = gasto(em: diaOrigem)
+
+        let destino = try #require(LancarDeNovo.destino(
+            gasto: original, ciclos: [convidadaDoGasto, propria], hoje: instante(15), calendario: cal))
+
+        #expect(destino.ciclo === propria)
         #expect(destino.dia.diaCivil == diaCivil(15))
     }
 

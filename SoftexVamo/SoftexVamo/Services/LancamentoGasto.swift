@@ -746,8 +746,9 @@ func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
 }
 
 /// Destino do "Lançar de novo": sempre um dia de data igual a hoje — nunca o
-/// primeiro dia da viagem por falta de hoje. Se a viagem do gasto não tem
-/// hoje, vale a mesma escolha do registro rápido (`RegistroApplePay.viagemEDia`).
+/// primeiro dia da viagem por falta de hoje. Vale a mesma escolha do registro
+/// rápido (`RegistroApplePay.viagemEDia`), inclusive quando a viagem do gasto
+/// também cobre hoje.
 @MainActor
 enum LancarDeNovo {
     static let avisoSemViagemHoje =
@@ -756,12 +757,6 @@ enum LancarDeNovo {
 
     static func destino(gasto: GastosDia, ciclos: [CicloSoftex], hoje: Date,
                         calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
-        let diaHoje = DiaCivil(instante: hoje, fuso: calendario.timeZone)
-        if let cicloDoGasto = gasto.dia?.ciclo,
-           cicloDoGasto.deletadoEm == nil,
-           let dia = diasValidos(cicloDoGasto).first(where: { $0.diaCivil == diaHoje }) {
-            return (cicloDoGasto, dia)
-        }
         guard let userId = gasto.dia?.ciclo?.userId, !userId.isEmpty else { return nil }
         return RegistroApplePay.viagemEDia(para: hoje, userId: userId, ciclos: ciclos,
                                            calendario: calendario)
