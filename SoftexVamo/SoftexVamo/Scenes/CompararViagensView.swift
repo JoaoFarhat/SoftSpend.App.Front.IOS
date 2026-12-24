@@ -215,7 +215,7 @@ struct CompararViagensView: View {
 
     private func linha(_ viagem: ViagemNaComparacao) -> some View {
         let empilhar = ModeloComparacaoViagens.empilharLinha(dynamicTypeSize)
-        Button {
+        return Button {
             vm.alternarSelecao(viagem.id)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
