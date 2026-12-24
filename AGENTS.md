@@ -364,6 +364,18 @@ uma data de calendário pura em todo o app — `DiaCivil`
   pela leitura da lista) ou que tem `deletadoEm` lança `ViagemApagada` antes
   de gravar; o `NewCicloView` mostra "Esta viagem foi apagada. A edição não
   foi salva." e o formulário não fecha. Testes em `CiclosViewModelTests`.
+- A edição acha a viagem pelo id local: `editCiclo(id: UUID, …)`
+  (`editCiclo(cicloId: Int, …)` só acha o `UUID` pelo `backendId` e
+  delega). Viagem que ainda não subiu (criada sem internet ou parada em
+  "Assinatura necessária") edita como as outras: fica `.pending` e o
+  `syncCiclos` a sobe num `POST` só, já com os campos novos; dia tirado que
+  nunca subiu sai sem pedido (T7). O `NewCicloView` só segura a edição sem
+  os dias locais. Se a resposta do `POST` (deduplicada pelo `client_id`,
+  resposta anterior perdida) não bate com o enviado em título, total,
+  diária, período ou moeda (`SyncActor.respostaDiferenteDoEnviado`), o
+  `backendId` é gravado e a viagem fica `.pending` (`mudouDuranteEnvio`):
+  a passada seguinte manda o `PUT`. Testes em
+  `SoftSpendTests/EditarViagemNaoEnviadaTests.swift`.
 - Datas da fatura (`CompraLida.data`, `fechamento`, `vencimento`) continuam
   `Date` (início do dia no fuso do aparelho, por causa do `DatePicker`), mas o
   texto `"yyyy-MM-dd"` passa pelo `DiaCivil` (`DiaFatura.data(de:fuso:)`/
