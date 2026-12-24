@@ -30,6 +30,8 @@ nonisolated enum ConviteDaViagem {
     /// A frase de limite que o app já usa (`RedefinirSenhaViewModel.Texto.muitasTentativas`).
     static let fraseLimite = "Muitas tentativas. Tente de novo em instantes."
     static let fraseNovoCodigoCancela = "Gerar um novo código cancela o anterior."
+    /// O botão que gera o primeiro código da tela. O texto já existia; não é frase nova.
+    static let rotuloGerarCodigo = "Gerar código"
     static let fraseConviteCancelado = "Convite cancelado. O código não vale mais."
     /// A viagem ainda não subiu (sem `backendId`): não há o que convidar no servidor.
     static let fraseViagemNaoEnviada = "A viagem ainda está sendo enviada. Tente de novo em instantes."
@@ -90,8 +92,10 @@ nonisolated enum ConviteDaViagem {
 
 // MARK: - Convidar (dono)
 
-/// Estado da tela "Convidar". O código fica só aqui, em memória, enquanto a
-/// tela está aberta (`esquecer()` no fim).
+/// Estado da tela "Convidar". Abrir só lê a viagem e guarda o `backendId`;
+/// o código nasce no "Gerar código" da pessoa, porque gerar cancela o código
+/// anterior no servidor. O código fica só aqui, em memória, enquanto a tela
+/// está aberta.
 @MainActor
 final class ConvidarViewModel: ObservableObject {
     @Published private(set) var codigo: String?
@@ -113,15 +117,18 @@ final class ConvidarViewModel: ObservableObject {
         self.assinatura = assinatura
     }
 
-    /// `POST /ciclos/{id}/convites`. O servidor cancela os códigos abertos
-    /// ao gerar outro. `cicloId` é o `backendId` da viagem.
-    func gerar(cicloId: Int?) async {
-        guard !ocupado else { return }
-        erro = nil
-        guard let cicloId else {
-            erro = ConviteDaViagem.fraseViagemNaoEnviada
+    /// `POST /ciclos/{id}/convites`, chamado pelo "Gerar código" (ou pelo
+    /// "Gerar novo código" com código na tela). O servidor cancela os códigos
+    /// abertos ao gerar outro. Usa o `backendId` lido na abertura.
+    func gerar() async {
+        guard !ocupado, jaAbriu else { return }
+        guard let cicloId = backendId else {
+            // Convidado, falha de leitura e viagem ainda não enviada já têm a
+            // frase da abertura; sem ela, a viagem não subiu ao servidor.
+            if erro == nil { erro = ConviteDaViagem.fraseViagemNaoEnviada }
             return
         }
+        erro = nil
         guard estaConectado() else {
             erro = ConviteDaViagem.fraseSemConexao
             return
@@ -139,8 +146,8 @@ final class ConvidarViewModel: ObservableObject {
     }
 
     /// `DELETE /ciclos/{id}/convites`: não exige assinatura.
-    func cancelar(cicloId: Int?) async {
-        guard !ocupado, let cicloId else { return }
+    func cancelar() async {
+        guard !ocupado, let cicloId = backendId else { return }
         erro = nil
         guard estaConectado() else {
             erro = ConviteDaViagem.fraseSemConexao
@@ -158,15 +165,32 @@ final class ConvidarViewModel: ObservableObject {
         }
     }
 
-    /// Primeira geração, ao abrir a tela. Roda uma vez só por tela: voltar
-    /// da folha do "Compartilhar" (ou outro `.task` repetido) não pode gerar
-    /// outro código, que cancelaria o que acabou de ser enviado.
-    func gerarAoAbrir(cicloId: Int?) async {
+    /// Abertura da tela: só lê a viagem e guarda o id dela no servidor. Não
+    /// chama a API — gerar um código aqui cancelaria sem aviso um código já
+    /// enviado. A busca é síncrona porque o `ModelContext` pertence ao
+    /// MainActor; a tela a passa dentro do `.task`, nunca lê no `body`.
+    func abrir(buscarCiclo: () throws -> CicloSoftex?) {
         guard !jaAbriu else { return }
         jaAbriu = true
-        await gerar(cicloId: cicloId)
+        do {
+            guard let viagem = try buscarCiclo() else {
+                erro = ConviteDaViagem.fraseInesperada
+                return
+            }
+            guard viagem.papelNaViagem == .dono else {
+                erro = AvisoDaViagem.fraseSoODono
+                return
+            }
+            backendId = viagem.backendId
+            if backendId == nil {
+                erro = ConviteDaViagem.fraseViagemNaoEnviada
+            }
+        } catch {
+            erro = FrasesDeErroLocal.leitura
+        }
     }
 
+    private var backendId: Int?
     private var jaAbriu = false
 
     private func tratar(_ error: Error) {
