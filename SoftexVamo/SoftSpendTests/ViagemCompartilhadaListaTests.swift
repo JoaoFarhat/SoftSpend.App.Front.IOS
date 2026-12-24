@@ -19,7 +19,7 @@ extension CiclosViewModelTests {
 
     func vmCompartilhado(api: FakeListasAPI = FakeListasAPI(paginas: []),
                          avisos: CaixaDeAvisosEmMemoria = CaixaDeAvisosEmMemoria()) -> CiclosViewModel {
-        let vm = CiclosViewModel(api: api, estaConectado: { true }, semEspaco: { false }, observarRede: false)
+        let vm = CiclosViewModel(api: api, estaConectado: { true }, soEmMemoria: { nil }, observarRede: false)
         let usuario = usuarioCompartilhado()
         vm.lerUsuario = { usuario }
         vm.modelContext = ctx

@@ -56,7 +56,7 @@ struct EditarViagemNaoEnviadaTests {
     func viewModel() throws -> (CiclosViewModel, CicloSoftex) {
         let ctx = ModelContext(container)
         let ciclo = try #require(try ctx.fetch(FetchDescriptor<CicloSoftex>()).first)
-        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false }, observarRede: false)
+        let vm = CiclosViewModel(estaConectado: { false }, soEmMemoria: { nil }, observarRede: false)
         vm.pedirEnvio = {}
         vm.modelContext = ctx
         vm.allCiclos = [ciclo]

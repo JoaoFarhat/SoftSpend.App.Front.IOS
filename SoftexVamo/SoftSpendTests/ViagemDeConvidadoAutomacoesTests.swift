@@ -153,7 +153,7 @@ struct ViagemDeConvidadoAutomacoesTests {
         #expect(resposta.userId == "")
 
         let api = FakeListasAPI(paginas: [[resposta]], diasPorCiclo: [77: []])
-        let vm = CiclosViewModel(api: api, estaConectado: { true }, semEspaco: { false }, observarRede: false)
+        let vm = CiclosViewModel(api: api, estaConectado: { true }, soEmMemoria: { nil }, observarRede: false)
         let usuario = UserModel(id: userId, nome: "Bia", username: "bia", email: "bia@teste.com")
         vm.lerUsuario = { usuario }
         vm.modelContext = ctx

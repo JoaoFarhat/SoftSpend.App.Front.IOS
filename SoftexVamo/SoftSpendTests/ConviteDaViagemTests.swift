@@ -69,7 +69,7 @@ struct ConviteDaViagemTests {
 
     func ciclosVM(dias: [Int: [DiaSoftex]] = [:]) -> (CiclosViewModel, FakeListasAPI) {
         let listas = FakeListasAPI(paginas: [], diasPorCiclo: dias)
-        let vm = CiclosViewModel(api: listas, estaConectado: { true }, semEspaco: { false }, observarRede: false)
+        let vm = CiclosViewModel(api: listas, estaConectado: { true }, soEmMemoria: { nil }, observarRede: false)
         let usuario = UserModel(id: Self.conta, nome: "Bia", username: "bia", email: "bia@teste.com")
         vm.lerUsuario = { usuario }
         vm.modelContext = ctx

@@ -68,7 +68,7 @@ struct ParticipantesDaViagemTests {
 
     func ciclosVM(conta: String, avisos: CaixaDeAvisosEmMemoria = CaixaDeAvisosEmMemoria()) -> CiclosViewModel {
         let vm = CiclosViewModel(api: FakeListasAPI(paginas: []), estaConectado: { true },
-                                 semEspaco: { false }, observarRede: false)
+                                 soEmMemoria: { nil }, observarRede: false)
         let usuario = UserModel(id: conta, nome: "Pessoa", username: "pessoa", email: "pessoa@teste.com")
         vm.lerUsuario = { usuario }
         vm.modelContext = ctx
