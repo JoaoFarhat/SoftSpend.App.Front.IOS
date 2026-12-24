@@ -123,6 +123,11 @@ nonisolated extension CicloSoftex: Syncavel {}
 `ComprovanteCrypto` também é `nonisolated` porque é acessado de propriedades
 `@Transient` do `GastosDia` (que é `nonisolated`).
 
+`ArquivoDeLista` fica `nonisolated` mesmo quando todas as chamadas de hoje
+nascem no MainActor: o estado já é protegido pela trava própria e a anotação
+evita o `deinit` isolado da classe genérica, que quebra o compilador do Xcode
+26.3 no build Release para iOS 17 (`EarlyPerfInliner`, bug do Swift).
+
 `NetworkManager` e `APIConfig` são `Sendable` com membros `nonisolated` para
 que as chamadas de rede feitas a partir do `SyncActor` (background) não façam
 hop para o MainActor e bloqueiem a UI. Sem isso, todo `await
