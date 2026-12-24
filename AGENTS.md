@@ -1316,8 +1316,13 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   `BloqueioDoApp.aoMudarAtivo`.
 - Toda saída de sessão (`AuthService.encerrarSessao`: sair, login ilegível,
   sessão recusada e a exclusão de conta) chama `apagarLembretes`
-  (`removerTodos`, sem olhar chave nem espaço). `AuthService.deTeste()` o
-  deixa vazio.
+  (`removerTodos`, sem olhar chave nem espaço), `apagarAvisosDeDiaria`
+  (`AvisoDiaria.removerDaCentral`: `removeAllDeliveredNotifications` tira
+  todos os entregues do app; entre os pendentes, só os ids de
+  `AvisoDiaria.ehIdDeAviso`, prefixos `80-`/`passou-`; as chaves
+  `avisosDiariaEnviados` não mudam) e `apagarRelatoriosExportados`
+  (`relatorio_*` da pasta temporária; falha só vai ao log, sem nome de
+  arquivo). `AuthService.deTeste()` deixa as três vazias.
 - Permissão (regra 7), só em dois momentos: ligar a chave "Lembrete de fim
   do dia" do Perfil (`pedirPermissaoAoLigar`) e salvar um gasto numa viagem
   `.durante` no `ConfirmarGastoView` (`pedirPermissaoDepoisDoGasto`, chave

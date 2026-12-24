@@ -119,6 +119,12 @@ enum AvisoDiaria: Equatable {
         }
     }
 
+    /// O identificador é de um aviso de diária. Só estes pendentes saem na
+    /// saída da conta; os `lembrete-` seguem com o `LembreteFimDoDiaApp`.
+    nonisolated static func ehIdDeAviso(_ id: String) -> Bool {
+        id.hasPrefix("80-") || id.hasPrefix("passou-")
+    }
+
     /// Título e texto da notificação, como na tela 13. Com "Bloquear o app"
     /// ligado (`bloqueado`, docs/bloqueio-do-app.md) a notificação não
     /// mostra valor nem cidade — os mesmos textos do Android.
@@ -277,6 +283,28 @@ enum AvisoDiaria: Equatable {
             registrar(chaves, em: defaults)
         }
         return .agendar
+    }
+
+    /// Tira da Central o que a conta que saiu deixou visível ou a caminho:
+    /// todas as notificações entregues do app e os pendentes de diária. Os
+    /// `lembrete-` pendentes não entram aqui — o `LembreteFimDoDiaApp` os
+    /// remove pela fila dele. As chaves de avisos já dados no `UserDefaults`
+    /// ficam como estão.
+    @discardableResult
+    static func removerDaCentral() -> Task<Void, Never> {
+        let central = UNUserNotificationCenter.current()
+        central.removeAllDeliveredNotifications()
+        return Task { @MainActor in
+            let ids = await central.pendingNotificationRequests()
+                .map(\.identifier)
+                .filter { ehIdDeAviso($0) }
+            if !ids.isEmpty {
+                central.removePendingNotificationRequests(withIdentifiers: ids)
+            }
+            // Um aviso que era pendente na leitura pode ter sido entregue
+            // durante o `await`: a segunda limpeza cobre essa janela.
+            central.removeAllDeliveredNotifications()
+        }
     }
 }
 
