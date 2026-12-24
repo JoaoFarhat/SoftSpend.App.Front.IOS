@@ -1271,7 +1271,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Services/LembreteFimDoDia.swift`: só a conta (`planejar`), sem
   `UserNotifications`. Um lembrete às 20h por noite da viagem do início
   (`cicloDoInicio`, estado `.durante`), de hoje até 14 dias, só em dia sem
-  gasto vivo; `id` = `"lembrete-<cicloId>-yyyy-MM-dd"`. Testes em
+  gasto vivo; `id` = `"lembrete-<cicloId>-yyyy-MM-dd"`, sempre gregoriano.
+  O `quando` é o instante das 20h convertido para os componentes do próprio
+  `calendario` (com `era`, sem `timeZone`; no gregoriano sem `era`), para o
+  gatilho ler o ano certo no calendário budista ou japonês. Testes em
   `LembreteFimDoDiaTests.swift`.
 - `Services/CentralDeLembretes.swift`: protocolo `CentralDeLembretes`
   (`idsPendentes`, `adicionar`, `remover(ids:)`, `permissao`,
