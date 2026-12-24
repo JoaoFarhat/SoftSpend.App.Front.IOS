@@ -46,9 +46,23 @@ nonisolated enum ConviteDaViagem {
     }
 
     /// Texto digitado → código: maiúsculas, sem espaço (nem quebra de linha),
-    /// no máximo 8 caracteres.
+    /// no máximo 8 caracteres. Numa mensagem com "código"/"codigo" seguida
+    /// de espaços ou dois-pontos e do código, usa só esse código (um hífen no
+    /// meio é ignorado).
     static func normalizar(_ texto: String) -> String {
-        String(texto.filter { !$0.isWhitespace }.uppercased().prefix(tamanhoDoCodigo))
+        let padrao = #"\b(?:código|codigo)\b[\s:]+([A-Za-z0-9-]{8,9})(?![A-Za-z0-9-])"#
+        if let regex = try? NSRegularExpression(pattern: padrao, options: [.caseInsensitive]),
+           let achado = regex.firstMatch(in: texto, range: NSRange(texto.startIndex..., in: texto)),
+           let trecho = Range(achado.range(at: 1), in: texto) {
+            let candidato = String(texto[trecho])
+            let semHifen = candidato.filter { $0 != "-" }
+            if semHifen.count == tamanhoDoCodigo,
+               candidato.count - semHifen.count <= 1,
+               !candidato.hasPrefix("-"), !candidato.hasSuffix("-") {
+                return semHifen.uppercased()
+            }
+        }
+        return String(texto.filter { !$0.isWhitespace }.uppercased().prefix(tamanhoDoCodigo))
     }
 
     /// "Convidar" só aparece para o dono, numa viagem que não foi apagada.

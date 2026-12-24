@@ -232,6 +232,23 @@ struct ConviteDaViagemTests {
         #expect(ConviteDaViagem.normalizar("") == "")
     }
 
+    @Test func mensagemDeCompartilharViraSoOCodigo() {
+        let mensagem = ConviteDaViagem.textoParaCompartilhar("ABCD2345")
+        #expect(ConviteDaViagem.normalizar(mensagem) == "ABCD2345")
+    }
+
+    @Test func codigoDepoisDeDoisPontosAceitaHifenNoMeio() {
+        #expect(ConviteDaViagem.normalizar("Código: abcd-2345") == "ABCD2345")
+        #expect(ConviteDaViagem.normalizar("CÓDIGO: abcd-2345") == "ABCD2345")
+        #expect(ConviteDaViagem.normalizar("codigo abcd2345") == "ABCD2345")
+        #expect(ConviteDaViagem.normalizar("código:abcd2345") == "ABCD2345")
+    }
+
+    @Test func mensagemColadaDepoisDeDigitadoViraSoOCodigo() {
+        let mensagem = "AB" + ConviteDaViagem.textoParaCompartilhar("ABCD2345")
+        #expect(ConviteDaViagem.normalizar(mensagem) == "ABCD2345")
+    }
+
     @Test func soEntraComOitoCaracteres() {
         let vm = entrar(FakeConviteAPI())
 
@@ -268,6 +285,21 @@ struct ConviteDaViagemTests {
         let gastos = try ctx.fetch(FetchDescriptor<GastosDia>())
         #expect(Set(gastos.compactMap(\.backendId)) == [81, 82])
         #expect(gastos.allSatisfy { $0.dia?.ciclo?.id == viagem.id })
+    }
+
+    @Test func entrarColandoAMensagemDoCompartilharMandaSoOCodigo() async throws {
+        let api = FakeConviteAPI(viagemDoAceite: { Self.viagemDoAceite(7) })
+        let (ciclos, _) = ciclosVM()
+        let vm = entrar(api)
+        vm.editar("AB")
+        vm.editar("AB" + ConviteDaViagem.textoParaCompartilhar("ABCD2345"))
+        #expect(vm.codigo == "ABCD2345")
+
+        let id = await vm.entrar { try await ciclos.receberViagemDoConvite($0) }
+
+        #expect(id != nil)
+        #expect(api.chamadas == [.aceitar(codigo: "ABCD2345")])
+        #expect(vm.erro == nil)
     }
 
     /// Quem já participa (ou é o dono) recebe a viagem (200): abre a mesma
