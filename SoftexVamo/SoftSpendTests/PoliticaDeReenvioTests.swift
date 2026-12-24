@@ -130,6 +130,7 @@ struct PoliticaDeReenvioTests {
             PoliticaDeReenvio.erroGastoNaoEncontrado,
             PoliticaDeReenvio.erroAssinaturaNecessaria,
             PoliticaDeReenvio.erroNotaNaoAbre,
+            PoliticaDeReenvio.erroParouDeEnviar,
         ]
 
         for frase in frases {
@@ -165,6 +166,8 @@ struct PoliticaDeReenvioTests {
         // desfeita — volta a `.synced`, sem mensagem, sem prazo e sem
         // contar tentativa.
         CasoDesfecho(desfecho: .desfeito, status: .synced, tentativas: 2, syncError: nil, espera: nil, contaTentativa: false),
+        CasoDesfecho(desfecho: .parouDeEnviar, status: .failed, tentativas: 3,
+                     syncError: PoliticaDeReenvio.erroParouDeEnviar, espera: nil, contaTentativa: true),
     ]
 
     @Test(arguments: casosDesfecho)
@@ -268,6 +271,72 @@ struct PoliticaDeReenvioTests {
         let repetida = contador.registrarFalha(URLError(.timedOut), no: lote)
         #expect(!repetida)
         #expect(contador.seguidas == 1)
+    }
+
+    // MARK: Erro de conteúdo para o gasto (P4)
+
+    @Test func marcadorDoGastoParadoEhODoAndroid() {
+        #expect(PoliticaDeReenvio.erroParouDeEnviar == "Não foi possível enviar este gasto")
+        #expect(PoliticaDeReenvio.falhasParaPararGasto == 3)
+    }
+
+    /// Só `serverError` 400, 409, 413 e 422 é erro de conteúdo.
+    @Test(arguments: [
+        (400, true), (409, true), (413, true), (422, true),
+        (401, false), (403, false), (404, false), (415, false), (429, false),
+        (500, false), (503, false),
+    ])
+    func erroDeConteudoSoComOsQuatroStatus(status: Int, conteudo: Bool) {
+        let erro = APIError.serverError(message: "x", requestId: "r1", statusCode: status)
+        #expect(PoliticaDeReenvio.ehErroDeConteudo(erro) == conteudo)
+    }
+
+    @Test func outrosErrosNaoSaoDeConteudo() {
+        #expect(!PoliticaDeReenvio.ehErroDeConteudo(URLError(.timedOut)))
+        #expect(!PoliticaDeReenvio.ehErroDeConteudo(APIError.unknown))
+        #expect(!PoliticaDeReenvio.ehErroDeConteudo(APIError.chaveIndisponivel))
+        #expect(!PoliticaDeReenvio.ehErroDeConteudo(
+            APIError.serverError(message: APIError.codigoLimiteDiarioIA, requestId: "r1", statusCode: 429)))
+    }
+
+    /// Falhas 1 e 2 de conteúdo são falha comum; a que leva a 3 para.
+    /// Erro que não é de conteúdo nunca para; mudança no meio também não.
+    @Test func desfechoDaFalhaDoGasto() {
+        typealias P = PoliticaDeReenvio
+        #expect(P.desfechoDaFalhaDoGasto(erroDeConteudo: true, tentativasAntes: 0, mensagem: "m") == .falha("m"))
+        #expect(P.desfechoDaFalhaDoGasto(erroDeConteudo: true, tentativasAntes: 1, mensagem: "m") == .falha("m"))
+        #expect(P.desfechoDaFalhaDoGasto(erroDeConteudo: true, tentativasAntes: 2, mensagem: "m") == .parouDeEnviar)
+        // Já tinha 3 ou mais falhas de antes da versão: para no próximo erro de conteúdo.
+        #expect(P.desfechoDaFalhaDoGasto(erroDeConteudo: true, tentativasAntes: 7, mensagem: "m") == .parouDeEnviar)
+        #expect(P.desfechoDaFalhaDoGasto(erroDeConteudo: false, tentativasAntes: 9, mensagem: "m") == .falha("m"))
+        #expect(P.desfechoDaFalhaDoGasto(erroDeConteudo: true, mudou: true, tentativasAntes: 2, mensagem: "m") == .mudouDuranteEnvio)
+        #expect(P.desfechoDaFalhaDoGasto(erroDeConteudo: false, mudou: true, tentativasAntes: 2, mensagem: "m") == .falha("m"))
+    }
+
+    /// O parado não é tentado nem com `forcar`; nada mais muda no `deveTentar`.
+    @Test func gastoParadoNaoEhTentadoNemComForcar() {
+        let agora = Date(timeIntervalSince1970: 1_000_000)
+        let parado = ItemDeReenvio(tentativas: 3, proximaTentativaEm: nil, syncStatus: .failed,
+                                   syncError: PoliticaDeReenvio.erroParouDeEnviar)
+        #expect(parado.parouDeEnviar)
+        #expect(!PoliticaDeReenvio.deveTentar(parado, agora: agora, forcar: false))
+        #expect(!PoliticaDeReenvio.deveTentar(parado, agora: agora, forcar: true))
+
+        // Mesmo texto fora de `.failed` não é parado.
+        let pendente = ItemDeReenvio(tentativas: 3, proximaTentativaEm: nil, syncStatus: .pending,
+                                     syncError: PoliticaDeReenvio.erroParouDeEnviar)
+        #expect(!pendente.parouDeEnviar)
+        #expect(PoliticaDeReenvio.deveTentar(pendente, agora: agora, forcar: false))
+    }
+
+    @Test func recomecarVoltaParaAFilaDoZero() {
+        let item = ItemDeReenvio(tentativas: 3, proximaTentativaEm: Date(timeIntervalSince1970: 5), syncStatus: .failed,
+                                 syncError: PoliticaDeReenvio.erroParouDeEnviar)
+        PoliticaDeReenvio.recomecar(item)
+        #expect(item.syncStatus == .pending)
+        #expect(item.tentativas == 0)
+        #expect(item.syncError == nil)
+        #expect(item.proximaTentativaEm == nil)
     }
 
     // MARK: Pode estar no servidor (T7)

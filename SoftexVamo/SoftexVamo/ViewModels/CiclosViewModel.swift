@@ -1984,6 +1984,8 @@ final class CiclosViewModel: ObservableObject {
             throw GastoApagado()
         }
         try gasto.gravarComprovante(imageData, crypto: crypto)
+        // Gasto parado (P4): a nota nova é conteúdo novo, vale tentar do zero.
+        if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.comprovanteMime = mime
         gasto.comprovanteParaRemover = false
         gasto.syncStatus = .pending
@@ -2001,6 +2003,7 @@ final class CiclosViewModel: ObservableObject {
         guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
             throw GastoApagado()
         }
+        if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.removerComprovante()
         gasto.comprovanteParaRemover = true
         gasto.syncStatus = .pending
@@ -2011,6 +2014,25 @@ final class CiclosViewModel: ObservableObject {
         }
     }
     
+    /// "Tentar de novo" do gasto parado (P4): volta para a fila do zero
+    /// (`.pending`, sem erro, `tentativas = 0`, sem prazo) e pede o envio
+    /// forçado. Gasto que não está parado fica como está.
+    func tentarDeNovoGasto(gastoId: UUID) async throws {
+        guard let modelContext else {
+            throw Self.erroDeGravacaoLocal()
+        }
+        guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
+            throw GastoApagado()
+        }
+        guard gasto.parouDeEnviar else { return }
+        PoliticaDeReenvio.recomecar(gasto)
+        try salvarContexto(modelContext)
+
+        Task {
+            await pedirEnvio()
+        }
+    }
+
     private func encontrarGasto(id: UUID) -> GastosDia? {
         let descriptor = FetchDescriptor<GastosDia>(
             predicate: #Predicate { $0.id == id }
@@ -2048,6 +2070,11 @@ final class CiclosViewModel: ObservableObject {
         // Sempre marca (com ou sem backendId): o syncDeletions decide. Com envio
         // já tentado e sem backendId, ele recupera o id e manda o DELETE (T7);
         // nunca enviado, só marca como feito, sem requisição.
+        // Gasto parado (P4): volta do zero antes de marcar, senão o
+        // `syncDeletions` o deixaria de fora para sempre. Sem `backendId`, o
+        // servidor recusou todo POST dele: sai sem requisição; com `backendId`,
+        // o DELETE sobe.
+        if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.deletadoEm = Date()
         gasto.syncStatus = .pending
         try salvarContexto(modelContext)
@@ -2112,6 +2139,10 @@ final class CiclosViewModel: ObservableObject {
         // Editar um gasto pode passar da diária: o saldo do dia fica negativo
         // e a interface mostra quanto passou.
 
+        // Gasto parado (P4): o conteúdo mudou, vale tentar do zero. Fora
+        // desse caso a edição não mexe em `tentativas` nem no prazo (caso 10
+        // do §7: o `sync(forcar: true)` é que o tenta na hora).
+        if gastoLocal.parouDeEnviar { PoliticaDeReenvio.recomecar(gastoLocal) }
         gastoLocal.titulo = LimiteTexto.titulo(titulo)
         gastoLocal.valor = value
         gastoLocal.categoria = categoria
