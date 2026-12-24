@@ -35,6 +35,33 @@ struct ConviteDaViagemTests {
         ConvidarViewModel(api: api, estaConectado: { conectado }, assinatura: assinatura ?? self.assinatura())
     }
 
+    /// Viagem local lida pela abertura do "Convidar" (dono, já no servidor,
+    /// salvo quando o teste manda o contrário).
+    func guardarViagemConvite(backendId: Int? = 7,
+                              papel: PapelNaViagem = .dono) throws -> CicloSoftex {
+        let viagem = CicloSoftex(userId: Self.conta, valor_total: 300, gasto_total: 0,
+                                 periodo: "01/07 - 03/07", diaria: 100, titulo: "Lisboa", dias: [])
+        viagem.backendId = backendId
+        viagem.papel = papel.rawValue
+        ctx.insert(viagem)
+        try ctx.save()
+        return viagem
+    }
+
+    func abrir(_ vm: ConvidarViewModel, viagem: CicloSoftex) {
+        vm.abrir {
+            try CiclosLocais.comIdOuErro(id: viagem.id, em: ctx)
+        }
+    }
+
+    func convidarAberto(_ api: FakeConviteAPI, backendId: Int? = 7,
+                        papel: PapelNaViagem = .dono, conectado: Bool = true,
+                        assinatura: AssinaturaViewModel? = nil) throws -> ConvidarViewModel {
+        let vm = convidar(api, conectado: conectado, assinatura: assinatura)
+        abrir(vm, viagem: try guardarViagemConvite(backendId: backendId, papel: papel))
+        return vm
+    }
+
     func entrar(_ api: FakeConviteAPI, conectado: Bool = true,
                 assinatura: AssinaturaViewModel? = nil) -> EntrarComCodigoViewModel {
         EntrarComCodigoViewModel(api: api, estaConectado: { conectado }, assinatura: assinatura ?? self.assinatura())
@@ -80,13 +107,41 @@ struct ConviteDaViagemTests {
 
     // MARK: Gerar
 
+    private enum ErroLeituraConvite: Error {
+        case falhou
+    }
+
+    /// Abrir a tela não gera código: um código já enviado continua valendo
+    /// até a pessoa pedir outro.
+    @Test func abrirNaoChamaAGeracao() throws {
+        let api = FakeConviteAPI(codigos: ["AAAA1111"])
+
+        let vm = try convidarAberto(api)
+
+        #expect(api.chamadas.isEmpty)
+        #expect(vm.codigo == nil)
+        #expect(!vm.ocupado)
+        #expect(vm.erro == nil)
+    }
+
+    @Test func gerarCodigoChamaUmaVezEPoeOCodigo() async throws {
+        let api = FakeConviteAPI(codigos: ["AAAA1111"])
+        let vm = try convidarAberto(api)
+
+        await vm.gerar()
+
+        #expect(api.chamadas == [.gerar(cicloId: 7)])
+        #expect(vm.codigo == "AAAA1111")
+        #expect(vm.erro == nil)
+    }
+
     @Test func gerarMostraOCodigoSemGravarEmDisco() async throws {
         // Código único, para a busca no disco não achar outro texto igual.
         let codigo = "Q" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(7))
         let api = FakeConviteAPI(codigos: [codigo])
-        let vm = convidar(api)
+        let vm = try convidarAberto(api)
 
-        await vm.gerar(cicloId: 7)
+        await vm.gerar()
 
         #expect(vm.codigo == codigo)
         #expect(vm.expiraEm == Date(timeIntervalSince1970: 1_800_000_000))
@@ -122,83 +177,108 @@ struct ConviteDaViagemTests {
         return false
     }
 
-    @Test func gerarOutroTrocaOCodigo() async {
+    @Test func gerarOutroTrocaOCodigo() async throws {
         let api = FakeConviteAPI(codigos: ["AAAA1111", "BBBB2222"])
-        let vm = convidar(api)
+        let vm = try convidarAberto(api)
 
-        await vm.gerar(cicloId: 7)
-        await vm.gerar(cicloId: 7)
+        await vm.gerar()
+        await vm.gerar()
 
         #expect(vm.codigo == "BBBB2222")
         #expect(api.chamadas == [.gerar(cicloId: 7), .gerar(cicloId: 7)])
         #expect(ConviteDaViagem.fraseNovoCodigoCancela == "Gerar um novo código cancela o anterior.")
     }
 
-    /// Voltar da folha do "Compartilhar" roda o `.task` de novo: não pode
-    /// gerar outro código (cancelaria o que acabou de ser enviado).
-    @Test func gerarAoAbrirSoUmaVez() async {
-        let api = FakeConviteAPI(codigos: ["AAAA1111", "BBBB2222"])
-        let vm = convidar(api)
-
-        await vm.gerarAoAbrir(cicloId: 7)
-        await vm.gerarAoAbrir(cicloId: 7)
-
-        #expect(vm.codigo == "AAAA1111")
-        #expect(api.chamadas == [.gerar(cicloId: 7)])
-    }
-
-    @Test func gerarSemViagemNoServidorNaoChamaAAPI() async {
+    @Test func viagemNaoSincronizadaNaoChamaServidor() async throws {
         let api = FakeConviteAPI()
-        let vm = convidar(api)
+        let vm = try convidarAberto(api, backendId: nil)
 
-        await vm.gerar(cicloId: nil)
+        #expect(vm.codigo == nil)
+        #expect(vm.erro == ConviteDaViagem.fraseViagemNaoEnviada)
+        #expect(api.chamadas.isEmpty)
+
+        await vm.gerar()
 
         #expect(vm.codigo == nil)
         #expect(vm.erro == ConviteDaViagem.fraseViagemNaoEnviada)
         #expect(api.chamadas.isEmpty)
     }
 
-    @Test func gerarSemInternetNaoEnfileira() async {
+    @Test func viagemDeConvidadoNaoChamaServidor() async throws {
         let api = FakeConviteAPI()
-        let vm = convidar(api, conectado: false)
+        let vm = try convidarAberto(api, papel: .convidado)
 
-        await vm.gerar(cicloId: 7)
+        #expect(vm.codigo == nil)
+        #expect(vm.erro == AvisoDaViagem.fraseSoODono)
+        #expect(api.chamadas.isEmpty)
+
+        await vm.gerar()
+
+        #expect(vm.codigo == nil)
+        #expect(vm.erro == AvisoDaViagem.fraseSoODono)
+        #expect(api.chamadas.isEmpty)
+    }
+
+    @Test func falhaDeLeituraNaoChamaServidor() async {
+        let api = FakeConviteAPI()
+        let vm = convidar(api)
+
+        vm.abrir(buscarCiclo: { () throws -> CicloSoftex? in
+            throw ErroLeituraConvite.falhou
+        })
+
+        #expect(vm.codigo == nil)
+        #expect(vm.erro == FrasesDeErroLocal.leitura)
+        #expect(api.chamadas.isEmpty)
+
+        await vm.gerar()
+
+        #expect(vm.codigo == nil)
+        #expect(vm.erro == FrasesDeErroLocal.leitura)
+        #expect(api.chamadas.isEmpty)
+    }
+
+    @Test func gerarSemInternetNaoEnfileira() async throws {
+        let api = FakeConviteAPI()
+        let vm = try convidarAberto(api, conectado: false)
+
+        await vm.gerar()
 
         #expect(vm.erro == "Sem conexão. Tente de novo quando voltar.")
         #expect(api.chamadas.isEmpty)
     }
 
-    @Test func gerarSemAssinaturaAbreOsPlanos() async {
+    @Test func gerarSemAssinaturaAbreOsPlanos() async throws {
         let api = FakeConviteAPI()
         api.falhar(com: erroServidor("subscription_required", 403))
         let planos = assinatura()
-        let vm = convidar(api, assinatura: planos)
+        let vm = try convidarAberto(api, assinatura: planos)
 
-        await vm.gerar(cicloId: 7)
+        await vm.gerar()
 
         #expect(planos.planosAbertos)
         #expect(vm.erro == nil)
         #expect(vm.codigo == nil)
     }
 
-    @Test func gerarComLimiteMostraAFraseDeLimite() async {
+    @Test func gerarComLimiteMostraAFraseDeLimite() async throws {
         let api = FakeConviteAPI()
         api.falhar(com: erroServidor("Rate limit exceeded", 429))
-        let vm = convidar(api)
+        let vm = try convidarAberto(api)
 
-        await vm.gerar(cicloId: 7)
+        await vm.gerar()
 
         #expect(vm.erro == RedefinirSenhaViewModel.Texto.muitasTentativas)
     }
 
     // MARK: Cancelar
 
-    @Test func cancelarApagaOCodigoDaTela() async {
+    @Test func cancelarApagaOCodigoDaTela() async throws {
         let api = FakeConviteAPI()
-        let vm = convidar(api)
-        await vm.gerar(cicloId: 7)
+        let vm = try convidarAberto(api)
+        await vm.gerar()
 
-        await vm.cancelar(cicloId: 7)
+        await vm.cancelar()
 
         #expect(vm.codigo == nil)
         #expect(vm.expiraEm == nil)
@@ -207,14 +287,15 @@ struct ConviteDaViagemTests {
         #expect(api.chamadas == [.gerar(cicloId: 7), .cancelar(cicloId: 7)])
     }
 
-    @Test func cancelarSemInternetMantemOCodigo() async {
+    @Test func cancelarSemInternetMantemOCodigo() async throws {
         let api = FakeConviteAPI()
         var conectado = true
         let vm = ConvidarViewModel(api: api, estaConectado: { conectado }, assinatura: assinatura())
-        await vm.gerar(cicloId: 7)
+        abrir(vm, viagem: try guardarViagemConvite())
+        await vm.gerar()
         conectado = false
 
-        await vm.cancelar(cicloId: 7)
+        await vm.cancelar()
 
         #expect(vm.codigo == "ABCD2345")
         #expect(!vm.cancelado)
@@ -383,6 +464,13 @@ struct ConviteDaViagemTests {
 
     @Test func fraseDeLimiteEAQueOAppJaUsa() {
         #expect(ConviteDaViagem.fraseLimite == RedefinirSenhaViewModel.Texto.muitasTentativas)
+    }
+
+    /// Sem código, o aviso e o botão usam só os textos que já existiam; o
+    /// rótulo do botão é também o `accessibilityLabel` na tela.
+    @Test func avisoEBotaoGerarCodigoReusamOsTextosExistentes() {
+        #expect(ConviteDaViagem.fraseNovoCodigoCancela == "Gerar um novo código cancela o anterior.")
+        #expect(ConviteDaViagem.rotuloGerarCodigo == "Gerar código")
     }
 
     // MARK: Quem vê o "Convidar"

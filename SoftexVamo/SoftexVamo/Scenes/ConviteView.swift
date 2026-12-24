@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import SwiftData
 import UIKit
 
 // MARK: - Convidar
@@ -16,12 +17,10 @@ import UIKit
 struct ConvidarView: View {
     let cicloId: UUID
 
-    @EnvironmentObject private var viewModel: CiclosViewModel
+    @Environment(\.modelContext) private var contexto
     @StateObject private var modelo = ConvidarViewModel()
     @State private var confirmarNovoCodigo = false
     @State private var copiado = false
-
-    private var backendId: Int? { viewModel.ciclo(id: cicloId)?.backendId }
 
     var body: some View {
         ScrollView {
@@ -43,9 +42,15 @@ struct ConvidarView: View {
                             .font(.body)
                             .foregroundStyle(Tema.texto)
                     }
-                    BotaoPrincipal("Gerar código") {
-                        Task { await modelo.gerar(cicloId: backendId) }
+                    Text(ConviteDaViagem.fraseNovoCodigoCancela)
+                        .font(.footnote)
+                        .foregroundStyle(Tema.textoFraco)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(ConviteDaViagem.fraseNovoCodigoCancela)
+                    BotaoPrincipal(ConviteDaViagem.rotuloGerarCodigo) {
+                        Task { await modelo.gerar() }
                     }
+                    .accessibilityLabel(ConviteDaViagem.rotuloGerarCodigo)
                 }
 
                 if let erro = modelo.erro {
@@ -64,10 +69,14 @@ struct ConvidarView: View {
         .background(Tema.fundo.ignoresSafeArea())
         .navigationTitle("Convidar")
         .navigationBarTitleDisplayMode(.large)
-        .task { await modelo.gerarAoAbrir(cicloId: backendId) }
+        .task {
+            modelo.abrir {
+                try CiclosLocais.comIdOuErro(id: cicloId, em: contexto)
+            }
+        }
         .confirmationDialog("Gerar outro código?", isPresented: $confirmarNovoCodigo, titleVisibility: .visible) {
             Button("Gerar novo código") {
-                Task { await modelo.gerar(cicloId: backendId) }
+                Task { await modelo.gerar() }
             }
             Button("Voltar", role: .cancel) {}
         } message: {
@@ -132,7 +141,7 @@ struct ConvidarView: View {
                 .font(.footnote)
                 .foregroundStyle(Tema.textoFraco)
             Button("Cancelar convite", role: .destructive) {
-                Task { await modelo.cancelar(cicloId: backendId) }
+                Task { await modelo.cancelar() }
             }
             .font(.subheadline.weight(.semibold))
             .padding(.top, Espaco.p)

@@ -953,12 +953,16 @@ folha de planos do `MainView` precisa abrir por cima.
   `ConviteDaViagem.podeConvidar` (papel `dono`, viagem não apagada). O
   convidado também não vê "Editar viagem"/"Excluir viagem" (nem o "Editar
   viagem" do Início).
-- `ConvidarViewModel`: `gerarAoAbrir` gera uma vez por tela (voltar do
-  "Compartilhar" não gera outro, o que cancelaria o código enviado);
-  "Gerar outro código" pede confirmação com "Gerar um novo código cancela o
-  anterior."; "Cancelar convite" é o `DELETE` (sem assinatura). O código
-  só fica no `@Published` da tela: nunca é gravado nem vai para log. Sem
-  `backendId`, não chama a API.
+- `ConvidarViewModel`: `abrir` só lê a viagem (a tela passa a busca local,
+  `CiclosLocais.comIdOuErro`) e guarda o `backendId`; nunca chama o
+  `POST /ciclos/{id}/convites` ao abrir — abrir de novo não pode cancelar
+  sem aviso um código já enviado. Sem código, a tela mostra "Gerar um novo
+  código cancela o anterior." acima do "Gerar código"; só esse botão (ou o
+  "Gerar novo código" com código na tela) chama o `POST`. Convidado, viagem
+  sem `backendId` e falha de leitura não chamam o servidor. "Gerar outro
+  código" pede confirmação com a mesma frase; "Cancelar convite" é o
+  `DELETE` (sem assinatura) e só aparece com código. O código só fica no
+  `@Published` da tela: nunca é gravado nem vai para log.
 - `EntrarComCodigoViewModel`: `editar` normaliza (`ConviteDaViagem.normalizar`:
   maiúsculas, sem espaço, até 8); `entrar(receber:)` chama o
   `POST /convites/aceitar` e passa a viagem a
