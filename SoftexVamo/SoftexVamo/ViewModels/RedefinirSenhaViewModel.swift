@@ -253,7 +253,7 @@ final class RedefinirSenhaViewModel: ObservableObject {
             default:
                 registrarErro(mensagem.isEmpty ? Texto.inesperado : mensagem)
             }
-        } else if error is URLError {
+        } else if ErroDeConexao.tipo(error) != nil {
             registrarErro(Texto.semConexao)
         } else {
             registrarErro(Texto.inesperado)

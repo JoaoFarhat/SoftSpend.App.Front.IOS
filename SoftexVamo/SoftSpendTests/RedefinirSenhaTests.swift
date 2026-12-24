@@ -83,6 +83,15 @@ struct RedefinirSenhaTests {
         #expect(vm.erro == RedefinirSenhaViewModel.Texto.semConexao)
     }
 
+    @Test func urlErrorForaDaClassificacaoMostraInesperado() async {
+        api.erroAoPedir = URLError(.cannotParseResponse)
+        let vm = viewModel()
+        await vm.enviarCodigo()
+
+        #expect(vm.etapa == .email)
+        #expect(vm.erro == RedefinirSenhaViewModel.Texto.inesperado)
+    }
+
     @Test func limiteDeTentativasMostraAviso() async {
         api.erroAoPedir = falhaServidor("Rate limit exceeded", 429)
         let vm = viewModel()

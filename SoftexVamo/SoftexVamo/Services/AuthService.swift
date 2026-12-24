@@ -176,14 +176,8 @@ final class AuthService: ObservableObject {
         if let apiError = erro as? APIError {
             return apiError.localizedDescription
         }
-        if let urlError = erro as? URLError {
-            switch urlError.code {
-            case .notConnectedToInternet, .networkConnectionLost, .timedOut,
-                 .cannotFindHost, .cannotConnectToHost, .dataNotAllowed:
-                return "Sem conexão com o servidor. Confira a internet e tente de novo."
-            default:
-                break
-            }
+        if ErroDeConexao.tipo(erro) != nil {
+            return "Sem conexão com o servidor. Confira a internet e tente de novo."
         }
         return "Não foi possível entrar agora. Tente de novo."
     }
