@@ -204,9 +204,9 @@ struct ComprasSemViagemView: View {
 
     /// "Lançar": grava o gasto no dia da compra (o item sai da fila antes do
     /// `save`, dentro de `RegistroApplePay.lancar`; se o save falha, ele volta)
-    /// e sobe para o servidor como qualquer gasto. Com o iPhone sem espaço
-    /// (`ErroRegistro.semEspaco`)
-    /// a compra fica na fila e o aviso pede para liberar espaço e tentar de novo.
+    /// e sobe para o servidor como qualquer gasto. Com o banco só em memória
+    /// (`ErroRegistro.semEspaco`: sem espaço ou erro passageiro) a compra fica
+    /// na fila e o aviso do motivo (`BancoLocal.motivoSoEmMemoria`) aparece.
     /// Fila ilegível (`ErroRegistro.filaIlegivel`) também não tira a compra da
     /// tela: a pessoa vê o aviso e pode tentar de novo.
     private func lancar(_ compra: CompraAguardandoViagem, em dia: DiaSoftex) {
@@ -217,7 +217,8 @@ struct ComprasSemViagemView: View {
         } catch ErroRegistro.filaIlegivel {
             viewModel.errorManager?.show(message: Self.textoErroFilaIlegivel)
         } catch ErroRegistro.semEspaco {
-            viewModel.errorManager?.show(message: "Sem espaço no iPhone; libere espaço e lance de novo.")
+            let motivo = BancoLocal.motivoSoEmMemoria ?? .semEspaco
+            viewModel.errorManager?.show(message: motivo.recusaDoLancar)
         } catch {
             viewModel.errorManager?.show(error: error)
         }

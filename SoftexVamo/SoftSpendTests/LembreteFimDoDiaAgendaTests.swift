@@ -507,7 +507,7 @@ struct LembreteFimDoDiaAgendaTests {
         let central = CentralDeLembretesFalsa()
         let tarefas = TarefasDeLembrete()
         let defaults = self.defaults
-        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false },
+        let vm = CiclosViewModel(estaConectado: { false }, soEmMemoria: { nil },
                                  observarRede: false,
                                  crypto: ComprovanteCrypto(armazem: ArmazemDeChaveFalso()))
         vm.modelContext = ctx

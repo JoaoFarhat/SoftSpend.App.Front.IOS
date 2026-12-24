@@ -21,7 +21,7 @@ struct CiclosViewModelTests {
     func dec(_ s: String) -> Decimal { Decimal(string: s)! }
 
     @Test func gastoSemContextoUsaFraseDeGravacao() async throws {
-        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false }, observarRede: false)
+        let vm = CiclosViewModel(estaConectado: { false }, soEmMemoria: { nil }, observarRede: false)
         let dia = DiaSoftex(data: .now, saldo: 100)
 
         do {
@@ -534,7 +534,7 @@ struct CiclosViewModelTests {
         try ctx.save()
 
         var envios = 0
-        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false }, observarRede: false)
+        let vm = CiclosViewModel(estaConectado: { false }, soEmMemoria: { nil }, observarRede: false)
         vm.pedirEnvio = { envios += 1 }
         vm.modelContext = ctx
         vm.allCiclos = [c]
@@ -558,7 +558,7 @@ struct CiclosViewModelTests {
 
     @Test func editarViagemForaDoAparelhoLancaViagemApagada() async throws {
         var envios = 0
-        let vm = CiclosViewModel(estaConectado: { false }, semEspaco: { false }, observarRede: false)
+        let vm = CiclosViewModel(estaConectado: { false }, soEmMemoria: { nil }, observarRede: false)
         vm.pedirEnvio = { envios += 1 }
         vm.modelContext = ctx
         vm.allCiclos = []

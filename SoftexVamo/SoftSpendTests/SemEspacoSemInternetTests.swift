@@ -3,7 +3,7 @@ import Foundation
 import SwiftData
 @testable import SoftSpend
 
-/// iPhone sem espaço (`BancoLocal.semEspacoNoDisco`, banco aberto só em
+/// iPhone sem espaço (`BancoLocal.motivoSoEmMemoria == .semEspaco`, banco aberto só em
 /// memória) **e** sem internet: o lançamento à mão gravava num banco que
 /// some ao fechar o app e a tela mostrava o item como salvo. O atalho do
 /// Apple Pay e o "Lançar" da fila já recusam nesse caso (ver
@@ -12,7 +12,7 @@ import SwiftData
 /// `ErroSemEspaco`, antes de mexer no `modelContext` (apagar gasto, viagem
 /// ou nota fica de fora: no pior caso o item reaparece, nada se perde).
 /// Com internet (o envio sobe o item) ou com espaço (o banco grava de
-/// verdade), tudo segue como antes. `semEspaco` e `estaConectado` entram
+/// verdade), tudo segue como antes. `soEmMemoria` e `estaConectado` entram
 /// pelo `init`, como no `PedidoDeEnvioTests`.
 @MainActor
 struct SemEspacoSemInternetTests {
@@ -33,7 +33,11 @@ struct SemEspacoSemInternetTests {
     /// `pedirEnvio` neutro não dispara o `SyncManager.shared` (que iria
     /// para o banco do app hospedeiro com o usuário do simulador).
     func viewModel(semEspaco: Bool, conectado: Bool) -> CiclosViewModel {
-        let vm = CiclosViewModel(estaConectado: { conectado }, semEspaco: { semEspaco },
+        viewModel(motivo: semEspaco ? .semEspaco : nil, conectado: conectado)
+    }
+
+    func viewModel(motivo: BancoLocal.MotivoSoEmMemoria?, conectado: Bool) -> CiclosViewModel {
+        let vm = CiclosViewModel(estaConectado: { conectado }, soEmMemoria: { motivo },
                                  crypto: ComprovanteCrypto(armazem: ArmazemDeChaveFalso()))
         vm.modelContext = ctx
         vm.pedirEnvio = {}
@@ -289,5 +293,34 @@ struct SemEspacoSemInternetTests {
     @Test func textoDoErro() {
         #expect(ErroSemEspaco().localizedDescription
             == "Sem espaço no iPhone e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet.")
+    }
+
+    // MARK: Erro passageiro na abertura (mesma recusa, outra frase)
+
+    /// Banco só em memória por erro passageiro (arquivo protegido antes do
+    /// primeiro desbloqueio, banco ocupado) e sem internet: recusa como na
+    /// falta de espaço, com a frase "Não foi possível abrir seus dados agora…".
+    @Test func erroPassageiroSemInternetRecusaGastoNovo() async throws {
+        let vm = viewModel(motivo: .erroPassageiro, conectado: false)
+        let (ciclo, dia) = try viagemAberta(no: vm)
+
+        await #expect(throws: ErroSemEspaco(motivo: .erroPassageiro)) {
+            try await vm.createNewGasto(title: "Almoço", value: 25, dia: dia, categoria: .ALIMENTACAO)
+        }
+        #expect(try ctx.fetch(FetchDescriptor<GastosDia>()).isEmpty)
+        #expect(ciclo.gasto_total == 0)
+        #expect(ErroSemEspaco(motivo: .erroPassageiro).localizedDescription
+            == "Não foi possível abrir seus dados agora. Feche e abra o app de novo.")
+    }
+
+    /// Com internet o envio sobe o item: grava como na falta de espaço.
+    @Test func erroPassageiroComInternetGrava() async throws {
+        let vm = viewModel(motivo: .erroPassageiro, conectado: true)
+        let (ciclo, dia) = try viagemAberta(no: vm)
+
+        try await vm.createNewGasto(title: "Almoço", value: 25, dia: dia, categoria: .ALIMENTACAO)
+
+        #expect(try ctx.fetch(FetchDescriptor<GastosDia>()).count == 1)
+        #expect(ciclo.gasto_total == 25)
     }
 }

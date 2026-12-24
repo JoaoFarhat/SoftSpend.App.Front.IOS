@@ -126,11 +126,11 @@ struct SoftexVamoApp: App {
 
             }
         }
-        // Faixa só quando o banco abriu em memória por falta de espaço; na
-        // abertura normal a raiz fica como antes do #251.
+        // Faixa só quando o banco abriu em memória (falta de espaço ou erro
+        // passageiro); na abertura normal a raiz fica como antes do #251.
         .safeAreaInset(edge: .top) {
-            if BancoLocal.semEspacoNoDisco {
-                avisoSemEspaco
+            if let motivo = BancoLocal.motivoSoEmMemoria {
+                avisoSoEmMemoria(motivo)
             }
         }
         .environmentObject(authService)
@@ -154,14 +154,15 @@ struct SoftexVamoApp: App {
         }
     }
 
-    /// Faixa fixa no topo quando o banco só abriu em memória por falta de
-    /// espaço (`BancoLocal.semEspacoNoDisco`): nada é gravado até o usuário
-    /// liberar espaço e reabrir o app. Aparece logado ou não.
-    private var avisoSemEspaco: some View {
+    /// Faixa fixa no topo quando o banco só abriu em memória
+    /// (`BancoLocal.motivoSoEmMemoria`: falta de espaço ou erro passageiro):
+    /// nada é gravado no arquivo até o app ser reaberto com o banco de
+    /// verdade. Aparece logado ou não.
+    private func avisoSoEmMemoria(_ motivo: BancoLocal.MotivoSoEmMemoria) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: "internaldrive")
+            Image(systemName: motivo.icone)
                 .accessibilityHidden(true)
-            Text(BancoLocal.avisoSemEspaco)
+            Text(motivo.aviso)
         }
         .font(.caption)
         .foregroundStyle(Tema.alertaTexto)

@@ -81,23 +81,37 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
   (`ENOSPC`), também via `NSUnderlyingErrorKey` — ver
   `BancoLocal.acaoAposFalhaDeAbertura` — **nenhum arquivo é movido**. O app
-  abre um `ModelContainer` só em memória (`BancoLocal.semEspacoNoDisco`,
-  nada é gravado) e uma faixa fixa no topo do `SoftexVamoApp.raiz` avisa
-  "Sem espaço no iPhone; libere espaço e abra de novo"
-  (`BancoLocal.avisoSemEspaco`). Reabrindo com espaço, o banco real volta
-  com o que ainda não tinha subido. Testes em
+  abre um `ModelContainer` só em memória (`BancoLocal.motivoSoEmMemoria ==
+  .semEspaco`, `soEmMemoria`; nada é gravado) e uma faixa fixa no topo do
+  `SoftexVamoApp.raiz` avisa "Sem espaço no iPhone; libere espaço e abra de
+  novo" (`BancoLocal.avisoSemEspaco`). Reabrindo com espaço, o banco real
+  volta com o que ainda não tinha subido. Testes em
   `SoftSpendTests/FaltaDeEspacoBancoTests.swift`.
-- Nesse modo, a gravação é recusada em todas as entradas: o atalho do
-  Apple Pay (`RegistrarGastoIntent.respostaSemEspaco`), o "Lançar" da fila
+- **Exceção à quarentena — erro passageiro** (spec §3.1): com o `.sqlite`
+  existindo, `NSCocoaErrorDomain` 257/513 (sem permissão; o arquivo
+  protegido antes do primeiro desbloqueio), `NSSQLiteErrorDomain` 5/6/23
+  (banco ocupado) e `NSPOSIXErrorDomain` 1/13/35, também via
+  `NSUnderlyingErrorKey`, dão `.emMemoriaPassageiro`: nada é movido, o banco
+  abre só em memória (`motivoSoEmMemoria == .erroPassageiro`) e a faixa e
+  as recusas dizem "Não foi possível abrir seus dados agora. Feche e abra o
+  app de novo." (`BancoLocal.avisoErroPassageiro`). O contador
+  `aberturasPassageirasSeguidas` (`UserDefaults`) soma a cada uma e sai na
+  abertura boa; na 3ª seguida, quarentena. Sem o arquivo, quarentena como
+  sempre. Fallback testável em `BancoLocal.abrirComFallback`; testes em
+  `SoftSpendTests/ErroPassageiroBancoTests.swift`.
+- Nos dois modos, a gravação é recusada em todas as entradas (com a frase
+  do motivo, `MotivoSoEmMemoria`): o atalho do
+  Apple Pay (`RegistrarGastoIntent.respostaSoEmMemoria`), o "Lançar" da fila
   de compras (`RegistroApplePay.lancar`, `ErroRegistro.semEspaco`) e as
   escritas manuais do `CiclosViewModel` (`createNewCiclo`, `editCiclo`,
   `createNewGasto`, `editGasto`, `anexarComprovante`; apagar gasto, viagem
   ou nota fica de fora — no pior caso o item reaparece, nada se perde).
   As manuais só recusam quando também não há internet — com
   internet o envio sobe o item e ele não se perde — e lançam
-  `ErroSemEspaco` antes de mexer no `modelContext`; a tela mostra o
-  `localizedDescription` sem fechar o formulário. O `semEspaco` entra pelo
-  `init` do ViewModel, como o `estaConectado`. Testes em
+  `ErroSemEspaco(motivo:)` antes de mexer no `modelContext`; a tela mostra o
+  `localizedDescription` sem fechar o formulário. O `soEmMemoria` (o
+  motivo, `nil` no normal) entra pelo `init` do ViewModel, como o
+  `estaConectado`. Testes em
   `SoftSpendTests/SemEspacoSemInternetTests.swift`.
 
 ### Isolamento de actor (Swift 6 / `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`)
@@ -1047,7 +1061,7 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   (`UNCalendarNotificationTrigger` com `DateComponents` sem `timeZone`, sem
   `repeats`; mesmo `id` substitui — as 20h seguem o fuso do iPhone).
 - `Services/LembreteFimDoDiaApp.swift`: `replanejar(ciclos:userId:agora:)`
-  sai sem mexer com `BancoLocal.semEspacoNoDisco`; com a chave
+  sai sem mexer com `BancoLocal.soEmMemoria`; com a chave
   `lembreteFimDoDiaAtivo` desligada, `userId` vazio ou permissão que não é
   `.permitida`, só remove; senão tira os `lembrete-` fora do plano e agenda
   os planejados. Só mexe em ids com o prefixo `lembrete-` — os avisos de

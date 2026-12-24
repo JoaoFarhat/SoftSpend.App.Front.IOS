@@ -54,11 +54,12 @@ final class CiclosViewModel: ObservableObject {
     /// offline quando o CI rodasse sem rede.
     private let estaConectado: @MainActor () -> Bool
 
-    /// `true` quando o iPhone está sem espaço e o banco abriu só em memória
-    /// (`BancoLocal.semEspacoNoDisco`); injetável para os testes — produção
-    /// usa o `BancoLocal` (padrão do `init`). Junto com `estaConectado`,
-    /// decide se a escrita manual pode acontecer (`garantirGravavel`).
-    private let semEspaco: @MainActor () -> Bool
+    /// Por que o banco abriu só em memória (`BancoLocal.motivoSoEmMemoria`:
+    /// sem espaço ou erro passageiro), `nil` na abertura normal; injetável
+    /// para os testes — produção usa o `BancoLocal` (padrão do `init`). Junto
+    /// com `estaConectado`, decide se a escrita manual pode acontecer
+    /// (`garantirGravavel`) e qual frase a recusa mostra.
+    private let soEmMemoria: @MainActor () -> BancoLocal.MotivoSoEmMemoria?
 
     /// Recebe o nome do modelo antes de cada fetch feito pelo ViewModel;
     /// injetável para o teste de desempenho contar as leituras. Produção usa `nil`.
@@ -121,7 +122,7 @@ final class CiclosViewModel: ObservableObject {
 
     init(api: ListasAPI = NetworkManager.shared,
          estaConectado: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
-         semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco },
+         soEmMemoria: @escaping @MainActor () -> BancoLocal.MotivoSoEmMemoria? = { BancoLocal.motivoSoEmMemoria },
          observarRede: Bool = true,
          registrarFetch: (@MainActor (String) -> Void)? = nil,
          falharFetch: (@MainActor (String) -> Bool)? = nil,
@@ -129,7 +130,7 @@ final class CiclosViewModel: ObservableObject {
         self.api = api
         self.crypto = crypto
         self.estaConectado = estaConectado
-        self.semEspaco = semEspaco
+        self.soEmMemoria = soEmMemoria
         self.registrarFetch = registrarFetch
         self.falharFetch = falharFetch
         if observarRede { observeNetwork() }
@@ -217,12 +218,13 @@ final class CiclosViewModel: ObservableObject {
 
     /// Porta das escritas manuais (viagem nova ou editada, gasto novo ou
     /// editado, nota anexada), chamada no começo de cada uma, antes de mexer
-    /// no `modelContext`: sem espaço no iPhone o banco é só memória e, sem
-    /// internet para o envio subir o item, ele apareceria como salvo e
-    /// sumiria ao fechar o app. Com internet ou com espaço, grava como
-    /// sempre — com internet, o envio garante que nada se perde.
+    /// no `modelContext`: com o banco só em memória (sem espaço no iPhone ou
+    /// erro passageiro na abertura) e sem internet para o envio subir o item,
+    /// ele apareceria como salvo e sumiria ao fechar o app. Com internet ou
+    /// com o banco de verdade, grava como sempre — com internet, o envio
+    /// garante que nada se perde.
     private func garantirGravavel() throws {
-        if semEspaco() && !estaConectado() { throw ErroSemEspaco() }
+        if let motivo = soEmMemoria(), !estaConectado() { throw ErroSemEspaco(motivo: motivo) }
     }
 
     private func salvarLocal() {
@@ -2025,14 +2027,22 @@ final class CiclosViewModel: ObservableObject {
     }
 }
 
-/// Sem espaço no iPhone (`BancoLocal.semEspacoNoDisco`, banco só em
-/// memória) e sem internet: gravar agora mostraria o item como salvo e ele
-/// sumiria ao fechar o app, sem nunca subir. O `CiclosViewModel` lança
-/// isto antes de mexer no `modelContext` (`garantirGravavel`); a tela
-/// mostra o `localizedDescription` e o formulário continua aberto.
+/// Banco só em memória (`BancoLocal.motivoSoEmMemoria`: sem espaço no
+/// iPhone ou erro passageiro na abertura) e sem internet: gravar agora
+/// mostraria o item como salvo e ele sumiria ao fechar o app, sem nunca
+/// subir. O `CiclosViewModel` lança isto antes de mexer no `modelContext`
+/// (`garantirGravavel`); a tela mostra o `localizedDescription` e o
+/// formulário continua aberto. O nome ficou do primeiro caso, sem espaço.
 nonisolated struct ErroSemEspaco: LocalizedError, Equatable, Sendable {
+    var motivo: BancoLocal.MotivoSoEmMemoria = .semEspaco
+
     var errorDescription: String? {
-        "Sem espaço no iPhone e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet."
+        switch motivo {
+        case .semEspaco:
+            return "Sem espaço no iPhone e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet."
+        case .erroPassageiro:
+            return BancoLocal.avisoErroPassageiro
+        }
     }
 }
 
