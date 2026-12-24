@@ -20,7 +20,7 @@ struct ErroPassageiroBancoTests {
         var testDescription: String { "\(dominio) \(codigo)" }
     }
 
-    static let passageiros: [Codigo] = [
+    nonisolated static let passageiros: [Codigo] = [
         Codigo(dominio: NSCocoaErrorDomain, codigo: 257),   // NSFileReadNoPermissionError
         Codigo(dominio: NSCocoaErrorDomain, codigo: 513),   // NSFileWriteNoPermissionError
         Codigo(dominio: NSSQLiteErrorDomain, codigo: 5),    // SQLITE_BUSY
