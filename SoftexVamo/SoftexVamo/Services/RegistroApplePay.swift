@@ -417,9 +417,10 @@ enum RegistroApplePay {
         }
     }
 
-    /// Viagem aberta do usuário (intervalo contém hoje; em sobreposição, a que
-    /// começou primeiro — como `cicloDoInicio`, mas sem cair na
-    /// "próxima" ou na "última encerrada") e o `DiaSoftex` vivo de hoje nela.
+    /// Viagem aberta do usuário (intervalo contém hoje; em sobreposição,
+    /// primeiro a que não é de convidado e, no mesmo papel, a que começou
+    /// antes — sem cair na "próxima" ou na "última encerrada") e o
+    /// `DiaSoftex` vivo de hoje nela.
     private static func viagemEDiaDeHoje(userId: String, hoje: Date,
                                          calendario: Calendar,
                                          em contexto: ModelContext) -> (CicloSoftex, DiaSoftex)? {
