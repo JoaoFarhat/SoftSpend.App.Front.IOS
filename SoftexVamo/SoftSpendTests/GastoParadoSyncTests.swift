@@ -125,10 +125,16 @@ struct GastoParadoSyncTests {
     }
 
     /// ViewModel no mesmo banco, com a viagem aberta e o pedido de envio contado.
-    func viewModel(pedidos: PedidosDeEnvio) throws -> (CiclosViewModel, ModelContext) {
+    func viewModel(
+        pedidos: PedidosDeEnvio,
+        salvarModelContext: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() }
+    ) throws -> (CiclosViewModel, ModelContext) {
         let ctx = ModelContext(container)
         let ciclo = try #require(try ctx.fetch(FetchDescriptor<CicloSoftex>()).first)
-        let vm = CiclosViewModel(estaConectado: { false }, observarRede: false)
+        let vm = CiclosViewModel(
+            estaConectado: { false }, observarRede: false,
+            crypto: crypto, salvarModelContext: salvarModelContext
+        )
         vm.modelContext = ctx
         vm.pedirEnvio = { pedidos.registrar() }
         vm.replanejarLembretes = { _, _ in }
@@ -347,6 +353,119 @@ struct GastoParadoSyncTests {
         #expect(await sync(forcar: false) == 0)
         #expect(api.chamadas == [.postGasto])
         #expect(api.gastos.first?.titulo == "Almoço corrigido")
+    }
+
+    // MARK: Mexer na nota do parado
+
+    /// A nota nova é conteúdo novo: anexar no gasto parado volta tudo ao zero.
+    @Test func anexarNotaNoParadoRecomecaAContagem() async throws {
+        try await criarViagemSincronizada(gastoTotal: 25)
+        let id = try lancarGasto()
+        try marcarParado(id)
+        let pedidos = PedidosDeEnvio()
+        let (vm, _) = try viewModel(pedidos: pedidos)
+
+        try await vm.anexarComprovante(gastoId: id, imageData: Data("nota menor".utf8))
+        await pedidos.esperarOPrimeiro()
+
+        let gasto = try gastoLocal(id)
+        #expect(gasto.syncStatus == .pending)
+        #expect(gasto.tentativas == 0)
+        #expect(gasto.syncError == nil)
+        #expect(gasto.proximaTentativaEm == nil)
+        #expect(gasto.comprovanteDataCriptografado != nil)
+        #expect(!gasto.comprovanteParaRemover)
+        #expect(pedidos.quantidade == 1)
+    }
+
+    /// Tirar a nota também é conteúdo novo: a remoção no parado volta ao zero.
+    @Test func removerNotaDoParadoRecomecaAContagem() async throws {
+        try await criarViagemSincronizada(gastoTotal: 25)
+        let id = try lancarGasto()
+        let cifrada = try crypto.criptografar(Data("nota grande".utf8))
+        try alterarGasto(id) { $0.comprovanteDataCriptografado = cifrada }
+        try marcarParado(id)
+        let pedidos = PedidosDeEnvio()
+        let (vm, _) = try viewModel(pedidos: pedidos)
+
+        try await vm.removerComprovante(gastoId: id)
+        await pedidos.esperarOPrimeiro()
+
+        let gasto = try gastoLocal(id)
+        #expect(gasto.syncStatus == .pending)
+        #expect(gasto.tentativas == 0)
+        #expect(gasto.syncError == nil)
+        #expect(gasto.proximaTentativaEm == nil)
+        #expect(gasto.comprovanteDataCriptografado == nil)
+        #expect(gasto.comprovanteParaRemover)
+        #expect(pedidos.quantidade == 1)
+    }
+
+    /// Em falha comum, anexar segue como antes: `.pending`, mas sem zerar as
+    /// tentativas nem o prazo (o `sync(forcar: true)` da ação tenta na hora).
+    @Test func anexarNotaEmFalhaComumMantemTentativasEPrazo() async throws {
+        try await criarViagemSincronizada(gastoTotal: 25)
+        let id = try lancarGasto()
+        let espera = Date().addingTimeInterval(600)
+        try alterarGasto(id) { gasto in
+            gasto.syncStatus = .failed
+            gasto.tentativas = 2
+            gasto.proximaTentativaEm = espera
+            gasto.syncError = "Conteúdo recusado"
+        }
+        let pedidos = PedidosDeEnvio()
+        let (vm, _) = try viewModel(pedidos: pedidos)
+
+        try await vm.anexarComprovante(gastoId: id, imageData: Data("nota menor".utf8))
+        await pedidos.esperarOPrimeiro()
+
+        let gasto = try gastoLocal(id)
+        #expect(gasto.syncStatus == .pending)
+        #expect(gasto.tentativas == 2)
+        #expect(gasto.syncError == "Conteúdo recusado")
+        // O banco pode perder uma fração mínima de segundo ao reler a data.
+        #expect(abs((gasto.proximaTentativaEm ?? .distantPast).timeIntervalSince(espera)) < 0.001)
+        #expect(pedidos.quantidade == 1)
+    }
+
+    /// O 413 depois da nota trocada é a primeira falha da contagem nova: fica
+    /// com espera para tentar de novo, em vez de parar já na tentativa 4.
+    @Test func notaTrocadaNoParadoRecusa413ViraPrimeiraFalhaComEspera() async throws {
+        try await criarViagemSincronizada()
+        let id = try lancarGasto()
+        #expect(await sync() == 0)
+        try marcarParado(id)
+        api.limparChamadas()
+        let pedidos = PedidosDeEnvio()
+        let (vm, _) = try viewModel(pedidos: pedidos)
+        try await vm.anexarComprovante(gastoId: id, imageData: Data("nota menor".utf8))
+        await pedidos.esperarOPrimeiro()
+        api.falhar(.uploadComprovante, com: Self.recusa(413))
+
+        _ = await sync(forcar: true)
+
+        try esperarFalhaComum(id, tentativas: 1)
+        #expect(api.chamadas.filter { $0 == .uploadComprovante }.count == 1)
+    }
+
+    /// Falha ao salvar o recomeço: o erro sobe com a frase de gravação que o
+    /// detalhe já mostra no alerta — o toque não termina em silêncio.
+    @Test func tentarDeNovoComFalhaAoSalvarMostraErroDeGravacao() async throws {
+        try await criarViagemSincronizada()
+        let id = try lancarGasto()
+        try marcarParado(id)
+        let pedidos = PedidosDeEnvio()
+        let (vm, _) = try viewModel(pedidos: pedidos, salvarModelContext: { _ in
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError)
+        })
+
+        do {
+            try await vm.tentarDeNovoGasto(gastoId: id)
+            Issue.record("esperava a falha ao salvar o recomeço")
+        } catch {
+            #expect(error.localizedDescription == FrasesDeErroLocal.gravacao)
+        }
+        #expect(pedidos.quantidade == 0)
     }
 
     // MARK: Caso 20 — Apagar o parado
