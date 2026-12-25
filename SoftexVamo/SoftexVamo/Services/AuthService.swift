@@ -119,6 +119,11 @@ final class AuthService: ObservableObject {
     /// preferências ficam como estão.
     var apagarConsentimentosDeLeitura: () -> Void
 
+    /// Costura de teste: apaga a última cotação usada de cada moeda. A cotação
+    /// lembrada é da pessoa que saiu, não do aparelho; as demais preferências
+    /// ficam como estão.
+    var apagarCotacoes: () -> Void
+
     /// Costura de teste: encerra a sessão do sync (`SyncManager.encerrarSessao`).
     /// Roda primeiro em toda saída de sessão: o sync em andamento para de
     /// chamar a API e não grava mais nada da conta que saiu.
@@ -191,6 +196,9 @@ final class AuthService: ObservableObject {
         self.relogio = relogio
         self.apagarConsentimentosDeLeitura = {
             Consentimento.apagar(em: defaultsDeConsentimento)
+        }
+        self.apagarCotacoes = {
+            GastoEmMoeda.apagarUltimasCotacoes(em: defaultsDeConsentimento)
         }
         checkAuthentication()
     }
@@ -417,9 +425,10 @@ final class AuthService: ObservableObject {
     /// pendente e apaga o Keychain sob a trava do par, §1.1 regra 5) e apaga
     /// o resumo do widget, para o painel não mostrar os gastos da conta que
     /// saiu. Também tira os avisos de diária da Central, apaga os relatórios
-    /// exportados e apaga a escolha da leitura automática e o aviso da fatura:
-    /// dados e consentimento são da pessoa que saiu, não do aparelho. A
-    /// revogação no servidor só sai quando o refresh token pôde ser lido —
+    /// exportados, a escolha da leitura automática, o aviso da fatura e as
+    /// últimas cotações usadas: dados e consentimento são da pessoa que saiu,
+    /// não do aparelho. A revogação no servidor só sai quando o refresh token
+    /// pôde ser lido —
     /// `.indisponivel` não tem o que mandar (§1.3). A leitura vem ANTES do
     /// descarte, na mesma região: o pendente vale como o cofre e o refresh que
     /// ele guarda é o atual — o do Keychain já foi trocado, e revogá-lo
@@ -462,6 +471,7 @@ final class AuthService: ObservableObject {
         apagarAvisosDeDiaria()
         apagarRelatoriosExportados()
         apagarConsentimentosDeLeitura()
+        apagarCotacoes()
         currentUser = nil
         isAuthenticated = false
         desligarBloqueio()

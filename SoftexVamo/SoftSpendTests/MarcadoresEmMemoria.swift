@@ -30,8 +30,9 @@ extension AuthService {
     /// não toca nos lembretes e avisos agendados de verdade no simulador
     /// (`apagarLembretes` e `apagarAvisosDeDiaria` vazios;
     /// `LembreteFimDoDiaAgendaTests` liga a central falsa), nos relatórios do
-    /// temporário (`apagarRelatoriosExportados` vazio) nem no consentimento
-    /// real de leitura (`apagarConsentimentosDeLeitura` vazio).
+    /// temporário (`apagarRelatoriosExportados` vazio), no consentimento real
+    /// de leitura (`apagarConsentimentosDeLeitura` vazio) nem nas cotações
+    /// lembradas de verdade (`apagarCotacoes` vazio).
     static func deTeste(
         limpezas: LimpezasDeContaPendentes = .emMemoria(),
         relogio: @escaping () -> Int64 = RelogioMonotonico.agoraMs
@@ -41,6 +42,7 @@ extension AuthService {
         service.apagarAvisosDeDiaria = {}
         service.apagarRelatoriosExportados = {}
         service.apagarConsentimentosDeLeitura = {}
+        service.apagarCotacoes = {}
         return service
     }
 }

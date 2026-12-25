@@ -92,6 +92,15 @@ nonisolated enum GastoEmMoeda {
         defaults.set(NSDecimalNumber(decimal: cotacao).stringValue, forKey: chave)
     }
 
+    /// Apaga todas as últimas cotações lembradas e nada mais. Como a chave
+    /// não leva `userId`, a saída de sessão remove todas — inclusive a de uma
+    /// moeda que tenha saído da lista ou sido gravada por edição manual.
+    static func apagarUltimasCotacoes(em defaults: UserDefaults = .standard) {
+        for chave in defaults.dictionaryRepresentation().keys where chave.hasPrefix(prefixoUltimaCotacao) {
+            defaults.removeObject(forKey: chave)
+        }
+    }
+
     private static func chaveUltimaCotacao(moeda codigo: String) -> String? {
         guard let moeda = moeda(codigo: codigo) else { return nil }
         return prefixoUltimaCotacao + moeda.codigo

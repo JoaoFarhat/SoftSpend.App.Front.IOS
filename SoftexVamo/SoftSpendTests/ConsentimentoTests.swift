@@ -93,6 +93,41 @@ struct ConsentimentoTests {
         #expect(Consentimento.avisoFatura(em: suite) == false)
         #expect(suite.string(forKey: preferencia) == "fica")
     }
+
+    @Test func logoutApagaCotacoesSemTocarNoResto() throws {
+        let nome = "ConsentimentoTests.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: nome))
+        defer { suite.removePersistentDomain(forName: nome) }
+        let preferencia = "preferencia"
+
+        let cotacaoEur = Decimal(string: "6.21")!
+        let cotacaoUsd = Decimal(string: "5.4321")!
+        GastoEmMoeda.gravarUltimaCotacao(cotacaoEur, moeda: "EUR", em: suite)
+        GastoEmMoeda.gravarUltimaCotacao(cotacaoUsd, moeda: "USD", em: suite)
+        suite.set("fica", forKey: preferencia)
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "EUR", em: suite) == cotacaoEur)
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "USD", em: suite) == cotacaoUsd)
+
+        let auth = AuthService(
+            limpezasPendentes: .emMemoria(),
+            defaultsDeConsentimento: suite
+        )
+        auth.currentUser = UserModel(id: "usuario-a", nome: "A", username: "a", email: "a@x.com")
+        auth.isAuthenticated = true
+        auth.encerrarSync = {}
+        auth.encerrarTokens = { nil }
+        auth.apagarResumoDoWidget = {}
+        auth.apagarLembretes = {}
+        auth.apagarAvisosDeDiaria = {}
+        auth.apagarRelatoriosExportados = {}
+        auth.desligarBloqueio = {}
+
+        auth.logout()
+
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "EUR", em: suite) == nil)
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "USD", em: suite) == nil)
+        #expect(suite.string(forKey: preferencia) == "fica")
+    }
 }
 
 @MainActor

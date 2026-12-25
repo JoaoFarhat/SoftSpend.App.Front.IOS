@@ -42,6 +42,7 @@ struct ExclusaoDeContaPendenteTests {
         service.apagarAvisosDeDiaria = {}
         service.apagarRelatoriosExportados = {}
         service.apagarConsentimentosDeLeitura = {}
+        service.apagarCotacoes = {}
         return service
     }
 
