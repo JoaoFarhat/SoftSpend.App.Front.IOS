@@ -264,13 +264,12 @@ struct FecharViagemView: View {
     /// `exportando` já solto para o botão não ficar girando atrás dele.
     private func exportar(aceitarPendencias: Bool = false) {
         guard let ciclo, !exportando else { return }
-        viewModel.garantirAtual(ciclo)
         exportando = true
         let escolhido = formato
         tarefa = Task {
             do {
                 let resultado = try await viewModel.exportarCiclo(
-                    formato: escolhido, aceitarPendencias: aceitarPendencias)
+                    ciclo: ciclo, formato: escolhido, aceitarPendencias: aceitarPendencias)
                 guard !Task.isCancelled else { return }
                 exportando = false
                 switch resultado {

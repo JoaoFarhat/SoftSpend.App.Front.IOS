@@ -205,11 +205,12 @@ struct BloqueiosAssinaturaTests {
         let vm = CiclosViewModel(estaConectado: { false })
         vm.pedirEnvio = { envios += 1 }
         vm.assinatura = f.vm
-        vm.atualCiclo = cicloTeste()
+        let ciclo = cicloTeste()
+        vm.atualCiclo = ciclo
         var rede = 0
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf)
+        let resultado = try await vm.exportarCiclo(ciclo: ciclo, formato: .pdf)
 
         #expect(resultado == .bloqueado)
         #expect(f.vm.planosAbertos)
@@ -224,11 +225,12 @@ struct BloqueiosAssinaturaTests {
         let vm = CiclosViewModel(estaConectado: { false })
         vm.pedirEnvio = { envios += 1 }
         vm.assinatura = f.vm
-        vm.atualCiclo = cicloTeste()
+        let ciclo = cicloTeste()
+        vm.atualCiclo = ciclo
         var rede = 0
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1, 2, 3]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf)
+        let resultado = try await vm.exportarCiclo(ciclo: ciclo, formato: .pdf)
 
         #expect(rede == 1)
         #expect(!f.vm.planosAbertos)
@@ -247,13 +249,14 @@ struct BloqueiosAssinaturaTests {
         let vm = CiclosViewModel(estaConectado: { false })
         vm.pedirEnvio = { envios += 1 }
         vm.assinatura = f.vm
-        vm.atualCiclo = cicloTeste()
+        let ciclo = cicloTeste()
+        vm.atualCiclo = ciclo
         vm.exportarRemoto = { _, _, _ in
             throw APIError.serverError(
                 message: "subscription_required", requestId: "-", statusCode: 403)
         }
 
-        let resultado = try await vm.exportarCiclo(formato: .csv)
+        let resultado = try await vm.exportarCiclo(ciclo: ciclo, formato: .csv)
 
         #expect(resultado == .bloqueado)
         #expect(f.vm.planosAbertos)
@@ -267,13 +270,14 @@ struct BloqueiosAssinaturaTests {
         let vm = CiclosViewModel(estaConectado: { false })
         vm.pedirEnvio = { envios += 1 }
         vm.assinatura = f.vm
-        vm.atualCiclo = cicloTeste()
+        let ciclo = cicloTeste()
+        vm.atualCiclo = ciclo
         vm.exportarRemoto = { _, _, _ in
             throw APIError.serverError(message: "falhou", requestId: "-", statusCode: 500)
         }
 
         await #expect(throws: APIError.self) {
-            _ = try await vm.exportarCiclo(formato: .pdf)
+            _ = try await vm.exportarCiclo(ciclo: ciclo, formato: .pdf)
         }
         #expect(!f.vm.planosAbertos)
     }

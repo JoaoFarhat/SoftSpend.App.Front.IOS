@@ -806,9 +806,12 @@ struct ConfirmarGastoView: View {
         // Síncrono, antes da Task: um segundo toque não cria outro gasto.
         guard rascunho.iniciarSalvamento() else { return }
         foco = nil
-        viewModel.garantirAtual(ciclo)
         Task {
             do {
+                // A releitura depois de um envio pode trocar o `atualCiclo`
+                // antes desta tarefa; sem nenhum `await` entre este ajuste e
+                // o `salvar`, o gasto fica na viagem desta tela.
+                viewModel.garantirAtual(ciclo)
                 // `salvando` volta a false dentro do `salvar` antes do dismiss.
                 try await rascunho.salvar(em: viewModel)
                 // Aviso de diária (tela 13): só quando o gasto é de hoje.

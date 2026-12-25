@@ -67,6 +67,47 @@ struct CiclosViewModelTests {
         return vm
     }
 
+    func viagemComUmDia(titulo: String, backendId: Int, diaBackendId: Int) -> (CicloSoftex, DiaSoftex) {
+        let ciclo = CicloSoftex(
+            userId: "usuario-1", valor_total: 100, gasto_total: 0,
+            periodo: "01/09 - 01/09", diaria: 100, titulo: titulo, dias: []
+        )
+        ciclo.backendId = backendId
+        ciclo.syncStatus = .synced
+        ctx.insert(ciclo)
+        let dia = DiaSoftex(dia: DiaCivil.de("2026-09-01"), saldo: 100)
+        dia.backendId = diaBackendId
+        dia.syncStatus = .synced
+        ctx.insert(dia)
+        dia.ciclo = ciclo
+        return (ciclo, dia)
+    }
+
+    /// O padrão das telas é `garantirAtual` imediatamente antes da gravação,
+    /// sem `await` entre os dois: mesmo com o `atualCiclo` virado para a
+    /// viagem do Início, o gasto entra na viagem que estava na tela.
+    @Test func createGastoComGarantirAtualGravaNaViagemDaTela() async throws {
+        let (recife, _) = viagemComUmDia(titulo: "Recife", backendId: 70, diaBackendId: 700)
+        let (lisboa, diaLisboa) = viagemComUmDia(titulo: "Lisboa", backendId: 71, diaBackendId: 701)
+        try ctx.save()
+        let vm = viewModelDeGasto(em: recife)
+        vm.allCiclos = [recife, lisboa]
+        vm.atualCiclo = recife
+        vm.index = 0
+
+        vm.garantirAtual(lisboa)
+        try await vm.createNewGasto(title: "Almoço", value: 30, dia: diaLisboa, categoria: .ALIMENTACAO)
+
+        #expect(vm.atualCiclo.id == lisboa.id)
+        #expect(recife.gasto_total == 0)
+        #expect(lisboa.gasto_total == 30)
+        #expect(vm.allCiclos.first(where: { $0.id == lisboa.id })?.gasto_total == 30)
+        let gastos = try ctx.fetch(FetchDescriptor<GastosDia>())
+        #expect(gastos.count == 1)
+        #expect(gastos.first?.dia?.id == diaLisboa.id)
+        #expect(gastos.first?.dia?.ciclo?.id == lisboa.id)
+    }
+
     func viagemDeEdicao(gastoTotal: Decimal) -> (CicloSoftex, DiaSoftex, DiaSoftex) {
         let ciclo = CicloSoftex(
             valor_total: 200, gasto_total: gastoTotal,

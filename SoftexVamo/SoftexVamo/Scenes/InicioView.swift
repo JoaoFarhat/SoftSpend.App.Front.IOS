@@ -428,10 +428,13 @@ struct InicioView: View {
     }
 
     private func apagar(_ gasto: GastoObservado, em ciclo: CicloSoftex) {
-        viewModel.garantirAtual(ciclo)
         let id = gasto.id
         Task {
             do {
+                // A releitura depois de um envio pode trocar o `atualCiclo`
+                // antes desta tarefa; sem nenhum `await` entre este ajuste e
+                // o `deleteGasto`, a exclusão vale para a viagem desta tela.
+                viewModel.garantirAtual(ciclo)
                 try await viewModel.deleteGasto(gastoID: id)
             } catch {
                 viewModel.errorManager?.show(error: error)

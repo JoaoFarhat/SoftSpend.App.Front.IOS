@@ -398,7 +398,7 @@ extension CiclosViewModel {
     }
 
     /// As ações de gasto do ViewModel trabalham sobre `atualCiclo`; antes de
-    /// lançar, editar ou exportar a partir de outra tela, aponta para o ciclo certo.
+    /// lançar, editar ou apagar a partir de outra tela, aponta para o ciclo certo.
     func garantirAtual(_ ciclo: CicloSoftex) {
         if atualCiclo.id != ciclo.id {
             abrirViagem(ciclo)

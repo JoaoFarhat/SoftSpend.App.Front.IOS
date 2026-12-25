@@ -459,11 +459,14 @@ struct DetalheGastoView: View {
     }
 
     private func apagar(_ gasto: GastosDia, ciclo: CicloSoftex) {
-        viewModel.garantirAtual(ciclo)
         let id = gasto.id
         apagando = true
         Task {
             do {
+                // A releitura depois de um envio pode trocar o `atualCiclo`
+                // antes desta tarefa; sem nenhum `await` entre este ajuste e
+                // o `deleteGasto`, a exclusão vale para a viagem desta tela.
+                viewModel.garantirAtual(ciclo)
                 try await viewModel.deleteGasto(gastoID: id)
                 // Estado da tela resetado antes de sair da pilha.
                 apagando = false

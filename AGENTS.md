@@ -1490,7 +1490,10 @@ viagem, sair e excluir a conta ficam livres.
   `.arquivo(URL)` = gerado. Com alteração na viagem
   (`temAlteracaoNaViagem` ou `backendId == nil`), um sync forçado com teto
   roda antes (`sincronizarAntesDeExportar` + `tetoSyncExportacao`, 20 s).
-  `ler()` da fatura bloqueada volta para `.escolhendo`.
+  A viagem entra por parâmetro (`exportarCiclo(ciclo:...)`), passada pela
+  tela, e todas as leituras são só dela — nunca do `atualCiclo`, que a
+  releitura depois de um envio pode trocar no meio da espera. `ler()` da
+  fatura bloqueada volta para `.escolhendo`.
 - `MainView` mostra a faixa (`assinatura.textoFaixa`: "Seu pagamento falhou…"
   em `grace`/`billing_retry`, "Teste grátis até DD/MM" em `trial`) sobre a
   barra de abas e apresenta `PlanosAssinaturaView` em folha ligada a

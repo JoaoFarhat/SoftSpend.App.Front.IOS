@@ -42,23 +42,28 @@ struct ExportarComPendenciasTests {
         return vm
     }
 
-    /// Viagem toda no servidor (`backendId` 7, `.synced`) com um dia e um
-    /// gasto também sincronizados.
-    func viagemSincronizada() throws -> (CicloSoftex, DiaSoftex, GastosDia) {
+    /// Viagem toda no servidor (`.synced`) com um dia e um gasto também
+    /// sincronizados.
+    func viagemSincronizada(
+        backendId: Int = 7,
+        diaBackendId: Int = 50,
+        gastoBackendId: Int = 9,
+        titulo: String = "Cuiabá, MT"
+    ) throws -> (CicloSoftex, DiaSoftex, GastosDia) {
         let c = CicloSoftex(
             userId: "usuario-1", valor_total: 600, gasto_total: 40,
-            periodo: "01/09 - 03/09", diaria: 200, titulo: "Cuiabá, MT", dias: []
+            periodo: "01/09 - 03/09", diaria: 200, titulo: titulo, dias: []
         )
-        c.backendId = 7
+        c.backendId = backendId
         c.syncStatus = .synced
         ctx.insert(c)
         let d = DiaSoftex(data: Calendar.current.startOfDay(for: .now), saldo: 200)
-        d.backendId = 50
+        d.backendId = diaBackendId
         d.syncStatus = .synced
         ctx.insert(d)
         d.ciclo = c
         let g = GastosDia(valor: 40, titulo: "Almoço", categoria: .ALIMENTACAO, dia: d)
-        g.backendId = 9
+        g.backendId = gastoBackendId
         g.syncStatus = .synced
         ctx.insert(g)
         try ctx.save()
@@ -97,7 +102,7 @@ struct ExportarComPendenciasTests {
         vm.sincronizarAntesDeExportar = { syncs += 1 }
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1, 2, 3]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf)
+        let resultado = try await vm.exportarCiclo(ciclo: c, formato: .pdf)
 
         #expect(syncs == 0)
         #expect(rede == 1)
@@ -124,7 +129,7 @@ struct ExportarComPendenciasTests {
         }
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf)
+        let resultado = try await vm.exportarCiclo(ciclo: c, formato: .pdf)
 
         #expect(syncs == 1)
         #expect(rede == 1)
@@ -133,6 +138,71 @@ struct ExportarComPendenciasTests {
             return
         }
         defer { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// O fim do envio relê a lista e pode trocar o `atualCiclo` no meio da
+    /// exportação: o download e o nome do arquivo continuam sendo da viagem
+    /// que estava na tela de fechar.
+    @Test func exportacaoUsaViagemPedidaMesmoQuandoSyncTrocaAtual() async throws {
+        let (lisboa, _, gastoLisboa) = try viagemSincronizada(
+            backendId: 17, diaBackendId: 170, gastoBackendId: 171, titulo: "Lisboa")
+        let (recife, _, _) = try viagemSincronizada(
+            backendId: 23, diaBackendId: 230, gastoBackendId: 231, titulo: "Recife")
+        gastoLisboa.backendId = nil
+        gastoLisboa.syncStatus = .pending
+        let vm = viewModel(acesso: await assinatura(), ciclo: lisboa)
+        var idExportado: Int?
+        vm.sincronizarAntesDeExportar = {
+            gastoLisboa.backendId = 171
+            gastoLisboa.syncStatus = .synced
+            vm.atualCiclo = recife
+        }
+        vm.exportarRemoto = { id, _, _ in
+            idExportado = id
+            return Data([1, 2, 3])
+        }
+
+        let resultado = try await vm.exportarCiclo(ciclo: lisboa, formato: .pdf)
+
+        #expect(vm.atualCiclo.id == recife.id)
+        #expect(idExportado == 17)
+        guard case .arquivo(let url) = resultado else {
+            Issue.record("esperava .arquivo, veio \(resultado)")
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(url.lastPathComponent == "relatorio_Lisboa.pdf")
+    }
+
+    /// A contagem do aviso "alterações ficam fora do relatório" também é só
+    /// da viagem pedida, mesmo quando a releitura troca a viagem aberta para
+    /// outra com mais pendências.
+    @Test func pendenciasContamSoItensDaViagemPedidaQuandoSyncTrocaAtual() async throws {
+        let (lisboa, _, gastoLisboa) = try viagemSincronizada(
+            backendId: 17, diaBackendId: 170, gastoBackendId: 171, titulo: "Lisboa")
+        let (recife, diaRecife, gastoRecife) = try viagemSincronizada(
+            backendId: 23, diaBackendId: 230, gastoBackendId: 231, titulo: "Recife")
+        gastoLisboa.syncStatus = .pending
+        gastoRecife.syncStatus = .pending
+        let outroGastoRecife = GastosDia(valor: 10, titulo: "Táxi", categoria: .TRANSPORTE, dia: diaRecife)
+        outroGastoRecife.syncStatus = .pending
+        ctx.insert(outroGastoRecife)
+        try ctx.save()
+        #expect(lisboa.alteracoesNaoEnviadas == 1)
+        #expect(recife.alteracoesNaoEnviadas == 2)
+        let vm = viewModel(acesso: await assinatura(), ciclo: lisboa)
+        var syncs = 0, rede = 0
+        vm.sincronizarAntesDeExportar = {
+            syncs += 1
+            vm.atualCiclo = recife
+        }
+        vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1]) }
+
+        let resultado = try await vm.exportarCiclo(ciclo: lisboa, formato: .pdf)
+
+        #expect(resultado == .pendencias(1))
+        #expect(syncs == 1)
+        #expect(rede == 0)
     }
 
     /// O sync rodou mas não resolveu: `.pendencias(1)` e o `exportarRemoto`
@@ -145,7 +215,7 @@ struct ExportarComPendenciasTests {
         vm.sincronizarAntesDeExportar = { syncs += 1 }
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf)
+        let resultado = try await vm.exportarCiclo(ciclo: c, formato: .pdf)
 
         #expect(resultado == .pendencias(1))
         #expect(syncs == 1)
@@ -167,7 +237,7 @@ struct ExportarComPendenciasTests {
         }
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf)
+        let resultado = try await vm.exportarCiclo(ciclo: c, formato: .pdf)
 
         // Sem medir o relógio: com os testes em paralelo, o simulador do CI
         // chegou a levar mais de 30 s só para voltar à MainActor (PR #164).
@@ -187,7 +257,7 @@ struct ExportarComPendenciasTests {
         vm.sincronizarAntesDeExportar = { syncs += 1 }
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1, 2, 3]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf, aceitarPendencias: true)
+        let resultado = try await vm.exportarCiclo(ciclo: c, formato: .pdf, aceitarPendencias: true)
 
         #expect(syncs == 0)
         #expect(rede == 1)
@@ -207,7 +277,7 @@ struct ExportarComPendenciasTests {
         vm.sincronizarAntesDeExportar = {}
 
         do {
-            _ = try await vm.exportarCiclo(formato: .pdf)
+            _ = try await vm.exportarCiclo(ciclo: c, formato: .pdf)
             Issue.record("esperava recusa de viagem não enviada")
         } catch {
             #expect(error.localizedDescription == FrasesDeErroLocal.exportarSemEnvio)
@@ -225,7 +295,7 @@ struct ExportarComPendenciasTests {
         vm.sincronizarAntesDeExportar = { syncs += 1 }
         vm.exportarRemoto = { _, _, _ in rede += 1; return Data([1]) }
 
-        let resultado = try await vm.exportarCiclo(formato: .pdf)
+        let resultado = try await vm.exportarCiclo(ciclo: c, formato: .pdf)
 
         #expect(resultado == .bloqueado)
         #expect(acesso.planosAbertos)

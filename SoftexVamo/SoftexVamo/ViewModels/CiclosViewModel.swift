@@ -2233,6 +2233,9 @@ final class CiclosViewModel: ObservableObject {
     /// `.bloqueado` quando a assinatura barra a exportação (§3.5): a tela
     /// de planos abre no lugar e nenhum alerta de erro aparece.
     ///
+    /// A viagem vem por parâmetro (nunca do `atualCiclo`): a releitura depois
+    /// de um envio pode trocar a viagem aberta no meio da espera.
+    ///
     /// O relatório é montado pelo servidor, que não conhece alteração ainda
     /// não enviada (gasto feito sem internet, edição ou exclusão que não
     /// subiu). Com alteração na viagem e `aceitarPendencias == false`, um
@@ -2242,6 +2245,7 @@ final class CiclosViewModel: ObservableObject {
     /// gera assim mesmo (refazendo a chamada com `aceitarPendencias: true`,
     /// que exporta direto, sem sync nem checagem).
     func exportarCiclo(
+        ciclo: CicloSoftex,
         formato: ExportFormato,
         comprovantes: ExportComprovantes = .imagem,
         aceitarPendencias: Bool = false
@@ -2249,18 +2253,18 @@ final class CiclosViewModel: ObservableObject {
         guard assinatura.exigirAcesso() else { return .bloqueado }
 
         if !aceitarPendencias
-            && (atualCiclo.backendId == nil || atualCiclo.temAlteracaoNaViagem) {
+            && (ciclo.backendId == nil || ciclo.temAlteracaoNaViagem) {
             await EsperaComTeto.esperar(teto: tetoSyncExportacao) {
                 await self.sincronizarAntesDeExportar()
             }
         }
 
-        guard let cicloId = atualCiclo.backendId else {
+        guard let cicloId = ciclo.backendId else {
             throw APIError.serverError(message: FrasesDeErroLocal.exportarSemEnvio, requestId: "-", statusCode: 400)
         }
 
         if !aceitarPendencias {
-            let pendentes = atualCiclo.alteracoesNaoEnviadas
+            let pendentes = ciclo.alteracoesNaoEnviadas
             if pendentes > 0 { return .pendencias(pendentes) }
         }
 
@@ -2273,7 +2277,7 @@ final class CiclosViewModel: ObservableObject {
             throw error
         }
 
-        let nome = Self.nomeArquivoExportacao(titulo: atualCiclo.titulo, formato: formato)
+        let nome = Self.nomeArquivoExportacao(titulo: ciclo.titulo, formato: formato)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(nome)
         try data.write(to: url, options: .atomic)
         return .arquivo(url)
