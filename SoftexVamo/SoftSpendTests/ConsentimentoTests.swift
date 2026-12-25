@@ -83,6 +83,8 @@ struct ConsentimentoTests {
         auth.encerrarTokens = { nil }
         auth.apagarResumoDoWidget = {}
         auth.apagarLembretes = {}
+        auth.apagarAvisosDeDiaria = {}
+        auth.apagarRelatoriosExportados = {}
         auth.desligarBloqueio = {}
 
         auth.logout()
