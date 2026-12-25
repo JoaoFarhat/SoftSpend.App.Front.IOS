@@ -101,6 +101,24 @@ actor SyncActor: ModelActor {
     /// novo: os itens que falharam juntos não voltam todos no mesmo instante.
     private let sorteio: @Sendable () -> Double
 
+    /// Onde ficam as frases da viagem compartilhada para a tela mostrar uma
+    /// vez ("Só quem criou a viagem pode fazer isso.", "Você não participa
+    /// mais desta viagem."). Nos testes, uma caixa em memória.
+    private let avisos: any CaixaDeAvisosDaViagem
+
+    /// Viagens compartilhadas descartadas neste `sync` porque a pessoa saiu
+    /// ou foi removida: os itens delas que já estavam listados na etapa não
+    /// são tocados nem enviados.
+    private var viagensDescartadasNesteSync: Set<UUID> = []
+
+    /// Resposta do `GET /ciclos/{id}` que confirmou (ou não) a saída da
+    /// viagem neste `sync`: um 404 por viagem basta, os outros itens dela
+    /// não perguntam de novo.
+    private var saidaConfirmadaNesteSync: [Int: Bool] = [:]
+
+    /// Viagens que já deixaram o aviso "Só quem criou…" neste `sync`.
+    private var avisadasSoODonoNesteSync: Set<UUID> = []
+
     /// O usuário logado no `AuthService`, lido no MainActor.
     nonisolated static let usuarioLogado: @Sendable () async -> String? = {
         await MainActor.run { AuthService.shared.currentUser?.id }
@@ -117,7 +135,8 @@ actor SyncActor: ModelActor {
         crypto: ComprovanteCrypto = .shared,
         usuarioAtual: (@Sendable () async -> String?)? = nil,
         relogio: @escaping @Sendable () -> Date = { Date() },
-        sorteio: @escaping @Sendable () -> Double = { Double.random(in: 0...0.2) }
+        sorteio: @escaping @Sendable () -> Double = { Double.random(in: 0...0.2) },
+        avisos: any CaixaDeAvisosDaViagem = AvisosDaViagem.shared
     ) {
         let modelContext = ModelContext(modelContainer)
         self.modelExecutor = DefaultSerialModelExecutor(modelContext: modelContext)
@@ -127,6 +146,7 @@ actor SyncActor: ModelActor {
         self.usuarioAtual = usuarioAtual
         self.relogio = relogio
         self.sorteio = sorteio
+        self.avisos = avisos
     }
 
     private let logger = Logger(subsystem: "br.com.softspend", category: "SyncActor")
@@ -274,7 +294,7 @@ actor SyncActor: ModelActor {
         case .tokenTrancado:
             tokenIndisponivelNesteSync = true
             return true
-        case .assinaturaNecessaria, .naoEncontrado, .falha:
+        case .assinaturaNecessaria, .semPermissao, .naoEncontrado, .falha:
             return false
         }
     }
@@ -388,6 +408,160 @@ actor SyncActor: ModelActor {
         }
     }
 
+    // MARK: - Viagem compartilhada
+
+    /// Guarda a frase para a tela (uma vez). Nada com a sessão encerrada.
+    private func avisar(_ aviso: AvisoDaViagem) {
+        guard sessaoAindaVale(), let userId = sessao?.userId else { return }
+        avisos.guardar(aviso, userId: userId)
+    }
+
+    /// "Só quem criou a viagem pode fazer isso.", uma vez por viagem e `sync`.
+    private func avisarSoODono(cicloUUID: UUID, titulo: String) {
+        guard avisadasSoODonoNesteSync.insert(cicloUUID).inserted else { return }
+        avisar(.soODono(titulo: titulo))
+    }
+
+    /// A pessoa saiu ou foi removida da viagem compartilhada: a viagem sai do
+    /// aparelho inteira (a cascata leva dias e gastos, inclusive os que não
+    /// tinham subido) e fica a frase "Você não participa mais desta viagem.",
+    /// com a contagem dos gastos lançados aqui que ainda não tinham subido.
+    private func descartarViagemDeQuemSaiu(_ cicloUUID: UUID, etapa: String) {
+        guard viagensDescartadasNesteSync.insert(cicloUUID).inserted else { return }
+        var aviso: AvisoDaViagem?
+        gravarCiclo(cicloUUID, etapa: etapa) { ciclo, contexto in
+            let naoEnviados = (ciclo.dias ?? [])
+                .filter { $0.deletadoEm == nil }
+                .flatMap(\.gastos)
+                .filter { $0.deletadoEm == nil && ($0.backendId == nil || $0.syncStatus != .synced) }
+                .count
+            aviso = .naoParticipaMais(titulo: ciclo.titulo, gastosNaoEnviados: naoEnviados)
+            descartar(ciclo, em: contexto)
+        }
+        if let aviso { avisar(aviso) }
+        logger.info("\(etapa, privacy: .public): viagem compartilhada descartada (a conta não participa mais)")
+    }
+
+    /// O que o `GET /ciclos/{id}` disse depois de um 404 num item de viagem
+    /// compartilhada.
+    nonisolated private enum SaidaDaViagem {
+        /// 404 da API: a conta saiu ou foi removida. A viagem já saiu do aparelho.
+        case saiu
+        /// A viagem foi lida: o 404 era de outra coisa (o dia apagado pelo
+        /// dono). O item segue a regra de sempre.
+        case continua
+        /// Não deu para perguntar agora (rede, limite, iPhone trancado,
+        /// troca de conta): o item espera, sem contar tentativa.
+        case naoSei
+    }
+
+    /// Um 404 num item de viagem compartilhada pode ser só o dia apagado pelo
+    /// dono, ou a pessoa ter saído/sido removida. O `GET /ciclos/{id}`
+    /// decide: 404 da API confirma a saída e descarta a viagem
+    /// (`descartarViagemDeQuemSaiu`). Uma pergunta por viagem e `sync`.
+    private func saidaDaViagem(cicloUUID: UUID, cicloBackendId: Int, etapa: String) async -> SaidaDaViagem {
+        if let saiu = saidaConfirmadaNesteSync[cicloBackendId] {
+            if saiu { descartarViagemDeQuemSaiu(cicloUUID, etapa: etapa) }
+            return saiu ? .saiu : .continua
+        }
+        guard await mesmoUsuario() else { return .naoSei }
+        do {
+            _ = try await chamarAPI(para: .item(cicloUUID)) {
+                try await api.fetchCicloById(cicloId: cicloBackendId)
+            }
+            guard await mesmoUsuario() else { return .naoSei }
+            saidaConfirmadaNesteSync[cicloBackendId] = false
+            return .continua
+        } catch {
+            guard await mesmoUsuario() else { return .naoSei }
+            let classe = PoliticaDeReenvio.classificar(error)
+            if freia(classe) { return .naoSei }
+            guard classe == .naoEncontrado else {
+                registrarFalha("saidaDaViagem: releitura da viagem falhou", error)
+                return .naoSei
+            }
+            saidaConfirmadaNesteSync[cicloBackendId] = true
+            descartarViagemDeQuemSaiu(cicloUUID, etapa: etapa)
+            return .saiu
+        }
+    }
+
+    /// Desfaz a edição da viagem que o convidado não pode fazer: relê a
+    /// viagem no servidor e volta os campos para os de lá (`.desfeito`, sem
+    /// contar tentativa nem virar falha), com o aviso "Só quem criou…". Se
+    /// a releitura der 404, a pessoa não participa mais e a viagem sai do
+    /// aparelho. Se falhar por outro motivo, a viagem fica `.synced` e a
+    /// próxima leitura da lista traz os campos do servidor.
+    private func desfazerEdicaoDaViagem(_ cicloUUID: UUID, backendId: Int, titulo: String, agora: Date) async {
+        guard await mesmoUsuario() else { return }
+        var lida: CicloSoftex?
+        do {
+            lida = try await chamarAPI(para: .item(cicloUUID)) {
+                try await api.fetchCicloById(cicloId: backendId)
+            }
+            guard await mesmoUsuario() else { return }
+        } catch {
+            guard await mesmoUsuario() else { return }
+            let classe = PoliticaDeReenvio.classificar(error)
+            if classe == .naoEncontrado {
+                saidaConfirmadaNesteSync[backendId] = true
+                descartarViagemDeQuemSaiu(cicloUUID, etapa: "desfazerEdicaoDaViagem-404")
+                return
+            }
+            if freia(classe) {
+                // Sem a releitura agora: tenta de novo daqui a pouco.
+                gravarCiclo(cicloUUID, etapa: "desfazerEdicaoDaViagem-limite") { atual, _ in
+                    aplicar(.aguardandoLimite, em: atual, agora: agora)
+                }
+                return
+            }
+            registrarFalha("desfazerEdicaoDaViagem: releitura falhou", error)
+        }
+        gravarCiclo(cicloUUID, etapa: "desfazerEdicaoDaViagem") { atual, _ in
+            if let lida {
+                atual.titulo = lida.titulo
+                atual.valor_total = lida.valor_total
+                atual.periodo = lida.periodo
+                atual.diaria = lida.diaria
+                atual.moeda = lida.moeda
+                atual.receberParticipantesDoServidor(de: lida)
+                atual.receberCompartilhamentoDoServidor(de: lida)
+            }
+            aplicar(.desfeito, em: atual, agora: agora)
+            if let lida { atual.receberGastoTotalDoServidor(lida.gasto_total) }
+        }
+        avisarSoODono(cicloUUID: cicloUUID, titulo: lida?.titulo ?? titulo)
+    }
+
+    /// Desfaz a exclusão (do dia ou da viagem) que o convidado não pode
+    /// fazer: o item volta a valer (o `DELETE` nunca saiu, ou o servidor o
+    /// recusou com 403). Os gastos do dia que saíram junto com ele voltam e
+    /// o valor deles volta ao total da viagem. Sem contar tentativa.
+    private func desfazerExclusao(_ apagado: Apagado, agora: Date) {
+        switch apagado {
+        case .dia(let dia):
+            dia.deletadoEm = nil
+            aplicar(.desfeito, em: dia, agora: agora)
+            for gasto in dia.gastos where gasto.deletadoEm != nil && gasto.syncStatus != .synced {
+                gasto.deletadoEm = nil
+                aplicar(.desfeito, em: gasto, agora: agora)
+                dia.ciclo?.gasto_total += gasto.valor
+            }
+            if let ciclo = dia.ciclo { avisarSoODono(cicloUUID: ciclo.id, titulo: ciclo.titulo) }
+        case .ciclo(let ciclo):
+            ciclo.deletadoEm = nil
+            aplicar(.desfeito, em: ciclo, agora: agora)
+            avisarSoODono(cicloUUID: ciclo.id, titulo: ciclo.titulo)
+        case .gasto(let gasto):
+            // O convidado pode apagar gasto; um 403 aqui não deveria vir.
+            // Mesmo assim: o gasto volta e a próxima leitura confirma.
+            gasto.deletadoEm = nil
+            aplicar(.desfeito, em: gasto, agora: agora)
+            gasto.dia?.ciclo?.gasto_total += gasto.valor
+            if let ciclo = gasto.dia?.ciclo { avisarSoODono(cicloUUID: ciclo.id, titulo: ciclo.titulo) }
+        }
+    }
+
     // MARK: - Sync
 
     func sync(agora: Date, sessao: SessaoDeSync, forcar: Bool = false) async -> Int {
@@ -404,6 +578,9 @@ actor SyncActor: ModelActor {
         servidorForaNesteSync = false
         contadorServidorFora = PoliticaDeReenvio.ContadorDeServidorFora()
         usuarioTrocouNesteSync = false
+        viagensDescartadasNesteSync = []
+        saidaConfirmadaNesteSync = [:]
+        avisadasSoODonoNesteSync = []
         defer { self.sessao = nil }
 
         // Já trocou antes de começar (pedido que esperou na fila): nada roda.
@@ -500,6 +677,16 @@ actor SyncActor: ModelActor {
         logger.info("sincronizarEdicaoCiclo: iniciando backendId=\(backendId, privacy: .public) titulo=\(ciclo.titulo, privacy: .private)")
 
         let cicloUUID = ciclo.id
+        let tituloLocal = ciclo.titulo
+        let eraConvidado = ciclo.ehConvidado
+
+        // Viagem compartilhada: só o dono edita a viagem. O `PUT` nem sai —
+        // o servidor recusaria com 403 — e a edição local é desfeita.
+        if eraConvidado {
+            await desfazerEdicaoDaViagem(cicloUUID, backendId: backendId, titulo: tituloLocal, agora: agora)
+            return
+        }
+
         let foto = FotoCiclo(ciclo)
         // Título cortado só no corpo (itens já gravados com mais de 100 no
         // aparelho): o model e a FotoCiclo ficam com o título original.
@@ -543,6 +730,8 @@ actor SyncActor: ModelActor {
                 // Gasto/dia ainda não enviado (sobe nas etapas seguintes): o
                 // total do servidor não o conta e o local fica.
                 atual.receberGastoTotalDoServidor(cicloEditado.gasto_total)
+                // Papel e membros vêm só do servidor.
+                atual.receberCompartilhamentoDoServidor(de: cicloEditado)
             }
         } catch {
             guard await mesmoUsuario() else { return }
@@ -552,6 +741,12 @@ actor SyncActor: ModelActor {
                     aplicar(.aguardandoLimite, em: atual, agora: agora)
                 }
                 logger.info("sincronizarEdicaoCiclo: PUT recusado, limite por minuto")
+                return
+            }
+            if classe == .semPermissao {
+                // Só o dono edita a viagem (o aparelho achava que era o dono):
+                // a edição é desfeita, sem backoff e sem virar falha.
+                await desfazerEdicaoDaViagem(cicloUUID, backendId: backendId, titulo: tituloLocal, agora: agora)
                 return
             }
             if classe == .naoEncontrado {
@@ -566,6 +761,18 @@ actor SyncActor: ModelActor {
                 aplicar(.falha(erro), em: atual, agora: agora)
             }
         }
+    }
+
+    /// A viagem devolvida pelo `POST` não é a que foi enviada (título, total,
+    /// diária, período ou moeda)? Acontece quando o servidor já tinha o
+    /// `client_id` de um envio anterior, cuja resposta se perdeu, e a viagem
+    /// foi editada no aparelho antes do reenvio. Sem log dos campos.
+    nonisolated static func respostaDiferenteDoEnviado(_ resposta: CicloSoftex, _ enviado: CicloCreateRequest) -> Bool {
+        resposta.titulo != enviado.titulo
+            || resposta.valor_total != enviado.valor_total
+            || resposta.diaria != enviado.diaria
+            || resposta.periodo != enviado.periodo
+            || resposta.moeda != enviado.moeda
     }
 
     private func syncCiclos(agora: Date, userId: String, forcar: Bool = false) async {
@@ -606,6 +813,11 @@ actor SyncActor: ModelActor {
                     try await api.postCiclo(request: createRequest)
                 }
                 guard await mesmoUsuario() else { break }
+                // Deduplicado pelo `client_id`: um POST anterior chegou ao
+                // servidor (resposta perdida) e a viagem foi editada depois. A
+                // resposta traz a versão antiga; o `PUT` da passada seguinte
+                // manda a nova.
+                let servidorTemOutraVersao = Self.respostaDiferenteDoEnviado(response, createRequest)
                 gravarCiclo(cicloUUID, etapa: "syncCiclos") { atual, _ in
                     atual.backendId = response.backendId
                     // O `gasto_total` local fica: a viagem acabou de nascer no
@@ -613,7 +825,8 @@ actor SyncActor: ModelActor {
                     // só sobem com este `backendId`). Copiar o 0 da resposta
                     // apagava do total os gastos feitos sem internet, e o
                     // descarte de um 404 nos dias depois o deixava negativo.
-                    let desfecho: Desfecho = FotoCiclo(atual) == foto ? .sucesso : .mudouDuranteEnvio
+                    let desfecho: Desfecho = FotoCiclo(atual) == foto && !servidorTemOutraVersao
+                        ? .sucesso : .mudouDuranteEnvio
                     aplicar(desfecho, em: atual, agora: agora)
                 }
                 logger.info("syncCiclos: POST ok, backendId=\(response.backendId.map(String.init) ?? "nil", privacy: .public)")
@@ -661,10 +874,17 @@ actor SyncActor: ModelActor {
         )
         let todos = (try? contexto.fetch(descriptor)) ?? []
         // T8: dia de ciclo apagado não sobe — o DELETE do ciclo o remove em cascata.
-        let dias = todos.filter {
+        let candidatos = todos.filter {
             $0.ciclo?.userId == userId && $0.ciclo?.deletadoEm == nil
                 && deveTentar($0, agora: agora, forcar: forcar)
         }
+        // Viagem compartilhada: só o dono cria dia. O `POST` nem sai (o
+        // servidor recusaria com 403) e o dia criado aqui é desfeito.
+        let deConvidado = candidatos.filter { $0.ciclo?.ehConvidado == true }
+        if !deConvidado.isEmpty {
+            desfazerDiasDeConvidado(deConvidado.map(\.id), agora: agora)
+        }
+        let dias = candidatos.filter { $0.ciclo?.ehConvidado != true }
 
         // Um pedido por viagem (em partes de `maxDiasPorLote`). Dia cujo ciclo
         // ainda não tem backendId espera a próxima passada.
@@ -685,6 +905,26 @@ actor SyncActor: ModelActor {
                 let parte = Array(lote[inicio..<min(inicio + Self.maxDiasPorLote, lote.count)])
                 await enviarDiasEmLote(parte, cicloId: cicloId, agora: agora)
             }
+        }
+    }
+
+    /// Desfaz os dias pendentes que o convidado não pode criar: o dia que
+    /// nunca subiu sai do aparelho (com o que estiver nele, como o descarte
+    /// do 404); o que já tem `backendId` volta a valer o do servidor
+    /// (`.desfeito`). Sem requisição, sem tentativa, com o aviso "Só quem
+    /// criou…".
+    private func desfazerDiasDeConvidado(_ ids: [UUID], agora: Date) {
+        for uuid in ids {
+            var viagem: (id: UUID, titulo: String)?
+            gravar(FetchDescriptor<DiaSoftex>(predicate: #Predicate { $0.id == uuid }), etapa: "syncDias-convidado") { dia, contexto in
+                if let ciclo = dia.ciclo { viagem = (id: ciclo.id, titulo: ciclo.titulo) }
+                if dia.backendId == nil {
+                    descartar(dia, em: contexto)
+                } else {
+                    aplicar(.desfeito, em: dia, agora: agora)
+                }
+            }
+            if let viagem { avisarSoODono(cicloUUID: viagem.id, titulo: viagem.titulo) }
         }
     }
 
@@ -764,6 +1004,11 @@ actor SyncActor: ModelActor {
                 }
                 return
             }
+            if classe == .semPermissao {
+                // Só o dono cria dia: o lote é desfeito, sem backoff.
+                desfazerDiasDeConvidado(envios.map(\.uuid), agora: agora)
+                return
+            }
             if classe == .naoEncontrado {
                 // T4: a viagem foi apagada em outro aparelho — os dias do lote
                 // (com os gastos) são descartados no aparelho, sem requisição.
@@ -784,6 +1029,15 @@ actor SyncActor: ModelActor {
 
     // MARK: - Gastos
 
+    /// A viagem de um gasto, lida antes do envio (o objeto da viagem pode
+    /// sair do banco no meio da etapa).
+    nonisolated private struct ViagemDoGasto {
+        let uuid: UUID?
+        let backendId: Int?
+        let convidado: Bool
+        let titulo: String
+    }
+
     private func syncGastos(agora: Date, userId: String, forcar: Bool = false) async {
         guard !deveParar else { return }
         let contexto = contextoNovo()
@@ -794,6 +1048,7 @@ actor SyncActor: ModelActor {
         )
         let todos = (try? contexto.fetch(descriptor)) ?? []
         // T8: gasto de dia ou ciclo apagado não sobe — o DELETE do pai o remove em cascata.
+        // P4: o gasto parado fica de fora pelo `deveTentar`, mesmo com `forcar`.
         let gastos = todos.filter {
             $0.dia?.ciclo?.userId == userId
                 && $0.dia?.deletadoEm == nil
@@ -801,8 +1056,21 @@ actor SyncActor: ModelActor {
                 && deveTentar($0, agora: agora, forcar: forcar)
         }
 
-        for gasto in gastos {
+        // A viagem de cada gasto, lida antes de qualquer envio: se uma viagem
+        // compartilhada sair do aparelho no meio da etapa (a pessoa não
+        // participa mais), os gastos dela que vêm depois não são tocados.
+        let viagens = gastos.map { gasto in
+            ViagemDoGasto(
+                uuid: gasto.dia?.ciclo?.id,
+                backendId: gasto.dia?.ciclo?.backendId,
+                convidado: gasto.dia?.ciclo?.ehConvidado ?? false,
+                titulo: gasto.dia?.ciclo?.titulo ?? ""
+            )
+        }
+
+        for (gasto, viagem) in zip(gastos, viagens) {
             if deveParar { break }
+            if let uuid = viagem.uuid, viagensDescartadasNesteSync.contains(uuid) { continue }
             guard let diaIdReal = gasto.dia?.backendId else {
                 continue
             }
@@ -823,7 +1091,9 @@ actor SyncActor: ModelActor {
                         valor_original: gasto.valorOriginal,
                         cotacao: gasto.cotacao,
                         divisao: gasto.divisaoParaEnvio,
-                        omitirDivisao: gasto.divisaoARefazer
+                        omitirDivisao: gasto.divisaoARefazer,
+                        pago_por: gasto.quemPagou,
+                        enviarPagoPor: gasto.pagoPorMexido
                     )
                     response = try await chamarAPI(para: .item(gastoUUID)) {
                         try await api.putGasto(gastoId: backendId, request: updateRequest)
@@ -839,7 +1109,8 @@ actor SyncActor: ModelActor {
                         valor_original: gasto.valorOriginal,
                         cotacao: gasto.cotacao,
                         divisao: gasto.divisaoParaEnvio,
-                        omitirDivisao: gasto.divisaoARefazer
+                        omitirDivisao: gasto.divisaoARefazer,
+                        pago_por: gasto.quemPagou
                     )
                     response = try await chamarAPI(para: .item(gastoUUID)) {
                         try await api.postGasto(request: createRequest)
@@ -854,8 +1125,14 @@ actor SyncActor: ModelActor {
                     if let novoId = response.backendId { atual.backendId = novoId }
                     atual.comprovanteUrl = response.comprovanteUrl
                     atual.copiarOpenFinance(de: response)
+                    // Quem lançou é do servidor (no `POST`, a conta logada).
+                    atual.receberLancadoPorDoServidor(de: response)
+                    let mudou = FotoGasto(atual) != foto
+                    // A marca "quem pagou" subiu como está: o próximo PUT não
+                    // manda mais a chave. Mexida durante o envio, fica ligada.
+                    if !mudou { atual.pagoPorMexido = false }
                     // Com nota pendente, o gasto espera o `syncComprovantes`.
-                    aplicar(EnvioDeComprovante.desfechoDoGasto(atual, mudou: FotoGasto(atual) != foto), em: atual, agora: agora)
+                    aplicar(EnvioDeComprovante.desfechoDoGasto(atual, mudou: mudou), em: atual, agora: agora)
                 }
             } catch {
                 guard await mesmoUsuario() else { break }
@@ -866,6 +1143,36 @@ actor SyncActor: ModelActor {
                     }
                     break
                 }
+                if classe == .semPermissao {
+                    // O convidado pode lançar e editar gasto; um 403 aqui é o
+                    // servidor dizendo que não. Gasto novo sai do aparelho; o
+                    // editado volta a valer o do servidor na próxima leitura.
+                    // Sem backoff e sem virar falha.
+                    if estavaNoServidor {
+                        gravarGasto(gastoUUID, etapa: "syncGastos-403") { atual in
+                            aplicar(.desfeito, em: atual, agora: agora)
+                        }
+                    } else {
+                        descartarGasto(gastoUUID, etapa: "syncGastos-403")
+                    }
+                    if let uuid = viagem.uuid { avisarSoODono(cicloUUID: uuid, titulo: viagem.titulo) }
+                    continue
+                }
+                if classe == .naoEncontrado, viagem.convidado,
+                   let cicloUUID = viagem.uuid, let cicloBackendId = viagem.backendId {
+                    let saida = await saidaDaViagem(cicloUUID: cicloUUID, cicloBackendId: cicloBackendId,
+                                                    etapa: "syncGastos-404-convidado")
+                    // `.saiu`: a viagem inteira já saiu do aparelho, com a
+                    // frase para a tela. `.naoSei`: o gasto espera, sem
+                    // descarte e sem contar tentativa.
+                    if saida == .saiu { continue }
+                    if saida == .naoSei {
+                        gravarGasto(gastoUUID, etapa: "syncGastos-404-sem-confirmar") { atual in
+                            aplicar(.aguardandoLimite, em: atual, agora: agora)
+                        }
+                        continue
+                    }
+                }
                 if classe == .naoEncontrado && !estavaNoServidor {
                     // T4: o dia do POST foi apagado em outro aparelho — o gasto
                     // novo não existe no servidor e é descartado no aparelho.
@@ -875,8 +1182,14 @@ actor SyncActor: ModelActor {
                     let erro = classe == .naoEncontrado && estavaNoServidor
                         ? PoliticaDeReenvio.erroGastoNaoEncontrado
                         : PoliticaDeReenvio.textoDaFalha(error)
+                    // P4: a 3ª recusa de conteúdo para o gasto.
+                    let conteudo = PoliticaDeReenvio.ehErroDeConteudo(error)
                     gravarGasto(gastoUUID, etapa: "syncGastos-catch") { atual in
-                        aplicar(.falha(erro), em: atual, agora: agora)
+                        let desfecho = PoliticaDeReenvio.desfechoDaFalhaDoGasto(
+                            erroDeConteudo: conteudo, mudou: FotoGasto(atual) != foto,
+                            tentativasAntes: atual.tentativas, mensagem: erro
+                        )
+                        aplicar(desfecho, em: atual, agora: agora)
                     }
                 }
             }
@@ -908,8 +1221,18 @@ actor SyncActor: ModelActor {
                 && deveTentar($0, agora: agora, forcar: forcar)
         }
 
-        for gasto in gastos {
+        let viagens = gastos.map { gasto in
+            ViagemDoGasto(
+                uuid: gasto.dia?.ciclo?.id,
+                backendId: gasto.dia?.ciclo?.backendId,
+                convidado: gasto.dia?.ciclo?.ehConvidado ?? false,
+                titulo: gasto.dia?.ciclo?.titulo ?? ""
+            )
+        }
+
+        for (gasto, viagem) in zip(gastos, viagens) {
             if deveParar { break }
+            if let uuid = viagem.uuid, viagensDescartadasNesteSync.contains(uuid) { continue }
             guard let backendId = gasto.backendId else { continue }
             let gastoUUID = gasto.id
             let foto = FotoGasto(gasto)
@@ -917,16 +1240,35 @@ actor SyncActor: ModelActor {
                 try await sincronizarComprovante(gasto, backendId: backendId, foto: foto, agora: agora)
             } catch {
                 guard await mesmoUsuario() else { break }
-                if freia(PoliticaDeReenvio.classificar(error)) {
+                let classe = PoliticaDeReenvio.classificar(error)
+                if freia(classe) {
                     gravarGasto(gastoUUID, etapa: "syncComprovantes-limite") { atual in
                         aplicar(.aguardandoLimite, em: atual, agora: agora)
                     }
                     break
                 }
+                if classe == .naoEncontrado, viagem.convidado,
+                   let cicloUUID = viagem.uuid, let cicloBackendId = viagem.backendId {
+                    let saida = await saidaDaViagem(cicloUUID: cicloUUID, cicloBackendId: cicloBackendId,
+                                                    etapa: "syncComprovantes-404-convidado")
+                    if saida == .saiu { continue }
+                    if saida == .naoSei {
+                        gravarGasto(gastoUUID, etapa: "syncComprovantes-404-sem-confirmar") { atual in
+                            aplicar(.aguardandoLimite, em: atual, agora: agora)
+                        }
+                        continue
+                    }
+                }
                 registrarFalha("syncComprovantes: envio falhou", error)
                 let erro = PoliticaDeReenvio.textoDaFalha(error)
+                // P4: a 3ª recusa de conteúdo (ex.: 413, nota grande demais) para o gasto.
+                let conteudo = PoliticaDeReenvio.ehErroDeConteudo(error)
                 gravarGasto(gastoUUID, etapa: "syncComprovantes-catch") { atual in
-                    aplicar(.falha(erro), em: atual, agora: agora)
+                    let desfecho = PoliticaDeReenvio.desfechoDaFalhaDoGasto(
+                        erroDeConteudo: conteudo, mudou: FotoGasto(atual) != foto,
+                        tentativasAntes: atual.tentativas, mensagem: erro
+                    )
+                    aplicar(desfecho, em: atual, agora: agora)
                 }
             }
         }
@@ -1031,7 +1373,8 @@ actor SyncActor: ModelActor {
             valor_original: gasto.valorOriginal,
             cotacao: gasto.cotacao,
             divisao: gasto.divisaoParaEnvio,
-            omitirDivisao: gasto.divisaoARefazer
+            omitirDivisao: gasto.divisaoARefazer,
+            pago_por: gasto.quemPagou
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
@@ -1135,6 +1478,16 @@ actor SyncActor: ModelActor {
             case .ciclo(let ciclo): ciclo.backendId = id
             }
         }
+
+        /// Apagar dia ou viagem de uma viagem compartilhada em que a conta é
+        /// convidada: só o dono pode. Gasto o convidado apaga.
+        var proibidoAoConvidado: Bool {
+            switch self {
+            case .gasto: return false
+            case .dia(let dia): return dia.ciclo?.ehConvidado == true
+            case .ciclo(let ciclo): return ciclo.ehConvidado
+            }
+        }
     }
 
     private func recuperarBackendId(_ apagado: Apagado) async -> Recuperacao {
@@ -1157,6 +1510,12 @@ actor SyncActor: ModelActor {
     /// preciso, T7) e grava o desfecho nele. Os três tipos seguem a mesma regra.
     private func apagarNoServidor(_ apagado: Apagado, agora: Date) async -> ResultadoDelecao {
         let item = apagado.item
+        // Viagem compartilhada: o `DELETE` do dia ou da viagem nem sai (o
+        // servidor recusaria com 403); a exclusão é desfeita.
+        if apagado.proibidoAoConvidado {
+            desfazerExclusao(apagado, agora: agora)
+            return .seguir
+        }
         let id: Int
         if let backendId = apagado.backendId {
             id = backendId
@@ -1192,6 +1551,12 @@ actor SyncActor: ModelActor {
             let classe = PoliticaDeReenvio.classificar(error)
             if freia(classe) {
                 aplicar(.aguardandoLimite, em: item, agora: agora)
+                return .seguir
+            }
+            if classe == .semPermissao {
+                // Só o dono apaga dia ou viagem: a exclusão é desfeita, sem
+                // backoff e sem virar falha.
+                desfazerExclusao(apagado, agora: agora)
                 return .seguir
             }
             if classe != .naoEncontrado {

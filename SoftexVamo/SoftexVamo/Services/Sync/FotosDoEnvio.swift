@@ -53,6 +53,10 @@ nonisolated struct FotoGasto: Equatable {
     let valorOriginal: Decimal?
     let cotacao: Decimal?
     let divisaoJSON: String?
+    /// Quem pagou e se a pessoa mexeu: marcar (ou limpar) durante o envio é
+    /// mudança, e só o envio que levou a marca desliga o `pagoPorMexido`.
+    let pagoPor: String?
+    let pagoPorMexido: Bool
     let diaId: UUID?
     let deletadoEm: Date?
     let comprovanteDataCriptografado: Data?
@@ -66,6 +70,8 @@ nonisolated struct FotoGasto: Equatable {
         valorOriginal = gasto.valorOriginal
         cotacao = gasto.cotacao
         divisaoJSON = gasto.divisaoJSON
+        pagoPor = gasto.pagoPor
+        pagoPorMexido = gasto.pagoPorMexido
         diaId = gasto.dia?.id
         deletadoEm = gasto.deletadoEm
         comprovanteDataCriptografado = gasto.comprovanteDataCriptografado

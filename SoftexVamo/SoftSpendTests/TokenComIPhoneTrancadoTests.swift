@@ -231,7 +231,7 @@ struct TokenComIPhoneTrancadoTests {
         let (rede, registro) = montar(cofre, status: 200)
 
         await #expect {
-            _ = try await rede.fetchFeatures()
+            _ = try await rede.obterAssinatura()
         } throws: { ehChaveIndisponivel($0) }
 
         #expect(ProtocoloFalso.estado.pedidos.isEmpty)
@@ -269,7 +269,7 @@ struct TokenComIPhoneTrancadoTests {
         let (rede, registro) = montar(cofre, status: 401)
 
         await #expect {
-            _ = try await rede.fetchFeatures()
+            _ = try await rede.obterAssinatura()
         } throws: { ehChaveIndisponivel($0) }
 
         // Só o pedido original chegou, com o token que o cofre entregou.
@@ -291,7 +291,7 @@ struct TokenComIPhoneTrancadoTests {
         let (rede, registro) = montar(cofre, status: 401)
 
         await #expect {
-            _ = try await rede.fetchFeatures()
+            _ = try await rede.obterAssinatura()
         } throws: { ehAutenticacao($0) }
 
         let pedidos = ProtocoloFalso.estado.pedidos
@@ -306,7 +306,7 @@ struct TokenComIPhoneTrancadoTests {
         let (rede, registro) = montar(cofre, status: 401)
 
         await #expect {
-            _ = try await rede.fetchFeatures()
+            _ = try await rede.obterAssinatura()
         } throws: { ehAutenticacao($0) }
 
         #expect(registro.vezes == 1)

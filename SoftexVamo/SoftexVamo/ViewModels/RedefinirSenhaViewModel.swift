@@ -67,6 +67,8 @@ final class RedefinirSenhaViewModel: ObservableObject {
     @Published private(set) var etapa: Etapa = .email
     @Published private(set) var carregando = false
     @Published private(set) var erro: String?
+    @Published private(set) var tentativasComErro = 0
+
     /// Último erro foi o código recusado: a tela oferece "Pedir novo código".
     @Published private(set) var codigoRecusado = false
     /// Chegou em `maxTentativas` recusas: o servidor não manda código novo por
@@ -117,7 +119,7 @@ final class RedefinirSenhaViewModel: ObservableObject {
 
     func enviarCodigo() async {
         guard emailPareceValido else {
-            erro = Texto.emailInvalido
+            registrarErro(Texto.emailInvalido)
             return
         }
         await pedir()
@@ -143,19 +145,19 @@ final class RedefinirSenhaViewModel: ObservableObject {
 
     func redefinir() async {
         guard !bloqueado else { return }
-        guard codigo.count == 6 else { erro = Texto.codigoFormato; return }
-        guard regra.valida else { erro = Texto.senhaFraca; return }
-        guard novaSenha == confirmarSenha else { erro = Texto.senhasDiferentes; return }
+        erro = nil
+        guard codigo.count == 6 else { registrarErro(Texto.codigoFormato); return }
+        guard regra.valida else { registrarErro(Texto.senhaFraca); return }
+        guard novaSenha == confirmarSenha else { registrarErro(Texto.senhasDiferentes); return }
 
         carregando = true
-        erro = nil
         codigoRecusado = false
         do {
             try await api.redefinirSenha(email: emailAparado, codigo: codigo, novaSenha: novaSenha)
         } catch {
             carregando = false
             if contarRecusaDeCodigo(error) {
-                erro = Texto.bloqueado
+                registrarErro(Texto.bloqueado)
                 bloqueado = true
             } else {
                 mostrar(error)
@@ -185,7 +187,7 @@ final class RedefinirSenhaViewModel: ObservableObject {
         // código novo — mas responderia 202 do mesmo jeito. Bloqueia aqui em
         // vez de prometer um e-mail que não chega.
         if (recusasDeCodigoPorEmail[emailAparado.lowercased()] ?? 0) >= Self.maxTentativas {
-            erro = Texto.bloqueado
+            registrarErro(Texto.bloqueado)
             bloqueado = true
             return
         }
@@ -233,23 +235,28 @@ final class RedefinirSenhaViewModel: ObservableObject {
         return recusas >= Self.maxTentativas
     }
 
+    private func registrarErro(_ texto: String) {
+        erro = texto
+        tentativasComErro += 1
+    }
+
     private func mostrar(_ error: Error) {
         if case let APIError.serverError(mensagem, _, status) = error {
             switch (status, mensagem) {
             case (400, Self.codigoInvalidoServidor):
-                erro = Texto.codigoInvalido
+                registrarErro(Texto.codigoInvalido)
                 codigoRecusado = true
             case (503, Self.emailIndisponivelServidor):
-                erro = Texto.indisponivel
+                registrarErro(Texto.indisponivel)
             case (429, _):
-                erro = Texto.muitasTentativas
+                registrarErro(Texto.muitasTentativas)
             default:
-                erro = mensagem.isEmpty ? Texto.inesperado : mensagem
+                registrarErro(mensagem.isEmpty ? Texto.inesperado : mensagem)
             }
-        } else if error is URLError {
-            erro = Texto.semConexao
+        } else if ErroDeConexao.tipo(error) != nil {
+            registrarErro(Texto.semConexao)
         } else {
-            erro = Texto.inesperado
+            registrarErro(Texto.inesperado)
         }
     }
 }

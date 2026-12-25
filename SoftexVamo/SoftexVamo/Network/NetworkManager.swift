@@ -987,9 +987,14 @@ final class NetworkManager: Sendable {
         try await execute(request, logout401: logout401, session: uploadSession, allowRefresh: allowRefresh, mensagem422: mensagem422)
     }
 
-    nonisolated func fetchCicloResumo(antesDe: Int? = nil, skip: Int = 0, limit: Int = 5) async throws -> [CicloSoftex] {
-        guard var components = URLComponents(string: "\(APIConfig.shared.baseURL)/usuario/ciclos/resumo") else {
-            throw URLError(.badURL)
+    /// URL do `GET /usuario/ciclos/resumo`. Função pura para o teste conferir
+    /// os parâmetros (`compartilhadas=true` só quando pedido: sem ele o
+    /// servidor devolve só as viagens próprias, como sempre).
+    nonisolated static func urlResumoCiclos(
+        base: String, antesDe: Int?, skip: Int, limit: Int, compartilhadas: Bool
+    ) -> URL? {
+        guard var components = URLComponents(string: "\(base)/usuario/ciclos/resumo") else {
+            return nil
         }
         var queryItems = [
             URLQueryItem(name: "skip", value: String(skip)),
@@ -998,12 +1003,86 @@ final class NetworkManager: Sendable {
         if let antesDe {
             queryItems.append(URLQueryItem(name: "antes_de", value: String(antesDe)))
         }
+        if compartilhadas {
+            queryItems.append(URLQueryItem(name: "compartilhadas", value: "true"))
+        }
         components.queryItems = queryItems
-        guard let url = components.url else {
+        return components.url
+    }
+
+    nonisolated func fetchCicloResumo(
+        antesDe: Int? = nil, skip: Int = 0, limit: Int = 5, compartilhadas: Bool = true
+    ) async throws -> [CicloSoftex] {
+        guard let url = Self.urlResumoCiclos(
+            base: APIConfig.shared.baseURL, antesDe: antesDe, skip: skip, limit: limit,
+            compartilhadas: compartilhadas
+        ) else {
             throw URLError(.badURL)
         }
         let response = try decoder.decode([CicloResponse].self, from: try await execute(makeRequest(url: url)))
         return response.map { CicloSoftex(from: $0) }
+    }
+
+    // MARK: Viagem compartilhada (docs/viagem-compartilhada.md do servidor, §8.3)
+
+    /// `POST /ciclos/{id}/convites` (só o dono, com assinatura): gera um
+    /// código novo e cancela os abertos. O código só existe nesta resposta:
+    /// nunca vai para log.
+    nonisolated func gerarConvite(cicloId: Int) async throws -> ConviteResponse {
+        guard let url = URL(string: "\(APIConfig.shared.baseURL)/ciclos/\(cicloId)/convites") else {
+            throw URLError(.badURL)
+        }
+        let dados = try await execute(makeRequest(url: url, method: "POST"))
+        return try decoder.decode(ConviteResponse.self, from: dados)
+    }
+
+    /// `DELETE /ciclos/{id}/convites` (só o dono; não exige assinatura):
+    /// cancela os códigos abertos.
+    nonisolated func cancelarConvites(cicloId: Int) async throws {
+        guard let url = URL(string: "\(APIConfig.shared.baseURL)/ciclos/\(cicloId)/convites") else {
+            throw URLError(.badURL)
+        }
+        try await execute(makeRequest(url: url, method: "DELETE"))
+    }
+
+    /// `POST /convites/aceitar {codigo}`: entra na viagem e a devolve (com
+    /// `papel`, `membros` e os dias). Código errado, vencido ou usado: o
+    /// mesmo `400 invalid_invite_code`.
+    nonisolated func aceitarConvite(codigo: String) async throws -> CicloSoftex {
+        guard let url = URL(string: "\(APIConfig.shared.baseURL)/convites/aceitar") else {
+            throw URLError(.badURL)
+        }
+        let corpo = try encoder.encode(AceitarConviteRequest(codigo: codigo))
+        let dados = try await execute(makeRequest(url: url, method: "POST", body: corpo))
+        return CicloSoftex(from: try decoder.decode(CicloResponse.self, from: dados))
+    }
+
+    /// `GET /ciclos/{id}/participantes` (dono ou convidado): os membros da
+    /// viagem, dono primeiro.
+    nonisolated func fetchMembros(cicloId: Int) async throws -> [MembroDaViagem] {
+        guard let url = URL(string: "\(APIConfig.shared.baseURL)/ciclos/\(cicloId)/participantes") else {
+            throw URLError(.badURL)
+        }
+        let dados = try await execute(makeRequest(url: url))
+        return try decoder.decode([MembroDaViagem].self, from: dados)
+    }
+
+    /// `DELETE /ciclos/{id}/participantes/{user_id}`: o dono remove qualquer
+    /// convidado; o convidado só a si (sair da viagem).
+    nonisolated func removerMembro(cicloId: Int, userId: String) async throws {
+        guard let url = Self.urlMembro(base: APIConfig.shared.baseURL, cicloId: cicloId, userId: userId) else {
+            throw URLError(.badURL)
+        }
+        try await execute(makeRequest(url: url, method: "DELETE"))
+    }
+
+    /// URL do `DELETE` de um membro, com o id escapado no caminho.
+    nonisolated static func urlMembro(base: String, cicloId: Int, userId: String) -> URL? {
+        guard !userId.isEmpty,
+              let id = userId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) else {
+            return nil
+        }
+        return URL(string: "\(base)/ciclos/\(cicloId)/participantes/\(id)")
     }
 
     nonisolated func fetchCicloById(cicloId: Int) async throws -> CicloSoftex {
@@ -1199,85 +1278,6 @@ final class NetworkManager: Sendable {
 
         let response = try decoder.decode(GastosDiaResponse.self, from: try await execute(makeRequest(url: url, method: "DELETE")))
         return response.toGastosDia()
-    }
-
-    nonisolated func fetchFeatures() async throws -> FeaturesResponse {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/features") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode(FeaturesResponse.self, from: try await execute(makeRequest(url: url)))
-    }
-
-    nonisolated func fetchOpenFinanceConnections() async throws -> [OpenFinanceConnectionResponse] {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/connections") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode([OpenFinanceConnectionResponse].self, from: try await execute(makeRequest(url: url)))
-    }
-
-    nonisolated func sincronizarOpenFinanceItem(itemId: String) async throws -> ImportacaoOpenFinanceResponse {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/items/\(itemId)/sync") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode(
-            ImportacaoOpenFinanceResponse.self,
-            from: try await executeUpload(makeRequest(url: url, method: "POST"))
-        )
-    }
-
-    nonisolated func fetchOpenFinanceCards() async throws -> [CreditCardAccountResponse] {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/cards") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode([CreditCardAccountResponse].self, from: try await execute(makeRequest(url: url)))
-    }
-
-    nonisolated func fetchOpenFinanceBills(cartaoId: Int) async throws -> [CreditCardBillResponse] {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/cards/\(cartaoId)/bills") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode([CreditCardBillResponse].self, from: try await execute(makeRequest(url: url)))
-    }
-
-    nonisolated func fetchOpenFinanceBill(faturaId: Int) async throws -> CreditCardBillDetailResponse {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/bills/\(faturaId)") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode(CreditCardBillDetailResponse.self, from: try await execute(makeRequest(url: url)))
-    }
-
-    nonisolated func fetchOpenFinanceTransactions(cartaoId: Int) async throws -> [CreditCardTransactionResponse] {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/cards/\(cartaoId)/transactions") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode([CreditCardTransactionResponse].self, from: try await execute(makeRequest(url: url)))
-    }
-
-    nonisolated func fetchOpenFinanceMatches() async throws -> [ExpenseTransactionMatchResponse] {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/matches") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode([ExpenseTransactionMatchResponse].self, from: try await execute(makeRequest(url: url)))
-    }
-
-    nonisolated func confirmarOpenFinanceMatch(matchId: Int) async throws -> ExpenseTransactionMatchResponse {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/matches/\(matchId)/confirm") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode(
-            ExpenseTransactionMatchResponse.self,
-            from: try await execute(makeRequest(url: url, method: "POST"))
-        )
-    }
-
-    nonisolated func removerOpenFinanceMatch(matchId: Int) async throws -> ExpenseTransactionMatchResponse {
-        guard let url = URL(string: "\(APIConfig.shared.baseURL)/api/open-finance/matches/\(matchId)") else {
-            throw URLError(.badURL)
-        }
-        return try decoder.decode(
-            ExpenseTransactionMatchResponse.self,
-            from: try await execute(makeRequest(url: url, method: "DELETE"))
-        )
     }
 
     // MARK: - Fatura importada por arquivo (§2)

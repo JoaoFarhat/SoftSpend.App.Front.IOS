@@ -23,6 +23,11 @@ nonisolated enum ClasseDoErro: Equatable, Sendable {
     case tokenTrancado
     /// `403 subscription_required` (§3.4 de `docs/assinatura.md`).
     case assinaturaNecessaria
+    /// Qualquer outro `403` vindo da API (com `request_id`): na viagem compartilhada, "Só quem criou a
+    /// viagem pode fazer isso" — o convidado tentou o que só o dono pode.
+    /// Insistir não muda a resposta: a alteração local é desfeita, sem
+    /// contar tentativa e sem virar falha (`Desfecho.desfeito`).
+    case semPermissao
     /// `404` **vindo da API** (com `request_id`): o item ou o pai sumiu lá.
     case naoEncontrado
     /// Todo o resto — rede, 5xx, `429 daily_ai_limit`, 404 sem `request_id`
@@ -34,7 +39,7 @@ nonisolated enum ClasseDoErro: Equatable, Sendable {
     var paraOSync: Bool {
         switch self {
         case .limitePorMinuto, .tokenTrancado: return true
-        case .assinaturaNecessaria, .naoEncontrado, .falha: return false
+        case .assinaturaNecessaria, .semPermissao, .naoEncontrado, .falha: return false
         }
     }
 }
@@ -56,12 +61,24 @@ nonisolated enum Desfecho: Equatable, Sendable {
     /// Viagem nova recusada por falta de assinatura: espera a compra, sem
     /// contar tentativa e sem prazo (o `sync(forcar: true)` da compra a sobe).
     case aguardandoAssinatura
+    /// Viagem compartilhada: o convidado tentou o que só o dono pode (`403`,
+    /// ou o app barrou antes de enviar). A alteração foi desfeita e o item
+    /// volta a valer o que o servidor tem: `.synced`, sem mensagem e sem
+    /// prazo, `tentativas` como estava (não conta tentativa nem vira falha).
+    case desfeito
+    /// P4: gasto recusado pelo conteúdo pela 3ª vez. Conta a tentativa, fica
+    /// `.failed` sem prazo e com `erroParouDeEnviar`; o motor não o tenta
+    /// mais (nem com `forcar`) até "Tentar de novo", editar ou apagar.
+    case parouDeEnviar
 
-    /// Só a falha comum conta tentativa. 429, sem assinatura e nota trancada
-    /// não contam: não são defeito do item.
+    /// Só a falha comum (e a última dela, a que para o gasto) conta
+    /// tentativa. 429, sem assinatura e nota trancada não contam: não são
+    /// defeito do item.
     var contaTentativa: Bool {
-        if case .falha = self { return true }
-        return false
+        switch self {
+        case .falha, .parouDeEnviar: return true
+        case .sucesso, .mudouDuranteEnvio, .aguardandoLimite, .aguardandoDesbloqueio, .aguardandoAssinatura, .desfeito: return false
+        }
     }
 }
 
@@ -97,6 +114,22 @@ nonisolated enum PoliticaDeReenvio {
     /// `syncError` de um erro sem frase própria para a tela, letra por
     /// letra igual à do Android.
     static let mensagemGenericaDeEnvio = "Não foi possível enviar. O app tenta de novo sozinho."
+
+    /// `syncError` do gasto que parou de ser enviado (P4 de
+    /// `docs/tratamento-erros-rede.md`), letra por letra igual à do Android
+    /// (`ERRO_PAROU_DE_ENVIAR`). É também o marcador do estado (sem coluna
+    /// nova no banco): `.failed` com este texto = parado.
+    static let erroParouDeEnviar = "Não foi possível enviar este gasto"
+
+    /// Na falha de conteúdo que leva `tentativas` a este número (ou mais),
+    /// o gasto para. A conta é `tentativas`, como no Android: um gasto que já
+    /// tinha falhado antes por outro motivo para no primeiro erro de conteúdo
+    /// que o leve a 3.
+    static let falhasParaPararGasto = 3
+
+    /// Status de "o servidor recusou o conteúdo": repetir o mesmo pedido dá o
+    /// mesmo erro. Nenhum outro (403, 404, 429, 5xx, rede) para o gasto.
+    static let statusDeConteudo: Set<Int> = [400, 409, 413, 422]
 
     /// Quantas falhas seguidas de transporte/`5xx`, em itens diferentes,
     /// caracterizam servidor ou rede fora nesta rodada.
@@ -149,6 +182,10 @@ nonisolated enum PoliticaDeReenvio {
             if apiError.assinaturaNecessaria { return .assinaturaNecessaria }
             if case .serverError(_, let requestId, let statusCode) = apiError {
                 if statusCode == 429 && !apiError.limiteDiarioIA { return .limitePorMinuto }
+                // Como o 404: só o 403 **da API** (com `request_id`). Um 403 de
+                // proxy ou firewall no caminho não prova nada sobre a viagem
+                // e segue como falha comum.
+                if statusCode == 403 && requestId != "-" { return .semPermissao }
                 if statusCode == 404 && requestId != "-" { return .naoEncontrado }
             }
         }
@@ -180,6 +217,39 @@ nonisolated enum PoliticaDeReenvio {
         return false
     }
 
+    /// Erro de conteúdo (P4): `APIError.serverError` com 400, 409, 413 ou 422.
+    static func ehErroDeConteudo(_ error: Error) -> Bool {
+        if case APIError.serverError(_, _, let statusCode) = error {
+            return statusDeConteudo.contains(statusCode)
+        }
+        return false
+    }
+
+    /// Desfecho da falha de um **gasto** (POST, PUT ou comprovante). Erro de
+    /// conteúdo que leva `tentativasAntes + 1` a 3 ou mais para o gasto; o
+    /// resto (e as falhas 1 e 2 de conteúdo) é falha comum com `mensagem`.
+    /// Viagem e dia não passam por aqui: seguem sempre a falha comum.
+    ///
+    /// `mudou`: o usuário mexeu no gasto durante o envio. Uma recusa de
+    /// conteúdo foi da versão antiga: o gasto não para nem conta a falha —
+    /// é "mudou durante o envio" e a versão nova sobe na passada seguinte,
+    /// contando do zero. Os outros erros seguem a falha comum, como sempre.
+    static func desfechoDaFalhaDoGasto(erroDeConteudo: Bool, mudou: Bool = false, tentativasAntes: Int, mensagem: String) -> Desfecho {
+        guard erroDeConteudo else { return .falha(mensagem) }
+        if mudou { return .mudouDuranteEnvio }
+        if tentativasAntes + 1 >= falhasParaPararGasto { return .parouDeEnviar }
+        return .falha(mensagem)
+    }
+
+    /// "Tentar de novo" e editar/apagar um gasto parado: volta para a fila do
+    /// zero — `.pending`, sem erro, sem tentativas e sem prazo.
+    static func recomecar(_ item: any Syncavel) {
+        item.tentativas = 0
+        item.proximaTentativaEm = nil
+        item.syncStatus = .pending
+        item.syncError = nil
+    }
+
     // MARK: - Espera
 
     /// Espera depois da falha número `tentativas`: 60 s × 2^tentativas ×
@@ -190,8 +260,11 @@ nonisolated enum PoliticaDeReenvio {
     }
 
     /// O item já pode ser tentado? `forcar` (puxar para atualizar, rede
-    /// voltando, compra da assinatura) ignora qualquer espera.
+    /// voltando, compra da assinatura) ignora qualquer espera. O gasto parado
+    /// (P4) nunca é tentado, nem com `forcar`: o "sem prazo" dele não quer
+    /// dizer "tentar já" — só sai daí pelo "Tentar de novo", editar ou apagar.
     static func deveTentar(_ item: any Syncavel, agora: Date, forcar: Bool) -> Bool {
+        if item.parouDeEnviar { return false }
         if forcar { return true }
         guard let proxima = item.proximaTentativaEm else { return true }
         return proxima <= agora
@@ -222,6 +295,15 @@ nonisolated enum PoliticaDeReenvio {
             item.proximaTentativaEm = nil
             item.syncStatus = .pending
             item.syncError = erroAssinaturaNecessaria
+        case .desfeito:
+            item.proximaTentativaEm = nil
+            item.syncStatus = .synced
+            item.syncError = nil
+        case .parouDeEnviar:
+            item.tentativas += 1
+            item.proximaTentativaEm = nil
+            item.syncStatus = .failed
+            item.syncError = erroParouDeEnviar
         }
     }
 }
@@ -236,6 +318,11 @@ nonisolated protocol Syncavel: AnyObject {
 }
 
 nonisolated extension Syncavel {
+    /// P4: o gasto parou de ser enviado (`.failed` com `erroParouDeEnviar`).
+    var parouDeEnviar: Bool {
+        syncStatus == .failed && syncError == PoliticaDeReenvio.erroParouDeEnviar
+    }
+
     /// T7: um item **sem `backendId`** pode já existir no servidor — o POST foi
     /// processado e a resposta se perdeu (timeout, app fechado). Sinal disso: já
     /// houve tentativa (`tentativas > 0`), falha ou erro registrado. Item que

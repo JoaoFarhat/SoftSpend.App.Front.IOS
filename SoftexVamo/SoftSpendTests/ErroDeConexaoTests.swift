@@ -6,20 +6,49 @@ import Foundation
 /// a faixa da `MainView` avisa "Sem internet".
 struct ErroDeConexaoTests {
 
-    @Test func errosDeRedeSaoConexao() {
-        #expect(ErroDeConexao.eh(URLError(.notConnectedToInternet)))
-        #expect(ErroDeConexao.eh(URLError(.timedOut)))
-        #expect(ErroDeConexao.eh(URLError(.networkConnectionLost)))
-        #expect(ErroDeConexao.eh(URLError(.cannotConnectToHost)))
-        // Como chega do URLSession em alguns caminhos: NSError do domínio.
-        #expect(ErroDeConexao.eh(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)))
+    @Test func semRedeCaiNoTipoCertoDiretoEMNSError() {
+        let codigos: [URLError.Code] = [
+            .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
+            .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff,
+            .callIsActive,
+        ]
+        for codigo in codigos {
+            #expect(ErroDeConexao.tipo(URLError(codigo)) == .semRede)
+            #expect(ErroDeConexao.tipo(NSError(domain: NSURLErrorDomain, code: codigo.rawValue)) == .semRede)
+        }
+    }
+
+    @Test func servidorNaoRespondeuCaiNoTipoCertoDiretoEMNSError() {
+        let codigos: [URLError.Code] = [.timedOut, .networkConnectionLost, .secureConnectionFailed]
+        for codigo in codigos {
+            #expect(ErroDeConexao.tipo(URLError(codigo)) == .servidorNaoRespondeu)
+            #expect(ErroDeConexao.tipo(NSError(domain: NSURLErrorDomain, code: codigo.rawValue)) == .servidorNaoRespondeu)
+        }
+    }
+
+    @Test func ehReconheceTodosOsTiposComoAntes() {
+        let codigos: [URLError.Code] = [
+            .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
+            .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff,
+            .callIsActive, .timedOut, .networkConnectionLost, .secureConnectionFailed,
+        ]
+        for codigo in codigos {
+            #expect(ErroDeConexao.eh(URLError(codigo)))
+            #expect(ErroDeConexao.eh(NSError(domain: NSURLErrorDomain, code: codigo.rawValue)))
+        }
     }
 
     @Test func errosDoServidorNaoSaoConexao() {
-        #expect(!ErroDeConexao.eh(APIError.serverError(message: "x", requestId: "r", statusCode: 500)))
+        let apiError = APIError.serverError(message: "x", requestId: "r", statusCode: 500)
+        #expect(!ErroDeConexao.eh(apiError))
+        #expect(ErroDeConexao.tipo(apiError) == nil)
         #expect(!ErroDeConexao.eh(APIError.unknown))
-        #expect(!ErroDeConexao.eh(URLError(.badURL)))
-        #expect(!ErroDeConexao.eh(URLError(.cancelled)))
+        for codigo in [URLError.Code.badURL, .cancelled, .cannotParseResponse] {
+            #expect(!ErroDeConexao.eh(URLError(codigo)))
+            #expect(ErroDeConexao.tipo(URLError(codigo)) == nil)
+            #expect(!ErroDeConexao.eh(NSError(domain: NSURLErrorDomain, code: codigo.rawValue)))
+        }
+        #expect(!ErroDeConexao.eh(NSError(domain: NSCocoaErrorDomain, code: URLError.Code.timedOut.rawValue)))
     }
 
     @Test func faixaSemInternet() {

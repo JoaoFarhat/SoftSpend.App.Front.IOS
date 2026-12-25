@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import SwiftData
+import SwiftUI
 @testable import SoftSpend
 
 /// Modelo da tela "Comparar viagens": porcentagens, cópia local incompleta,
@@ -57,11 +58,24 @@ struct ComparacaoViagensTelaTests {
 
     @discardableResult
     func gasto(_ valor: String, em dia: DiaSoftex,
-               categoria: Categoria = .ALIMENTACAO) -> GastosDia {
+               categoria: Categoria = .ALIMENTACAO,
+               divisao: DivisaoDoGasto? = nil) -> GastosDia {
         let g = GastosDia(valor: dec(valor), titulo: "x", categoria: categoria, dia: dia)
+        if let divisao { g.divisaoJSON = JSONLivre.texto(de: divisao) }
         ctx.insert(g)
         dia.ciclo?.gasto_total += g.valor
         return g
+    }
+
+    func grupo4() -> [Participante] {
+        [Participante(id: "ana", nome: "Ana"),
+         Participante(id: "beto", nome: "Beto"),
+         Participante(id: "caio", nome: "Caio")]
+    }
+
+    func divisaoEm4() -> DivisaoDoGasto {
+        DivisaoDoGasto(pagoPor: "eu", modo: .igual,
+                       entre: ["eu", "ana", "beto", "caio"], partes: nil)
     }
 
     func montar(_ ciclos: [CicloSoftex], hoje: String = "20/07") -> ModeloComparacaoViagens {
@@ -108,6 +122,20 @@ struct ComparacaoViagensTelaTests {
         #expect(ModeloComparacaoViagens.indiceDaBarra(x: -1, largura: 300, quantidade: 3) == nil)
     }
 
+    @Test func linhaEmpilhaNosTamanhosDeAcessibilidade() {
+        let comuns: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
+        let acessibilidade: [DynamicTypeSize] = [
+            .accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5
+        ]
+
+        for tamanho in acessibilidade {
+            #expect(ModeloComparacaoViagens.empilharLinha(tamanho))
+        }
+        for tamanho in comuns {
+            #expect(!ModeloComparacaoViagens.empilharLinha(tamanho))
+        }
+    }
+
     @Test func viagemComGastosFaltandoFicaForaComAviso() {
         // Todos os dias estão no aparelho, mas faltam gastos: a soma local é
         // 100 e o total gravado da viagem é 400.
@@ -125,6 +153,53 @@ struct ComparacaoViagensTelaTests {
         #expect(modelo.incompletas == 1)
         #expect(modelo.avisoIncompletas ==
             "1 viagem ficou de fora porque os dados dela ainda não estão completos neste iPhone.")
+    }
+
+    /// O total e a média da linha passam a ser a parte de "eu"; os rótulos e
+    /// a frase de acessibilidade seguem os mesmos.
+    @Test func totalEMediaDaLinhaUsamASuaParteNaViagemComGrupo() {
+        let c = ciclo(de: 1, ate: 2)
+        c.definirParticipantes(grupo4())
+        gasto("200", em: dia(c, 1), divisao: divisaoEm4())
+
+        let modelo = montar([c])
+        let viagem = modelo.viagens.first!
+
+        #expect(modelo.incompletas == 0)
+        #expect(viagem.gastoTotal == dec("50"))
+        #expect(viagem.mediaPorDia == dec("25"))
+        #expect(viagem.descricaoAcessivel ==
+            "Cuiabá, 2 dias, total R$ 50,00, média R$ 25,00 por dia, nenhum dia acima da diária. Maior categoria: Alimentação, 100%.")
+    }
+
+    /// A cópia completa confere pelo total integral (200), não pela parte de
+    /// "eu" (50): sem isto, uma viagem completa com grupo ficaria fora.
+    @Test func viagemComGrupoCompletaConferePeloTotalIntegral() {
+        let c = ciclo(de: 1, ate: 2)
+        c.definirParticipantes(grupo4())
+        gasto("200", em: dia(c, 1), divisao: divisaoEm4())
+
+        let modelo = montar([c])
+
+        #expect(!ComparacaoViagens.viagemIncompletaParaComparacao(c, hoje: d("20/07"), calendario: cal))
+        #expect(modelo.incompletas == 0)
+        #expect(modelo.viagens.map(\.id) == [c.id])
+    }
+
+    /// Faltando gasto no aparelho, a divergência continua sendo medida pelo
+    /// total integral gravado no servidor (400), mesmo com a comparação
+    /// usando só a parte de "eu" depois.
+    @Test func viagemComGrupoEGastoFaltandoSaiPelaContaIntegral() {
+        let incompleta = ciclo(titulo: "Grupo incompleto, MT", de: 1, ate: 2)
+        incompleta.definirParticipantes(grupo4())
+        gasto("200", em: dia(incompleta, 1), divisao: divisaoEm4())
+        incompleta.gasto_total = dec("400")
+
+        let modelo = montar([incompleta])
+
+        #expect(ComparacaoViagens.viagemIncompletaParaComparacao(incompleta, hoje: d("20/07"), calendario: cal))
+        #expect(modelo.viagens.isEmpty)
+        #expect(modelo.incompletas == 1)
     }
 
     @Test func viagemCompletaOuEmAndamentoNaoViraAvisoDeIncompleta() {

@@ -113,6 +113,29 @@ struct AssinaturaLojaTests {
         #expect(sessao.sincronizacoes == 0)
     }
 
+    @Test func mesmaMensagemEmDuasComprasContaCadaTentativa() async {
+        loja.resultadoCompra = .naoVerificada
+
+        await vm.comprar(mensal)
+        #expect(vm.mensagem == .falha("Não foi possível confirmar a compra com a App Store."))
+        #expect(vm.tentativasComErro == 1)
+
+        await vm.comprar(mensal)
+        #expect(vm.mensagem == .falha("Não foi possível confirmar a compra com a App Store."))
+        #expect(vm.tentativasComErro == 2)
+    }
+
+    @Test func limparMensagemNaoContaPostagem() async {
+        loja.resultadoCompra = .naoVerificada
+        await vm.comprar(mensal)
+        #expect(vm.tentativasComErro == 1)
+
+        vm.mensagem = nil
+        #expect(vm.tentativasComErro == 1)
+        vm.mensagem = nil
+        #expect(vm.tentativasComErro == 1)
+    }
+
     @Test func semEstadoDoServidorNaoAbreACompra() async {
         api.erroAoObter = URLError(.notConnectedToInternet)
         await vm.comprar(mensal)

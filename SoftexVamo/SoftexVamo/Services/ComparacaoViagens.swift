@@ -15,11 +15,13 @@ nonisolated enum ComparacaoViagens {
         let titulo: String
         /// Dias de viagem, inclusive os sem gasto (dia sem gasto conta).
         let dias: Int
-        /// Soma dos gastos não apagados dos dias não apagados.
+        /// Soma do que conta contra a diária: a parte do dono nos gastos quando
+        /// a viagem tem grupo; o valor inteiro quando não tem.
         let gastoTotal: Decimal
         /// `gastoTotal` ÷ `dias`, com 2 casas (mesma conta de `ValoresViagem.diaria`).
         let mediaPorDia: Decimal
-        /// Total por categoria; a soma das partes bate com `gastoTotal`.
+        /// Total por categoria na mesma conta do `gastoTotal`; a soma das
+        /// partes bate com ele.
         let porCategoria: [Categoria: Decimal]
         /// Dias que passaram da diária (o `diasEstourados` do `ResumoViagem`).
         let diasAcimaDaDiaria: Int
@@ -27,31 +29,40 @@ nonisolated enum ComparacaoViagens {
         let fim: DiaCivil
     }
 
-    /// Viagens encerradas para comparar: sem `deletadoEm`, com estado
-    /// `.encerrada` no `ResumoViagem` e com ao menos um gasto vivo. Ordenadas
-    /// da que terminou por último para a mais antiga, no máximo 10. O
-    /// `calendario` (fuso de quem chama, sem padrão) só acha a data de `hoje`.
+    /// Viagens encerradas para comparar: sem `deletadoEm`, próprias (a viagem
+    /// de convidado mistura gastos de outras contas), com estado `.encerrada`
+    /// no `ResumoViagem` e com ao menos um gasto vivo. Ordenadas da que
+    /// terminou por último para a mais antiga, no máximo 10. O `calendario`
+    /// (fuso de quem chama, sem padrão) só acha a data de `hoje`.
     static func comparar(_ ciclos: [CicloSoftex], hoje: Date,
                          calendario: Calendar) -> [ViagemComparada] {
         let viagens = ciclos.compactMap { ciclo -> ViagemComparada? in
-            guard ciclo.deletadoEm == nil else { return nil }
+            guard ciclo.deletadoEm == nil, !ciclo.ehConvidado else { return nil }
             let resumo = ResumoViagem(ciclo: ciclo, hoje: hoje, calendario: calendario)
             guard resumo.estado == .encerrada, let fim = resumo.dias.last?.data else { return nil }
 
             // Mesmos gastos que o `ResumoViagem` soma: dos dias vivos, só os
-            // não apagados — por isso a soma de `porCategoria` dá `gastoTotal`.
-            var porCategoria: [Categoria: Decimal] = [:]
+            // não apagados. A parte do dono vem da mesma função que monta o
+            // `DiaResumo.gasto`, então a soma de `porCategoria` dá `gastoTotal`.
+            var gastosVivos: [GastosDia] = []
             for dia in ciclo.dias ?? [] where dia.deletadoEm == nil {
-                for gasto in dia.gastos where gasto.deletadoEm == nil {
-                    porCategoria[gasto.categoria, default: 0] += gasto.valor
-                }
+                gastosVivos.append(contentsOf: dia.gastos.filter { $0.deletadoEm == nil })
             }
-            guard !porCategoria.isEmpty else { return nil }
+            guard !gastosVivos.isEmpty else { return nil }
+
+            let partePorGasto = parteDoDonoPorGasto(participantes: ciclo.participantes, gastos: gastosVivos.map {
+                AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
+            })
+            var porCategoria: [Categoria: Decimal] = [:]
+            for gasto in gastosVivos {
+                porCategoria[gasto.categoria, default: 0] += partePorGasto[gasto.id] ?? gasto.valor
+            }
+            let gastoTotal = resumo.dias.reduce(Decimal(0)) { $0 + $1.gasto }
 
             return ViagemComparada(
                 cicloId: ciclo.id, titulo: ciclo.titulo,
-                dias: resumo.dias.count, gastoTotal: resumo.gastoTotal,
-                mediaPorDia: ValoresViagem.diaria(total: resumo.gastoTotal, dias: resumo.dias.count),
+                dias: resumo.dias.count, gastoTotal: gastoTotal,
+                mediaPorDia: ValoresViagem.diaria(total: gastoTotal, dias: resumo.dias.count),
                 porCategoria: porCategoria,
                 diasAcimaDaDiaria: resumo.diasEstourados,
                 fim: fim)

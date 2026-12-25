@@ -22,11 +22,13 @@ struct PerfilView: View {
     @State private var aparelhoTemTrava = true
     @State private var confirmandoBloqueio = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var abrirURL
 
     /// Ausente = ligado (`AvisoDiaria.ativos`).
     @AppStorage(AvisoDiaria.chaveAtivos) private var avisosDiaria = true
     /// Ausente = ligado (`LembreteFimDoDiaApp.ativo`).
     @AppStorage(LembreteFimDoDiaApp.chaveAtivo) private var lembreteFimDoDia = true
+    @State private var permissaoNotificacoes: PermissaoDeLembrete = .naoPerguntada
     @Environment(\.modelContext) private var modelContext
     /// `nil` = ainda não perguntado; `true` = permitiu; `false` = "Agora não".
     @AppStorage(Consentimento.chave) private var leituraAutomatica: Bool?
@@ -68,7 +70,10 @@ struct PerfilView: View {
                 grupo {
                     linhaBloqueio
                     divisoria
-                    linhaToggle("Avisos de diária", isOn: $avisosDiaria)
+                    linhaToggle("Avisos de diária", isOn: Binding(
+                        get: { avisosDiaria },
+                        set: { alternarAvisosDiaria($0) }
+                    ))
                     divisoria
                     linhaToggle("Lembrete de fim do dia", isOn: Binding(
                         get: { lembreteFimDoDia },
@@ -87,6 +92,9 @@ struct PerfilView: View {
                     }
                     divisoria
                     linhaTema
+                }
+                if mostrarAvisoNotificacoesDesligadas {
+                    avisoNotificacoesDesligadas
                 }
                 Text("Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura (Claude (Anthropic)).")
                     .font(.footnote)
@@ -153,9 +161,13 @@ struct PerfilView: View {
                     Button("Sair da conta") { authService.logout() }
                         .font(.body)
                         .foregroundStyle(Tema.estouro)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     Button("Excluir conta") { confirmarExclusao = true }
                         .font(.footnote)
                         .foregroundStyle(Tema.textoFraco)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                         .disabled(authService.isLoading)
                 }
                 .frame(maxWidth: .infinity)
@@ -173,9 +185,15 @@ struct PerfilView: View {
             aparelhoTemTrava = bloqueio.aparelhoTemTrava()
         }
         .onChange(of: scenePhase) { _, fase in
-            if fase == .active { aparelhoTemTrava = bloqueio.aparelhoTemTrava() }
+            if fase == .active {
+                aparelhoTemTrava = bloqueio.aparelhoTemTrava()
+                Task { await relerPermissaoNotificacoes() }
+            }
         }
-        .task { await assinatura.carregarEstado() }
+        .task {
+            await relerPermissaoNotificacoes()
+            await assinatura.carregarEstado()
+        }
         .confirmationDialog("Excluir conta permanentemente?", isPresented: $confirmarExclusao,
                             titleVisibility: .visible) {
             Button("Excluir minha conta", role: .destructive) {
@@ -200,6 +218,43 @@ struct PerfilView: View {
             return
         }
         cartoesApplePay = CartoesApplePay.shared.ler(userId: userId)
+    }
+
+    private var mostrarAvisoNotificacoesDesligadas: Bool {
+        AvisoNotificacoesDesligadas.mostrar(permissao: permissaoNotificacoes,
+                                            avisosAtivos: avisosDiaria,
+                                            lembreteAtivo: lembreteFimDoDia)
+    }
+
+    private var avisoNotificacoesDesligadas: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("As notificações estão desligadas nos Ajustes do iPhone.")
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Abrir Ajustes", action: abrirAjustesDeNotificacoes)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Tema.marcaTexto)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .padding(.horizontal, Espaco.g)
+        .padding(.top, Espaco.p)
+    }
+
+    private func abrirAjustesDeNotificacoes() {
+        guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+        abrirURL(url)
+    }
+
+    private func relerPermissaoNotificacoes() async {
+        permissaoNotificacoes = await CentralDeLembretesDoSistema.compartilhada.permissao()
+    }
+
+    private func alternarAvisosDiaria(_ ligar: Bool) {
+        guard ligar != avisosDiaria else { return }
+        avisosDiaria = ligar
+        Task { await relerPermissaoNotificacoes() }
     }
 
     /// Ligar e desligar pedem antes o Face ID, o Touch ID ou o código;
@@ -243,6 +298,7 @@ struct PerfilView: View {
         Task {
             if ligar { await LembreteFimDoDiaApp.pedirPermissaoAoLigar() }
             LembreteFimDoDiaApp.replanejar(contexto: contexto, userId: userId)
+            await relerPermissaoNotificacoes()
         }
     }
 

@@ -54,11 +54,12 @@ final class CiclosViewModel: ObservableObject {
     /// offline quando o CI rodasse sem rede.
     private let estaConectado: @MainActor () -> Bool
 
-    /// `true` quando o iPhone está sem espaço e o banco abriu só em memória
-    /// (`BancoLocal.semEspacoNoDisco`); injetável para os testes — produção
-    /// usa o `BancoLocal` (padrão do `init`). Junto com `estaConectado`,
-    /// decide se a escrita manual pode acontecer (`garantirGravavel`).
-    private let semEspaco: @MainActor () -> Bool
+    /// Por que o banco abriu só em memória (`BancoLocal.motivoSoEmMemoria`:
+    /// sem espaço ou erro passageiro), `nil` na abertura normal; injetável
+    /// para os testes — produção usa o `BancoLocal` (padrão do `init`). Junto
+    /// com `estaConectado`, decide se a escrita manual pode acontecer
+    /// (`garantirGravavel`) e qual frase a recusa mostra.
+    private let soEmMemoria: @MainActor () -> BancoLocal.MotivoSoEmMemoria?
 
     /// Recebe o nome do modelo antes de cada fetch feito pelo ViewModel;
     /// injetável para o teste de desempenho contar as leituras. Produção usa `nil`.
@@ -121,7 +122,7 @@ final class CiclosViewModel: ObservableObject {
 
     init(api: ListasAPI = NetworkManager.shared,
          estaConectado: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
-         semEspaco: @escaping @MainActor () -> Bool = { BancoLocal.semEspacoNoDisco },
+         soEmMemoria: @escaping @MainActor () -> BancoLocal.MotivoSoEmMemoria? = { BancoLocal.motivoSoEmMemoria },
          observarRede: Bool = true,
          registrarFetch: (@MainActor (String) -> Void)? = nil,
          falharFetch: (@MainActor (String) -> Bool)? = nil,
@@ -129,7 +130,7 @@ final class CiclosViewModel: ObservableObject {
         self.api = api
         self.crypto = crypto
         self.estaConectado = estaConectado
-        self.semEspaco = semEspaco
+        self.soEmMemoria = soEmMemoria
         self.registrarFetch = registrarFetch
         self.falharFetch = falharFetch
         if observarRede { observeNetwork() }
@@ -217,12 +218,13 @@ final class CiclosViewModel: ObservableObject {
 
     /// Porta das escritas manuais (viagem nova ou editada, gasto novo ou
     /// editado, nota anexada), chamada no começo de cada uma, antes de mexer
-    /// no `modelContext`: sem espaço no iPhone o banco é só memória e, sem
-    /// internet para o envio subir o item, ele apareceria como salvo e
-    /// sumiria ao fechar o app. Com internet ou com espaço, grava como
-    /// sempre — com internet, o envio garante que nada se perde.
+    /// no `modelContext`: com o banco só em memória (sem espaço no iPhone ou
+    /// erro passageiro na abertura) e sem internet para o envio subir o item,
+    /// ele apareceria como salvo e sumiria ao fechar o app. Com internet ou
+    /// com o banco de verdade, grava como sempre — com internet, o envio
+    /// garante que nada se perde.
     private func garantirGravavel() throws {
-        if semEspaco() && !estaConectado() { throw ErroSemEspaco() }
+        if let motivo = soEmMemoria(), !estaConectado() { throw ErroSemEspaco(motivo: motivo) }
     }
 
     private func salvarLocal() {
@@ -740,7 +742,11 @@ final class CiclosViewModel: ObservableObject {
     private nonisolated static func buscarResumoCiclos(
         api: ListasAPI, antesDe: Int?, limite: Int
     ) async throws -> LeituraResumoCiclos {
-        let ciclos = try await api.fetchCicloResumo(antesDe: antesDe, skip: 0, limit: limite)
+        // Próprias e compartilhadas (viagem em que a conta entrou por convite),
+        // com o mesmo cursor: a regra do `removerCiclosSumidos` vale igual, e
+        // a viagem de que a pessoa saiu (ou foi removida) some na leitura
+        // completa seguinte, se não tiver alteração local.
+        let ciclos = try await api.fetchCicloResumo(antesDe: antesDe, skip: 0, limit: limite, compartilhadas: true)
         return LeituraResumoCiclos(ciclos: ciclos)
     }
 
@@ -872,6 +878,9 @@ final class CiclosViewModel: ObservableObject {
             fotos = FotosDaLargada()
             fotos.fotografar(diasDe: ciclo)
         }
+        // Lido antes: a viagem compartilhada pode sair do banco no meio
+        // (`sairDaViagemCompartilhada`) e o objeto não pode mais ser lido.
+        let idDaViagem = ciclo.id
         let tarefa = Task {
             isLoadingDias = true
             var precisaSalvar = false
@@ -879,7 +888,7 @@ final class CiclosViewModel: ObservableObject {
                 isLoadingDias = false
                 if precisaSalvar {
                     salvarLocal()
-                    if atualCiclo.id == ciclo.id { carregarDiasLocais() }
+                    if atualCiclo.id == idDaViagem { carregarDiasLocais() }
                 }
             }
             var idsServidor = Set<Int>()
@@ -929,6 +938,12 @@ final class CiclosViewModel: ObservableObject {
                 if error is CancellationError { return }
                 if let urlError = error as? URLError, urlError.code == .cancelled { return }
                 guard !Task.isCancelled else { return }
+                // Viagem compartilhada que responde 404 da API: a conta saiu ou
+                // foi removida (ou o dono a apagou). Sai do aparelho com o aviso.
+                if ciclo.ehConvidado, PoliticaDeReenvio.classificar(error) == .naoEncontrado {
+                    sairDaViagemCompartilhada(ciclo)
+                    return
+                }
                 // Com dias locais na tela, a falha em segundo plano não
                 // interrompe o usuário (offline-first).
                 guard (ciclo.dias ?? []).isEmpty else { return }
@@ -1057,6 +1072,157 @@ final class CiclosViewModel: ObservableObject {
     /// Viagem mostrada no início: a que contém hoje, senão a próxima, senão a última encerrada.
     var cicloInicio: CicloSoftex? {
         cicloDoInicio(allCiclos, hoje: .now, calendario: DiaDoCalendario.calendarioDoAparelho())
+    }
+
+    /// Relê do servidor os dias e gastos da viagem aberta — inclusive os que
+    /// a outra conta lançou numa viagem compartilhada (não há push nesta
+    /// versão). Chamado quando o app volta ao primeiro plano (`MainView`); a
+    /// abertura da viagem (`abrirViagem`) já relê. Sem internet, sem viagem
+    /// no servidor ou com uma leitura dos dias em andamento, não faz nada.
+    func releerViagemAberta() async {
+        guard let cicloId = atualCiclo.backendId, atualCiclo.deletadoEm == nil,
+              estaConectado(), !isLoadingDias else { return }
+        await loadMoreDias(cicloId: cicloId)
+    }
+
+    /// Avisos da viagem compartilhada para a tela; injetável nos testes.
+    var avisosDaViagem: any CaixaDeAvisosDaViagem = AvisosDaViagem.shared
+
+    /// A leitura dos dias de uma viagem compartilhada voltou 404 da API: a
+    /// conta saiu ou foi removida. A viagem sai do aparelho inteira (como o
+    /// descarte do `SyncActor`), com a frase "Você não participa mais desta
+    /// viagem." e a contagem dos gastos que não tinham subido. Viagem do
+    /// dono não passa por aqui (a leitura completa da lista decide, T5).
+    private func sairDaViagemCompartilhada(_ ciclo: CicloSoftex) {
+        guard ciclo.ehConvidado, let modelContext else { return }
+        let naoEnviados = (ciclo.dias ?? [])
+            .filter { $0.deletadoEm == nil }
+            .flatMap(\.gastos)
+            .filter { $0.deletadoEm == nil && ($0.backendId == nil || $0.syncStatus != .synced) }
+            .count
+        let aviso = AvisoDaViagem.naoParticipaMais(titulo: ciclo.titulo, gastosNaoEnviados: naoEnviados)
+        tirarViagemCompartilhadaDoAparelho(ciclo, contexto: modelContext)
+        if let userId = currentUser?.id {
+            avisosDaViagem.guardar(aviso, userId: userId)
+        }
+        viewModelLogger.info("Viagem compartilhada removida do aparelho: a conta não participa mais")
+    }
+
+    /// Tira a viagem compartilhada do aparelho inteira (a cascata leva dias e
+    /// gastos), da lista e da viagem aberta; o `salvarLocal` regrava o
+    /// widget e refaz os lembretes sem ela.
+    private func tirarViagemCompartilhadaDoAparelho(_ ciclo: CicloSoftex, contexto modelContext: ModelContext) {
+        let cicloId = ciclo.id
+        allCiclos.removeAll { $0.id == cicloId }
+        if atualCiclo.id == cicloId {
+            if let inicio = cicloInicio ?? allCiclos.first {
+                atualCiclo = inicio
+                index = allCiclos.firstIndex(where: { $0.id == inicio.id }) ?? 0
+            } else {
+                atualCiclo = CicloSoftex.vazio
+                index = 0
+            }
+        }
+        modelContext.delete(ciclo)
+        salvarLocal()
+    }
+
+    // MARK: Viagem compartilhada: sair e remover (a rede fica no `ParticipantesDaViagemViewModel`)
+
+    /// Id da conta logada, para a tela comparar com o `lancadoPor` e os
+    /// membros ("você").
+    var idDoUsuarioLogado: String? { currentUser?.id }
+
+    /// Sync forçado antes de sair de uma viagem compartilhada com alteração
+    /// não enviada (injetável nos testes; produção: `SyncManager.shared`).
+    var sincronizarAntesDeSair: @MainActor () async -> Void = {
+        await SyncManager.shared.sync(forcar: true)
+    }
+
+    /// Teto da espera do `sincronizarAntesDeSair` (20 s, como a exportação).
+    var tetoSyncAntesDeSair: Duration = .seconds(20)
+
+    /// A viagem relida no banco por `id` (não pela lista: um sync no meio
+    /// pode ter apagado o objeto, e lê-lo apagado derruba o app).
+    private func cicloNoBanco(id: UUID) -> CicloSoftex? {
+        let descriptor = FetchDescriptor<CicloSoftex>(predicate: #Predicate { $0.id == id })
+        return (try? executarFetch(descriptor))?.first
+    }
+
+    /// Antes do `DELETE` do "Sair": com alteração da viagem ainda não
+    /// enviada, tenta enviar (sync forçado, esperado no máximo
+    /// `tetoSyncAntesDeSair`) e devolve quantas sobraram — sair agora as
+    /// perderia. `nil` quando a viagem já não está no aparelho.
+    func alteracoesAntesDeSair(cicloId: UUID) async -> Int? {
+        guard let ciclo = cicloNoBanco(id: cicloId) else { return nil }
+        guard ciclo.temAlteracaoNaViagem else { return 0 }
+        await EsperaComTeto.esperar(teto: tetoSyncAntesDeSair) {
+            await self.sincronizarAntesDeSair()
+        }
+        return cicloNoBanco(id: cicloId)?.alteracoesNaoEnviadas
+    }
+
+    /// O servidor aceitou o "Sair da viagem" (ou respondeu que a conta já não
+    /// participa): a viagem sai do aparelho, da lista, do widget e dos
+    /// lembretes, sem o aviso "Você não participa mais" — foi a pessoa quem
+    /// saiu. Só viagem de convidado.
+    func saiuDaViagem(cicloId: UUID) {
+        guard let modelContext else { return }
+        guard let ciclo = cicloNoBanco(id: cicloId) else {
+            allCiclos.removeAll { $0.id == cicloId }
+            return
+        }
+        guard ciclo.ehConvidado else { return }
+        tirarViagemCompartilhadaDoAparelho(ciclo, contexto: modelContext)
+        viewModelLogger.info("Viagem compartilhada removida do aparelho: a conta saiu")
+    }
+
+    /// O servidor aceitou o "Remover" do dono: a conta já sai da lista de
+    /// membros guardada; a releitura logo depois traz a do servidor por cima.
+    func membroRemovido(cicloId: UUID, userId: String) {
+        guard let ciclo = cicloNoBanco(id: cicloId) else { return }
+        ciclo.tirarMembro(id: userId)
+        salvarLocal()
+    }
+
+    /// A viagem relida depois do "Remover". Papel e membros são só do
+    /// servidor e entram mesmo com alteração local; o resto da viagem segue
+    /// as leituras de sempre, para uma resposta em voo não atropelar edição.
+    func receberViagemRelida(_ lida: CicloSoftex, cicloId: UUID) {
+        guard let backendId = lida.backendId,
+              let ciclo = cicloNoBanco(id: cicloId), ciclo.backendId == backendId else { return }
+        let papelAntes = ciclo.papel
+        let membrosAntes = ciclo.membrosJSON
+        ciclo.receberCompartilhamentoDoServidor(de: lida)
+        guard ciclo.papel != papelAntes || ciclo.membrosJSON != membrosAntes else { return }
+        salvarLocal()
+    }
+
+    /// A viagem que o `POST /convites/aceitar` devolveu (o convidado entrou,
+    /// ou já participava, ou é o dono dela): grava no aparelho com o upsert
+    /// de sempre (`salvarOuAtualizarCicloLocal`, que casa pelo `backendId` e
+    /// respeita alteração local), põe na lista e relê os dias e gastos antes
+    /// de devolver — a tela abre a viagem já com os gastos. Os dias que
+    /// vieram na resposta não entram por aqui: a releitura passa pelo
+    /// caminho normal da leitura dos dias (T1/T5).
+    func receberViagemDoConvite(_ ciclo: CicloSoftex) async throws -> CicloSoftex {
+        guard let modelContext else { throw Self.erroDeGravacaoLocal() }
+        ciclo.dias = nil
+        let local: CicloSoftex
+        do {
+            guard let salvo = try salvarOuAtualizarCicloLocal(ciclo) else { throw Self.erroDeGravacaoLocal() }
+            local = salvo
+        } catch let erro as APIError {
+            throw erro
+        } catch {
+            registrarFalhaLocal("gravar viagem do convite", error)
+            throw Self.erroDeGravacaoLocal()
+        }
+        try salvarContexto(modelContext)
+        mesclarCiclosNaLista(upsertados: [local], removidos: [], userId: currentUser?.id ?? "")
+        abrirViagem(local)
+        await loadMoreDiasTask?.value
+        return local
     }
 
     /// Carrega a viagem escolhida em Viagens sem mudar `cicloInicio`.
@@ -1385,6 +1551,9 @@ final class CiclosViewModel: ObservableObject {
         // gasto, duplicando o lançamento na lista (T6).
         if let existente = indice.gasto(backendId: gasto.backendId)
             ?? indice.gasto(clientId: gasto.clientId, no: dia) {
+            // Quem lançou é só do servidor (o app nunca o envia): entra mesmo
+            // com alteração local.
+            existente.receberLancadoPorDoServidor(de: gasto)
             // T1: edição ou exclusão pendente vence a versão do servidor; só completa
             // o `backendId` para o próximo sync fazer PUT/DELETE em vez de POST.
             // Gasto que mudou desde a largada da leitura também fica, mesmo já
@@ -1408,6 +1577,10 @@ final class CiclosViewModel: ObservableObject {
             // Resposta sem a chave `divisao` (servidor que não a conhece) não
             // apaga a divisão já enviada.
             existente.receberDivisaoDoServidor(de: gasto)
+            // Idem a marca "quem pagou"; valor desconhecido já chega como
+            // "não informado" e não volta ao servidor (o `PUT` só a manda
+            // quando a pessoa mexe).
+            existente.receberPagoPorDoServidor(de: gasto)
             existente.comprovanteUrl = gasto.comprovanteUrl
             existente.openFinanceStatusRaw = gasto.openFinanceStatusRaw
             existente.openFinanceMatchBackendId = gasto.openFinanceMatchBackendId
@@ -1457,6 +1630,10 @@ final class CiclosViewModel: ObservableObject {
             // completa o `backendId` para o próximo sync fazer PUT/DELETE em vez de POST.
             // Viagem que mudou desde a largada da leitura (mesmo já `.synced`: a
             // edição subiu enquanto a resposta estava em voo) também fica.
+            // Papel e membros são só do servidor (o app nunca os envia): entram
+            // mesmo com alteração local. Nunca mexem no grupo "Dividir com
+            // amigos" (`participantesJSON`).
+            existente.receberCompartilhamentoDoServidor(de: ciclo)
             if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm)
                 || fotos?.mudou(existente) == true {
                 if existente.backendId == nil { existente.backendId = ciclo.backendId }
@@ -1536,16 +1713,35 @@ final class CiclosViewModel: ObservableObject {
     /// vazia). Quem ainda está em algum gasto vivo não pode sair: lança
     /// `ErroGrupoComGasto` antes de mexer no banco (o servidor recusaria com
     /// 422 e a viagem ficaria falhando).
+    ///
+    /// Forma antiga, pelo id do servidor: acha a viagem e segue pelo id local
+    /// (`editCiclo(id:)`).
     func editCiclo(cicloId: Int, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
                    participantes: [Participante]? = nil) async throws {
         guard let cicloLocal = self.allCiclos.first(where: { $0.backendId == cicloId }) else {
             viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos backendId=\(cicloId, privacy: .public)")
             throw ViagemApagada()
         }
-        guard cicloLocal.deletadoEm == nil else {
-            viewModelLogger.warning("editCiclo: ciclo apagado backendId=\(cicloId, privacy: .public)")
+        try await editCiclo(id: cicloLocal.id, ciclo: ciclo, dias: dias, moeda: moeda, participantes: participantes)
+    }
+
+    /// Edita a viagem pelo id local (`UUID`): vale também para a viagem que
+    /// ainda não subiu (sem `backendId`, criada sem internet ou parada em
+    /// "Assinatura necessária"). Ela fica `.pending` e o `syncCiclos` a sobe
+    /// num `POST` só, já com os campos novos; os dias tirados que nunca
+    /// subiram saem sem pedido (T7) e os novos sobem no lote.
+    func editCiclo(id: UUID, ciclo: CicloSoftex, dias: [DiaLoteRequest]? = nil, moeda: String? = nil,
+                   participantes: [Participante]? = nil) async throws {
+        guard let cicloLocal = self.allCiclos.first(where: { $0.id == id }) else {
+            viewModelLogger.warning("editCiclo: ciclo nao encontrado allCiclos id=\(id, privacy: .public)")
             throw ViagemApagada()
         }
+        guard cicloLocal.deletadoEm == nil else {
+            viewModelLogger.warning("editCiclo: ciclo apagado id=\(id, privacy: .public)")
+            throw ViagemApagada()
+        }
+        // Viagem compartilhada: só o dono edita a viagem (e cria ou apaga dia).
+        guard !cicloLocal.ehConvidado else { throw SoODonoPodeFazerIsso() }
         try garantirGravavel()
         if let participantes {
             let ficam = Set(participantes.map(\.id)).union([AcertoDaViagem.idDono])
@@ -1554,7 +1750,8 @@ final class CiclosViewModel: ObservableObject {
             }
         }
 
-        viewModelLogger.info("editCiclo: atualizando cicloLocal backendId=\(cicloId, privacy: .public) titulo=\(ciclo.titulo, privacy: .private)")
+        // Sem título nem valor no log.
+        viewModelLogger.info("editCiclo: atualizando cicloLocal id=\(id, privacy: .public) backendId=\(cicloLocal.backendId.map(String.init) ?? "nil", privacy: .public)")
         cicloLocal.titulo = LimiteTexto.titulo(ciclo.titulo)
         cicloLocal.valor_total = ciclo.valor_total
         cicloLocal.diaria = ciclo.diaria
@@ -1603,11 +1800,11 @@ final class CiclosViewModel: ObservableObject {
             }
         }
 
-        if let index = self.allCiclos.firstIndex(where: { $0.backendId == cicloId }) {
+        if let index = self.allCiclos.firstIndex(where: { $0.id == id }) {
             self.allCiclos[index] = cicloLocal
         }
 
-        if self.atualCiclo.backendId == cicloId {
+        if self.atualCiclo.id == id {
             self.atualCiclo = cicloLocal
         }
 
@@ -1619,6 +1816,9 @@ final class CiclosViewModel: ObservableObject {
     }
     
     func deleteCiclo(ciclo: CicloSoftex) async throws {
+        // Viagem compartilhada: só o dono apaga a viagem (o convidado sai
+        // dela pelo `DELETE /ciclos/{id}/participantes/{id}`).
+        guard !ciclo.ehConvidado else { throw SoODonoPodeFazerIsso() }
         let cicloId = ciclo.id
 
         if let index = self.allCiclos.firstIndex(where: { $0.id == cicloId }) {
@@ -1712,19 +1912,26 @@ final class CiclosViewModel: ObservableObject {
     /// `divisao`: quem pagou e entre quem o gasto foi dividido; `nil`
     /// (padrão): gasto só do dono. Divisão por valores que não soma `value`
     /// lança `ErroDivisaoNaoFecha` antes de gravar.
+    /// `quemPagou`: `.manter` (padrão) deixa o gasto "não informado";
+    /// `.definir` grava a marca (o `POST` só manda a chave com marca).
     func createNewGasto(
         title: String, value: Decimal, dia: DiaSoftex, categoria: Categoria,
         comprovante: Data? = nil, comprovanteMime: String = "image/jpeg",
         moedaOriginal: String? = nil, valorOriginal: Decimal? = nil, cotacao: Decimal? = nil,
-        divisao: DivisaoDoGasto? = nil
+        divisao: DivisaoDoGasto? = nil, quemPagou: MudancaNoQuemPagou = .manter
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
             throw Self.erroDeGravacaoLocal()
         }
 
-        guard self.atualCiclo.dias?.contains(where: { $0.id == dia.id }) == true else {
-            throw APIError.serverError(message: "Dia selecionado não encontrado no ciclo atual", requestId: "-", statusCode: 404)
+        guard let diaNoCiclo = self.atualCiclo.dias?.first(where: { $0.id == dia.id }),
+              diaNoCiclo.deletadoEm == nil,
+              dia.deletadoEm == nil,
+              self.atualCiclo.deletadoEm == nil,
+              dia.ciclo?.deletadoEm == nil,
+              diaNoCiclo.ciclo?.deletadoEm == nil else {
+            throw DiaApagado()
         }
 
         if let divisao, !divisao.fecha(com: value) {
@@ -1744,11 +1951,12 @@ final class CiclosViewModel: ObservableObject {
         novoGasto.valorOriginal = valorOriginal
         novoGasto.cotacao = cotacao
         novoGasto.divisaoJSON = JSONLivre.texto(de: divisao)
+        quemPagou.aplicar(em: novoGasto)
 
         if let comprovante {
             // A chave indisponível falha o lançamento inteiro: a tela avisa e o
             // rascunho fica para tentar de novo, sem gasto salvo sem a nota.
-            try novoGasto.gravarComprovante(comprovante)
+            try novoGasto.gravarComprovante(comprovante, crypto: crypto)
         }
 
         modelContext.insert(novoGasto)
@@ -1776,6 +1984,8 @@ final class CiclosViewModel: ObservableObject {
             throw GastoApagado()
         }
         try gasto.gravarComprovante(imageData, crypto: crypto)
+        // Gasto parado (P4): a nota nova é conteúdo novo, vale tentar do zero.
+        if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.comprovanteMime = mime
         gasto.comprovanteParaRemover = false
         gasto.syncStatus = .pending
@@ -1793,6 +2003,7 @@ final class CiclosViewModel: ObservableObject {
         guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
             throw GastoApagado()
         }
+        if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.removerComprovante()
         gasto.comprovanteParaRemover = true
         gasto.syncStatus = .pending
@@ -1803,6 +2014,25 @@ final class CiclosViewModel: ObservableObject {
         }
     }
     
+    /// "Tentar de novo" do gasto parado (P4): volta para a fila do zero
+    /// (`.pending`, sem erro, `tentativas = 0`, sem prazo) e pede o envio
+    /// forçado. Gasto que não está parado fica como está.
+    func tentarDeNovoGasto(gastoId: UUID) async throws {
+        guard let modelContext else {
+            throw Self.erroDeGravacaoLocal()
+        }
+        guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
+            throw GastoApagado()
+        }
+        guard gasto.parouDeEnviar else { return }
+        PoliticaDeReenvio.recomecar(gasto)
+        try salvarContexto(modelContext)
+
+        Task {
+            await pedirEnvio()
+        }
+    }
+
     private func encontrarGasto(id: UUID) -> GastosDia? {
         let descriptor = FetchDescriptor<GastosDia>(
             predicate: #Predicate { $0.id == id }
@@ -1840,6 +2070,11 @@ final class CiclosViewModel: ObservableObject {
         // Sempre marca (com ou sem backendId): o syncDeletions decide. Com envio
         // já tentado e sem backendId, ele recupera o id e manda o DELETE (T7);
         // nunca enviado, só marca como feito, sem requisição.
+        // Gasto parado (P4): volta do zero antes de marcar, senão o
+        // `syncDeletions` o deixaria de fora para sempre. Sem `backendId`, o
+        // servidor recusou todo POST dele: sai sem requisição; com `backendId`,
+        // o DELETE sobe.
+        if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.deletadoEm = Date()
         gasto.syncStatus = .pending
         try salvarContexto(modelContext)
@@ -1861,9 +2096,14 @@ final class CiclosViewModel: ObservableObject {
     /// divisão "a refazer" (`GastosDia.divisaoARefazer`; o `PUT` não manda a
     /// chave). `.definir` com partes que não somam `value` lança
     /// `ErroDivisaoNaoFecha` sem mexer no banco.
+    /// `quemPagou`: `.manter` (padrão) não mexe na marca nem no
+    /// `pagoPorMexido` — o `PUT` vai sem a chave e o servidor mantém a marca
+    /// posta em outro aparelho. `.definir` (inclusive `nil`, "não informado")
+    /// liga o `pagoPorMexido` e o `PUT` leva a chave.
     func editGasto(
         gastoId: UUID, novoDia: DiaSoftex, titulo: String, value: Decimal, categoria: Categoria,
-        moeda: MoedaDoGasto = .manter, divisao: MudancaNaDivisao = .manter
+        moeda: MoedaDoGasto = .manter, divisao: MudancaNaDivisao = .manter,
+        quemPagou: MudancaNoQuemPagou = .manter
     ) async throws {
         try garantirGravavel()
         guard let modelContext else {
@@ -1881,9 +2121,13 @@ final class CiclosViewModel: ObservableObject {
         let gastoLocal = dias[oldDiaIndex].gastos[oldGastoIndex]
         guard gastoLocal.deletadoEm == nil else { throw GastoApagado() }
         guard let newDiaIndex = dias.firstIndex(where: { $0.id == novoDia.id }) else {
-            throw APIError.serverError(message: "Dia de destino não encontrado", requestId: "-", statusCode: 404)
+            throw DiaApagado()
         }
-        guard dias[newDiaIndex].deletadoEm == nil else { throw GastoApagado() }
+        guard dias[newDiaIndex].deletadoEm == nil,
+              novoDia.deletadoEm == nil,
+              self.atualCiclo.deletadoEm == nil,
+              novoDia.ciclo?.deletadoEm == nil,
+              dias[newDiaIndex].ciclo?.deletadoEm == nil else { throw DiaApagado() }
 
         if case .definir(let nova) = divisao, !nova.fecha(com: value) {
             throw ErroDivisaoNaoFecha()
@@ -1895,11 +2139,16 @@ final class CiclosViewModel: ObservableObject {
         // Editar um gasto pode passar da diária: o saldo do dia fica negativo
         // e a interface mostra quanto passou.
 
+        // Gasto parado (P4): o conteúdo mudou, vale tentar do zero. Fora
+        // desse caso a edição não mexe em `tentativas` nem no prazo (caso 10
+        // do §7: o `sync(forcar: true)` é que o tenta na hora).
+        if gastoLocal.parouDeEnviar { PoliticaDeReenvio.recomecar(gastoLocal) }
         gastoLocal.titulo = LimiteTexto.titulo(titulo)
         gastoLocal.valor = value
         gastoLocal.categoria = categoria
         moeda.aplicar(em: gastoLocal)
         divisao.aplicar(em: gastoLocal)
+        quemPagou.aplicar(em: gastoLocal)
         gastoLocal.syncStatus = .pending
         gastoLocal.syncError = nil
 
@@ -2025,14 +2274,22 @@ final class CiclosViewModel: ObservableObject {
     }
 }
 
-/// Sem espaço no iPhone (`BancoLocal.semEspacoNoDisco`, banco só em
-/// memória) e sem internet: gravar agora mostraria o item como salvo e ele
-/// sumiria ao fechar o app, sem nunca subir. O `CiclosViewModel` lança
-/// isto antes de mexer no `modelContext` (`garantirGravavel`); a tela
-/// mostra o `localizedDescription` e o formulário continua aberto.
+/// Banco só em memória (`BancoLocal.motivoSoEmMemoria`: sem espaço no
+/// iPhone ou erro passageiro na abertura) e sem internet: gravar agora
+/// mostraria o item como salvo e ele sumiria ao fechar o app, sem nunca
+/// subir. O `CiclosViewModel` lança isto antes de mexer no `modelContext`
+/// (`garantirGravavel`); a tela mostra o `localizedDescription` e o
+/// formulário continua aberto. O nome ficou do primeiro caso, sem espaço.
 nonisolated struct ErroSemEspaco: LocalizedError, Equatable, Sendable {
+    var motivo: BancoLocal.MotivoSoEmMemoria = .semEspaco
+
     var errorDescription: String? {
-        "Sem espaço no iPhone e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet."
+        switch motivo {
+        case .semEspaco:
+            return "Sem espaço no iPhone e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet."
+        case .erroPassageiro:
+            return BancoLocal.avisoErroPassageiro
+        }
     }
 }
 

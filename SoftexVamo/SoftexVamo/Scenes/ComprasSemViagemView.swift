@@ -159,30 +159,23 @@ struct ComprasSemViagemView: View {
             }
             .accessibilityElement(children: .combine)
 
-            HStack(spacing: Espaco.g) {
-                if !ocultarDestino {
-                    if let destino {
-                        Button {
-                            lancar(compra, em: destino.dia)
-                        } label: {
-                            Text("Lançar em \(destino.ciclo.titulo) · \(dataCurta(destino.dia.diaCivil))")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Tema.marcaTexto)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Text("Crie a viagem desta data para lançar")
-                            .font(.subheadline)
-                            .foregroundStyle(Tema.textoFraco)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Espaco.g) {
+                    destinoOuOrientacao(compra, destino: destino,
+                                        ocultarDestino: ocultarDestino, emUmaLinha: true)
+                    Spacer(minLength: Espaco.p)
+                    botaoDescartar(compra)
                 }
-                Spacer(minLength: Espaco.p)
-                Button("Descartar", role: .destructive) { paraDescartar = compra }
-                    .font(.subheadline)
+                VStack(alignment: .leading, spacing: Espaco.p) {
+                    destinoOuOrientacao(compra, destino: destino,
+                                        ocultarDestino: ocultarDestino, emUmaLinha: false)
+                    HStack {
+                        Spacer(minLength: Espaco.p)
+                        botaoDescartar(compra)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, Espaco.g)
@@ -200,13 +193,79 @@ struct ComprasSemViagemView: View {
         return quando
     }
 
+    // MARK: Botões de cada compra
+
+    /// O destino ou a orientação, na forma de uma linha para o `ViewThatFits`
+    /// medir se cabe ao lado de "Descartar". Sem caber, a folha empilha e o
+    /// texto pode usar até duas linhas — sem o `fixedSize` horizontal, um texto
+    /// cortado ainda mediria como se coubesse.
+    @ViewBuilder
+    private func destinoOuOrientacao(_ compra: CompraAguardandoViagem,
+                                     destino: DestinoCompraSemViagem?,
+                                     ocultarDestino: Bool,
+                                     emUmaLinha: Bool) -> some View {
+        if !ocultarDestino {
+            if let destino {
+                botaoLancar(compra, destino: destino, emUmaLinha: emUmaLinha)
+            } else {
+                Text("Crie a viagem desta data para lançar")
+                    .font(.subheadline)
+                    .foregroundStyle(Tema.textoFraco)
+                    .lineLimit(emUmaLinha ? 1 : 2)
+                    .fixedSize(horizontal: emUmaLinha, vertical: !emUmaLinha)
+            }
+        }
+    }
+
+    private func botaoLancar(_ compra: CompraAguardandoViagem,
+                             destino: DestinoCompraSemViagem,
+                             emUmaLinha: Bool) -> some View {
+        Button {
+            lancar(compra, em: destino.dia)
+        } label: {
+            Text("Lançar em \(destino.ciclo.titulo) · \(dataCurta(destino.dia.diaCivil))")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Tema.marcaTexto)
+                .lineLimit(emUmaLinha ? 1 : 2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: emUmaLinha, vertical: !emUmaLinha)
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityLabel(Self.rotuloLancar(compra, destino: destino))
+    }
+
+    private func botaoDescartar(_ compra: CompraAguardandoViagem) -> some View {
+        Button("Descartar", role: .destructive) { paraDescartar = compra }
+            .font(.subheadline)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel(Self.rotuloDescartar(compra))
+    }
+
+    // MARK: Rótulos acessíveis
+
+    /// O VoiceOver diz qual compra vai sair da fila — com várias na fila,
+    /// "Descartar" sozinho não basta.
+    nonisolated static func rotuloDescartar(_ compra: CompraAguardandoViagem) -> String {
+        "Descartar \(compra.estabelecimento), \(formatarBRL(compra.valor))"
+    }
+
+    /// O VoiceOver diz compra, viagem e dia do lançamento. O texto visível
+    /// continua "Lançar em … · …"; aqui a frase é montada para ser ouvida.
+    nonisolated static func rotuloLancar(_ compra: CompraAguardandoViagem,
+                                         destino: DestinoCompraSemViagem) -> String {
+        "Lançar \(compra.estabelecimento), \(formatarBRL(compra.valor)) em \(destino.ciclo.titulo), \(dataCurta(destino.dia.diaCivil))"
+    }
+
     // MARK: Ações
 
     /// "Lançar": grava o gasto no dia da compra (o item sai da fila antes do
     /// `save`, dentro de `RegistroApplePay.lancar`; se o save falha, ele volta)
-    /// e sobe para o servidor como qualquer gasto. Com o iPhone sem espaço
-    /// (`ErroRegistro.semEspaco`)
-    /// a compra fica na fila e o aviso pede para liberar espaço e tentar de novo.
+    /// e sobe para o servidor como qualquer gasto. Com o banco só em memória
+    /// (`ErroRegistro.semEspaco`: sem espaço ou erro passageiro) a compra fica
+    /// na fila e o aviso do motivo (`BancoLocal.motivoSoEmMemoria`) aparece.
     /// Fila ilegível (`ErroRegistro.filaIlegivel`) também não tira a compra da
     /// tela: a pessoa vê o aviso e pode tentar de novo.
     private func lancar(_ compra: CompraAguardandoViagem, em dia: DiaSoftex) {
@@ -217,7 +276,10 @@ struct ComprasSemViagemView: View {
         } catch ErroRegistro.filaIlegivel {
             viewModel.errorManager?.show(message: Self.textoErroFilaIlegivel)
         } catch ErroRegistro.semEspaco {
-            viewModel.errorManager?.show(message: "Sem espaço no iPhone; libere espaço e lance de novo.")
+            let motivo = BancoLocal.motivoSoEmMemoria ?? .semEspaco
+            viewModel.errorManager?.show(message: motivo.recusaDoLancar)
+        } catch let erro as DiaApagado {
+            viewModel.errorManager?.show(message: erro.localizedDescription)
         } catch {
             viewModel.errorManager?.show(error: error)
         }

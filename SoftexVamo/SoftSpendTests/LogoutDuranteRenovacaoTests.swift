@@ -207,7 +207,7 @@ nonisolated private let accessA3 = jwtDeTeste(sub: "A", n: 3)
 /// Resposta do `/auth/refresh` com o par novo (A2, refresh-R2).
 nonisolated private let jsonRenovadoR2 = #"{"id":"A","nome":"A","username":"a","email":"a@x.com","access_token":"\#(accessA2)","refresh_token":"refresh-R2","expires_in":3600,"token_type":"bearer"}"#
 
-nonisolated private let jsonFeatures = #"{"open_finance":true}"#
+nonisolated private let jsonAssinatura = #"{"status":"active","tem_acesso":true,"expira_em":null,"produto":null,"app_account_token":"token-teste"}"#
 
 /// Rota padrão: o access A1 venceu (401), o `/auth/refresh` devolve o par
 /// R2/A2, o `/auth/logout` responde 200 e qualquer outro token passa.
@@ -219,7 +219,7 @@ nonisolated private func rotearRenovacaoDeA1() {
         if pedido.value(forHTTPHeaderField: "Authorization") == "Bearer \(accessA1)" {
             return (401, #"{"error":"expirado","request_id":"r-exp"}"#)
         }
-        return (200, jsonFeatures)
+        return (200, jsonAssinatura)
     }
 }
 
@@ -306,7 +306,7 @@ struct LogoutDuranteRenovacaoTests {
         caixaDaRede.valor = nm
 
         await #expect {
-            _ = try await nm.fetchFeatures()
+            _ = try await nm.obterAssinatura()
         } throws: { ehSessaoTrocada($0) }
 
         // A saída leu (e o logout revogaria) o R1, o que estava no cofre.
@@ -322,7 +322,7 @@ struct LogoutDuranteRenovacaoTests {
         #expect(cofre.refresh == nil)
         #expect(cofre.gravacoes.isEmpty)
         // O pedido não sai de novo e ninguém é deslogado por causa dele.
-        #expect(URLProtocolLogoutNaRenovacao.pedidos(para: "/api/features").count == 1)
+        #expect(URLProtocolLogoutNaRenovacao.pedidos(para: "/api/assinatura").count == 1)
         #expect(deslogadas.vezes == 0)
 
         // O R2 é revogado em segundo plano.
@@ -352,7 +352,7 @@ struct LogoutDuranteRenovacaoTests {
         caixaDaRede.valor = nm
 
         await #expect {
-            _ = try await nm.fetchFeatures()
+            _ = try await nm.obterAssinatura()
         } throws: { ehSessaoTrocada($0) }
 
         #expect(nm.parDeTokensPendente == nil)
@@ -376,7 +376,7 @@ struct LogoutDuranteRenovacaoTests {
         let revogacoes = Revogacoes()
         let nm = rede(cofre: cofre, revogacoes: revogacoes)
 
-        _ = try await nm.fetchFeatures()
+        _ = try await nm.obterAssinatura()
         try #require(nm.parDeTokensPendente == ParDeTokensPendente(
             refreshToken: "refresh-R2", accessToken: accessA2
         ))
@@ -416,7 +416,7 @@ struct LogoutDuranteRenovacaoTests {
             })
             caixaDaRede.valor = nm
 
-            _ = try? await nm.fetchFeatures()
+            _ = try? await nm.obterAssinatura()
             let lido = await saida.valor?.value
 
             #expect(cofre.access == nil)
@@ -443,7 +443,7 @@ struct LogoutDuranteRenovacaoTests {
             cofre.trocar(access: accessA3, refresh: "refresh-R3")
         })
 
-        _ = try? await nm.fetchFeatures()
+        _ = try? await nm.obterAssinatura()
 
         #expect(revogacoes.tokens.isEmpty)
         #expect(cofre.access == accessA3)
@@ -481,19 +481,19 @@ struct LogoutDuranteRenovacaoTests {
             await esperarCondicao { segundoLendo.valor }
         })
 
-        let primeiro = Task { try await nm.fetchFeatures() }
+        let primeiro = Task { try await nm.obterAssinatura() }
         let primeiroParou = await esperarCondicao { primeiroNaCostura.valor }
         try #require(primeiroParou)
-        let segundo = Task { try await nm.fetchFeatures() }
+        let segundo = Task { try await nm.obterAssinatura() }
 
         let r1 = try await primeiro.value
         let r2 = try await segundo.value
-        #expect(r1.openFinance)
-        #expect(r2.openFinance)
+        #expect(r1.temAcesso)
+        #expect(r2.temAcesso)
 
         #expect(segundoLendo.valor)
         #expect(URLProtocolLogoutNaRenovacao.pedidos(para: "/auth/refresh").count == 1)
-        let pedidos = URLProtocolLogoutNaRenovacao.pedidos(para: "/api/features")
+        let pedidos = URLProtocolLogoutNaRenovacao.pedidos(para: "/api/assinatura")
         try #require(pedidos.count == 4)
         let comA2 = pedidos.filter {
             $0.value(forHTTPHeaderField: "Authorization") == "Bearer \(accessA2)"
@@ -512,14 +512,14 @@ struct LogoutDuranteRenovacaoTests {
         let deslogadas = Deslogadas()
         let nm = rede(cofre: cofre, deslogadas: deslogadas, revogacoes: revogacoes)
 
-        let features = try await nm.fetchFeatures()
+        let assinatura = try await nm.obterAssinatura()
 
-        #expect(features.openFinance)
+        #expect(assinatura.temAcesso)
         #expect(cofre.gravacoes == ["refresh:refresh-R2", "access:\(accessA2)"])
         #expect(nm.parDeTokensPendente == nil)
         #expect(revogacoes.tokens.isEmpty)
         #expect(deslogadas.vezes == 0)
-        let pedidos = URLProtocolLogoutNaRenovacao.pedidos(para: "/api/features")
+        let pedidos = URLProtocolLogoutNaRenovacao.pedidos(para: "/api/assinatura")
         try #require(pedidos.count == 2)
         #expect(pedidos[1].value(forHTTPHeaderField: "Authorization") == "Bearer \(accessA2)")
     }

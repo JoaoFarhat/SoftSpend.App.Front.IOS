@@ -131,8 +131,10 @@ struct ImportarFaturaTests {
         para ciclo: CicloSoftex,
         criandoGastos: Bool = true,
         falhandoEm: Set<Int> = [],
+        falhandoComDiaApagado: Bool = false,
         sincronizar: @escaping @MainActor () async -> Void = {},
-        tetoSync: Duration = .seconds(20)
+        tetoSync: Duration = .seconds(20),
+        acesso: AssinaturaViewModel = .shared
     ) -> ImportarFaturaViewModel {
         Consentimento.gravar(true, em: suite)
         Consentimento.gravarAvisoFatura(true, em: suite)
@@ -142,6 +144,7 @@ struct ImportarFaturaTests {
             criarGasto: { compra, dia in
                 self.api.marcar("criarGasto")
                 if falhandoEm.contains(compra.indice) {
+                    if falhandoComDiaApagado { throw DiaApagado() }
                     throw APIError.serverError(
                         message: "falha simulada", requestId: "-", statusCode: 500
                     )
@@ -156,6 +159,7 @@ struct ImportarFaturaTests {
                 ctx.insert(gasto)
                 try ctx.save()
             },
+            acesso: acesso,
             defaults: suite,
             tetoSync: tetoSync
         )
@@ -601,12 +605,87 @@ struct ImportarFaturaTests {
 
         await vm.importar()
 
-        guard case .erro = vm.etapa else {
+        guard case .erro(let mensagem) = vm.etapa else {
             Issue.record("Esperava .erro na gravação")
             return
         }
+        #expect(mensagem == "Falha simulada")
         #expect(api.chamadas == ["ler", "gravar"]) // sem criarGasto, sem conciliar
         #expect(try gastosLocais().filter { $0.backendId == nil }.isEmpty)
+    }
+
+    @Test func erro403DeAssinaturaNaGravacaoAbrePlanosEVoltaAConferencia() async throws {
+        let (ciclo, _) = try viagem()
+        let acesso = AssinaturaViewModel(
+            loja: FakeLojaAssinatura(),
+            api: FakeAssinaturaAPI(),
+            usuarioLogado: { "usuario-teste" },
+            sincronizar: {}
+        )
+        let vm = viewModel(para: ciclo, acesso: acesso)
+        await conferindo(vm)
+        vm.alternarMarcada(1)
+        api.erroAoGravar = APIError.serverError(
+            message: "subscription_required", requestId: "-", statusCode: 403
+        )
+
+        await vm.importar()
+
+        #expect(acesso.planosAbertos)
+        #expect(vm.etapa == .conferindo)
+        #expect(vm.fatura?.compras.count == 5)
+        #expect(vm.faltam.first(where: { $0.id == 1 })?.marcada == true)
+        #expect(vm.faltam.first(where: { $0.id == 2 })?.marcada == false)
+        #expect(api.chamadas == ["ler", "gravar"]) // sem criarGasto, sem conciliar
+        #expect(api.enviada == nil)
+        #expect(try gastosLocais().filter { $0.backendId == nil }.isEmpty)
+    }
+
+    @Test func chaveIndisponivelNaGravacaoViraDesbloqueieOIPhone() async throws {
+        let (ciclo, _) = try viagem()
+        let vm = viewModel(para: ciclo)
+        await conferindo(vm)
+        api.erroAoGravar = APIError.chaveIndisponivel
+
+        await vm.importar()
+
+        guard case .erro(let mensagem) = vm.etapa else {
+            Issue.record("Esperava .erro na gravação com iPhone trancado")
+            return
+        }
+        #expect(mensagem == "Desbloqueie o iPhone para continuar.")
+    }
+
+    @Test func timeoutNaGravacaoViraSemConexao() async throws {
+        let (ciclo, _) = try viagem()
+        let vm = viewModel(para: ciclo)
+        await conferindo(vm)
+        api.erroAoGravar = URLError(.timedOut)
+
+        await vm.importar()
+
+        guard case .erro(let mensagem) = vm.etapa else {
+            Issue.record("Esperava .erro na gravação com timeout")
+            return
+        }
+        #expect(mensagem == "Sem conexão com o servidor. Confira a internet e tente de novo.")
+    }
+
+    @Test func erroDeDecodificacaoNaGravacaoViraErroInesperado() async throws {
+        let (ciclo, _) = try viagem()
+        let vm = viewModel(para: ciclo)
+        await conferindo(vm)
+        api.erroAoGravar = DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: [], debugDescription: "faltou o campo id")
+        )
+
+        await vm.importar()
+
+        guard case .erro(let mensagem) = vm.etapa else {
+            Issue.record("Esperava .erro na gravação com resposta ilegível")
+            return
+        }
+        #expect(mensagem == "Erro inesperado")
     }
 
     @Test func cicloIdVaiNaLeitura() async throws {
@@ -705,6 +784,23 @@ struct ImportarFaturaTests {
         #expect(vm.resumoImportacao.contains("1 gasto criado"))
         #expect(vm.resumoImportacao.contains("1 gasto não foi criado"))
         #expect(try gastosLocais().filter { $0.backendId == nil }.count == 1)
+    }
+
+    @Test func diaApagadoNaCriacaoMostraAFraseNoResumo() async throws {
+        let (ciclo, _) = try viagem()
+        let vm = viewModel(para: ciclo, falhandoEm: [1], falhandoComDiaApagado: true)
+        await conferindo(vm)
+        vm.alternarMarcada(1)
+        api.detalhe = detalhePadrao()
+
+        await vm.importar()
+
+        #expect(vm.etapa == .pronto)
+        #expect(vm.resumoImportacao.contains(
+            "Este dia não faz mais parte da viagem. O gasto não foi salvo."
+        ))
+        #expect(!vm.resumoImportacao.contains("gasto não foi criado"))
+        #expect(try gastosLocais().filter { $0.backendId == nil }.isEmpty)
     }
 
     /// Sync travado (rede ruim) não segura a leitura: passado o teto, o

@@ -58,12 +58,23 @@ nonisolated extension KeyedDecodingContainer {
         guard let valor = try? decode(JSONLivre.self, forKey: chave) else { return .ausente }
         return .valor(valor)
     }
+
+    /// Lê um texto em três estados (o `pago_por` do gasto). Chave ausente:
+    /// `ausente`; `null`: `nulo`. Um valor que não é texto vira `ausente` —
+    /// o aparelho mantém o que tem e a leitura não cai. Texto que esta
+    /// versão não conhece fica como veio; quem lê decide (`QuemPagou(texto:)`).
+    func campoDeTexto(forKey chave: Key) -> CampoDaResposta<String> {
+        guard contains(chave) else { return .ausente }
+        if (try? decodeNil(forKey: chave)) == true { return .nulo }
+        guard let texto = try? decode(String.self, forKey: chave) else { return .ausente }
+        return .valor(texto)
+    }
 }
 
 nonisolated extension KeyedEncodingContainer {
     /// Escreve um campo de três estados como veio: `ausente` não escreve a
     /// chave, `nulo` escreve `null`.
-    mutating func codificarCampo(_ campo: CampoDaResposta<JSONLivre>, forKey chave: Key) throws {
+    mutating func codificarCampo<Valor: Encodable & Sendable & Equatable>(_ campo: CampoDaResposta<Valor>, forKey chave: Key) throws {
         switch campo {
         case .ausente:
             break
