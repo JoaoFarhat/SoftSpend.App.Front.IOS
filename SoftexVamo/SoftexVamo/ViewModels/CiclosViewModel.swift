@@ -68,6 +68,10 @@ final class CiclosViewModel: ObservableObject {
     /// para os testes passarem pelos caminhos de erro do SwiftData. Produção usa `nil`.
     private let falharFetch: (@MainActor (String) -> Bool)?
 
+    /// Gravação do contexto; injetável para o teste simular a falha do `save`
+    /// sem depender de erro real do SwiftData. Produção usa o `save` de sempre.
+    private let salvarModelContext: @MainActor (ModelContext) throws -> Void
+
     /// Pedido de envio disparado depois de cada alteração local (criar,
     /// editar ou apagar viagem, gasto ou comprovante); injetável para os
     /// testes — produção usa `SyncManager.shared` (padrão, como o
@@ -125,13 +129,15 @@ final class CiclosViewModel: ObservableObject {
          observarRede: Bool = true,
          registrarFetch: (@MainActor (String) -> Void)? = nil,
          falharFetch: (@MainActor (String) -> Bool)? = nil,
-         crypto: ComprovanteCrypto = .shared) {
+         crypto: ComprovanteCrypto = .shared,
+         salvarModelContext: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() }) {
         self.api = api
         self.crypto = crypto
         self.estaConectado = estaConectado
         self.semEspaco = semEspaco
         self.registrarFetch = registrarFetch
         self.falharFetch = falharFetch
+        self.salvarModelContext = salvarModelContext
         if observarRede { observeNetwork() }
     }
 
@@ -208,7 +214,7 @@ final class CiclosViewModel: ObservableObject {
 
     private func salvarContexto(_ modelContext: ModelContext) throws {
         do {
-            try modelContext.save()
+            try salvarModelContext(modelContext)
         } catch {
             registrarFalhaLocal("salvar dados locais", error)
             throw Self.erroDeGravacaoLocal()
