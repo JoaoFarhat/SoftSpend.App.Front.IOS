@@ -38,6 +38,8 @@ struct PerfilView: View {
     /// Cartões que já chegaram pela ação "Registrar gasto" (§1.10), cada um
     /// com a chave liga/desliga.
     @State private var cartoesApplePay: [CartaoApplePay] = []
+    /// Frase mostrada no lugar do rodapé quando a escolha do cartão não grava.
+    @State private var erroSalvarCartaoApplePay: String?
 
     #if DEBUG
     @State private var ambiente: APIEnvironment = APIConfig.shared.current
@@ -115,18 +117,33 @@ struct PerfilView: View {
                             linhaToggle(cartao.nome, isOn: Binding(
                                 get: { cartao.ligado },
                                 set: { ligado in
-                                    CartoesApplePay.shared.definirLigado(
+                                    let salvou = CartoesApplePay.shared.definirLigado(
                                         nome: cartao.nome, userId: cartao.userId, ligado: ligado)
+                                    if salvou {
+                                        erroSalvarCartaoApplePay = nil
+                                    } else {
+                                        let texto = "Não foi possível salvar a escolha deste cartão. Tente de novo."
+                                        erroSalvarCartaoApplePay = texto
+                                        AccessibilityNotification.Announcement(texto).post()
+                                    }
                                     recarregarCartoes()
                                 }
                             ))
                         }
                     }
-                    Text("Cartão desligado tem as compras ignoradas. Desligar não apaga os gastos já lançados.")
-                        .font(.footnote)
-                        .foregroundStyle(Tema.textoFraco)
-                        .padding(.horizontal, Espaco.g)
-                        .padding(.top, Espaco.p)
+                    if let erro = erroSalvarCartaoApplePay {
+                        Text(erro)
+                            .font(.footnote)
+                            .foregroundStyle(Tema.estouro)
+                            .padding(.horizontal, Espaco.g)
+                            .padding(.top, Espaco.p)
+                    } else {
+                        Text("Cartão desligado tem as compras ignoradas. Desligar não apaga os gastos já lançados.")
+                            .font(.footnote)
+                            .foregroundStyle(Tema.textoFraco)
+                            .padding(.horizontal, Espaco.g)
+                            .padding(.top, Espaco.p)
+                    }
                 }
 
                 secao("Sobre")
@@ -181,6 +198,7 @@ struct PerfilView: View {
         .navigationTitle("Perfil e ajustes")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            erroSalvarCartaoApplePay = nil
             recarregarCartoes()
             aparelhoTemTrava = bloqueio.aparelhoTemTrava()
         }

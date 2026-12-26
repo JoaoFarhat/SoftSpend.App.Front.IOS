@@ -135,10 +135,13 @@ final class CartoesApplePay {
             .min { lista[$0].vistoEm < lista[$1].vistoEm }
     }
 
-    /// Liga ou desliga o cartão (a chave do Perfil). Falha na leitura ou na
-    /// gravação só sai no log e deixa a lista como estava — nunca grava uma
-    /// lista vazia por cima de um arquivo ilegível.
-    func definirLigado(nome: String, userId: String, ligado: Bool) {
+    /// Liga ou desliga o cartão (a chave do Perfil). Devolve `true` só quando
+    /// a escolha foi gravada. Falha na leitura ou na gravação, ou cartão que
+    /// não está mais na lista, devolve `false`; a falha só sai no log e deixa
+    /// a lista como estava — nunca grava uma lista vazia por cima de um
+    /// arquivo ilegível.
+    @discardableResult
+    func definirLigado(nome: String, userId: String, ligado: Bool) -> Bool {
         trava.lock()
         defer { trava.unlock() }
         var lista: [CartaoApplePay]
@@ -146,15 +149,17 @@ final class CartoesApplePay {
             lista = try todosTrancado()
         } catch {
             Self.logger.error("Não leu os cartões para ligar/desligar: \(error.localizedDescription, privacy: .public)")
-            return
+            return false
         }
-        guard let i = lista.firstIndex(where: { $0.userId == userId && $0.nome == nome }) else { return }
+        guard let i = lista.firstIndex(where: { $0.userId == userId && $0.nome == nome }) else { return false }
         lista[i].ligado = ligado
         do {
             try gravar(lista)
         } catch {
             Self.logger.error("Não gravou os cartões depois de ligar/desligar: \(error.localizedDescription, privacy: .public)")
+            return false
         }
+        return true
     }
 
     /// Tira da lista todos os cartões do usuário — excluir a conta apaga os
