@@ -49,6 +49,47 @@ struct LimiteTituloTests {
         #expect(LimiteTexto.cortarTitulo("  a  ") == "  a  ")
     }
 
+    /// O corte para na fronteira do `Character`: em vez de deixar metade de
+    /// uma bandeira/família ou uma vogal sem o acento, o caractere inteiro
+    /// fica de fora. O `titulo` usa o mesmo corte e continua idempotente.
+    @Test func corteNaoParteEmojiNemLetraAcentuada() {
+        let a97 = String(repeating: "a", count: 97)
+        let a98 = String(repeating: "a", count: 98)
+        let a99 = String(repeating: "a", count: 99)
+        let casos: [(entrada: String, esperado: String)] = [
+            (a99 + "😀" + "b", a99 + "😀"),
+            (a99 + "🇧🇷", a99),
+            (a97 + "👨‍👩‍👧", a97),
+            (a99 + "e\u{301}", a99),
+            (a98 + "👍🏽", a98 + "👍🏽"),
+            (a99 + "👍🏽", a99),
+        ]
+
+        for (entrada, esperado) in casos {
+            let cortado = LimiteTexto.cortarTitulo(entrada)
+            #expect(cortado == esperado)
+            #expect(cortado.unicodeScalars.count <= LimiteTexto.tituloMaximo)
+            let titulo = LimiteTexto.titulo(entrada)
+            #expect(titulo == esperado)
+            #expect(titulo.unicodeScalars.count <= LimiteTexto.tituloMaximo)
+            #expect(LimiteTexto.titulo(titulo) == titulo)
+        }
+
+        let bandeiraPartidaAntiga = a99 + "\u{1F1E7}"
+        #expect(bandeiraPartidaAntiga.unicodeScalars.count == LimiteTexto.tituloMaximo)
+        #expect(LimiteTexto.cortarTitulo(bandeiraPartidaAntiga) == bandeiraPartidaAntiga)
+        #expect(LimiteTexto.titulo(bandeiraPartidaAntiga) == bandeiraPartidaAntiga)
+    }
+
+    /// Só quando nem o primeiro `Character` cabe em 100 pontos o corte volta a
+    /// ser por pontos, como antes: a função nunca devolve vazio.
+    @Test func primeiroCaractereMaiorQue100CortaPorPontos() {
+        let entrada = "e" + String(repeating: "\u{301}", count: 120)
+        let cortado = LimiteTexto.cortarTitulo(entrada)
+        #expect(cortado == "e" + String(repeating: "\u{301}", count: 99))
+        #expect(cortado.unicodeScalars.count == LimiteTexto.tituloMaximo)
+    }
+
     // MARK: Na entrada (CiclosViewModel)
 
     @Test func gastoCriadoCom150FicaCom100() async throws {
