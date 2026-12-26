@@ -75,18 +75,36 @@ struct TodosGastosView: View {
 
     @ScaledMetric(relativeTo: .body) private var tamanhoIcone: CGFloat = 36
 
-    init(cicloId: UUID?, filtro: FiltroGastos = .todos, raiz: Bool = false) {
+    /// Mostra a linha "A reembolsar" no topo (só o Detalhe da viagem pede).
+    let mostrarReembolso: Bool
+
+    init(cicloId: UUID?, filtro: FiltroGastos = .todos, raiz: Bool = false, mostrarReembolso: Bool = false) {
         self.cicloId = cicloId
         self.raiz = raiz
+        self.mostrarReembolso = mostrarReembolso
         _filtro = State(initialValue: filtro)
     }
 
     var body: some View {
         let ciclo = viewModel.ciclo(id: cicloId)
         let secoes = secoesTodosGastos(ciclo, filtro: filtro, busca: busca)
+        // A mesma leitura das seções: só as relações da viagem já aberta,
+        // sem fetch e sem mexer no `@Model`.
+        let reembolso = mostrarReembolso
+            ? ciclo.flatMap { QuemPagouNaTela.textoReembolso(ReembolsoDaViagem.itens(de: $0)) }
+            : nil
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if let reembolso {
+                    Text(reembolso)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Tema.texto)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, Espaco.g + 2)
+                        .padding(.top, Espaco.p)
+                }
                 campoBusca
                 filtros(semFoto: contagemSemComprovante(ciclo))
                 if secoes.isEmpty {

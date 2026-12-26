@@ -870,7 +870,7 @@ e nada de `participantes` no envio.
   `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
   `editCiclo`).
 
-**Quem pagou (envio e leitura, V5; sem tela ainda)**: a marca de pagamento
+**Quem pagou (envio e leitura, V5; telas logo abaixo)**: a marca de pagamento
 do gasto, chave `pago_por` do servidor (desde 21/12; contrato em
 `docs/quem-pagou.md` do servidor). Não confundir com o `pago_por` de dentro
 da `divisao`.
@@ -909,6 +909,29 @@ da `divisao`.
   guarda o `pago_por`: `definirPagoPorNoServidor` põe a marca "de outro
   aparelho", `responderSemPagoPor` responde sem a chave),
   `ReembolsoDaViagemTests.swift` e `MigracaoV5Tests.swift`.
+
+**Quem pagou nas telas** (textos iguais aos do Android, em
+`Services/QuemPagouNaTela.swift`, sem log).
+
+- `RascunhoGasto.quemPagou` (`nil` = "Não informado") e `quemPagouInicial`
+  (a marca gravada na edição; `nil` no gasto novo e no "Lançar de novo", que
+  não copia a marca). `mudancaNoQuemPagou` é `.manter` quando as duas são
+  iguais (escolher a mesma opção não manda `pago_por`), senão
+  `.definir(quemPagou)`; o `salvar` passa ao `createNewGasto`/`editGasto`.
+- `ConfirmarGastoView.campoQuemPagou`: menu "Quem pagou" com "Não
+  informado", "Do próprio bolso", "Cartão da empresa", "Adiantamento"
+  (`QuemPagouNaTela.opcoes`), ajuda embaixo, VoiceOver "Quem pagou, OPÇÃO",
+  alvo de 44 pt. Em todo gasto, com ou sem grupo. Apple Pay, "Lançar em …"
+  da fila e "Importar fatura" seguem sem marca.
+- `DetalheGastoView`: "Pago: RÓTULO" abaixo do valor; sem marca, nada. A
+  linha do gasto nas listas não muda.
+- Detalhe da viagem (`TodosGastosView(mostrarReembolso: true)`, só pelo
+  `DetalheViagemView`): "A reembolsar: R$ X" no topo
+  (`QuemPagouNaTela.textoReembolso`), só quando `ReembolsoDaViagem.temMarca`
+  (algum gasto vivo de dia vivo com marca); com marca e nenhum "próprio
+  bolso", R$ 0,00. Lê só as relações da viagem aberta, como as seções.
+  Saldo, diária, teto e Início não mudam.
+- Testes em `SoftSpendTests/QuemPagouTelaTests.swift`.
 
 **Viagem compartilhada (dados, rede e sync; telas em outra tarefa)**.
 Contrato do servidor: `docs/viagem-compartilhada.md` do

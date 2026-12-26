@@ -29,6 +29,12 @@ nonisolated enum ReembolsoDaViagem {
         }
     }
 
+    /// Algum gasto vivo (de dia vivo) tem marca "quem pagou", qualquer uma.
+    /// É o que faz a linha "A reembolsar" aparecer: sem marca, ela não existe.
+    static func temMarca(_ itens: [Item]) -> Bool {
+        itens.contains { !$0.apagado && $0.quemPagou != nil }
+    }
+
     /// Os gastos de uma viagem. Gasto apagado, ou de dia apagado, fica de
     /// fora (a mesma regra da soma do `ResumoViagem`).
     static func itens(de ciclo: CicloSoftex) -> [Item] {
