@@ -1228,13 +1228,17 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   só loga e deixa o item.
 - `Services/CartoesApplePay.swift` — cartões que já chegaram pela ação, em
   JSON (`Application Support/cartoes-apple-pay.json`, por usuário), usando o
-  mesmo `ArquivoDeLista`. O nome é o `cartao` do intent aparado; sem nome vira
-  `"Cartão sem nome"` (`nomePadrao`). `registrarChegada` cria o cartão
-  **ligado**, atualiza `vistoEm` e devolve `ligado`; **lança** em falha de
-  leitura/gravação (sem a lista não dá para saber se está ligado).
-  `definirLigado` só loga em falha. No Perfil, a seção "Cartões do Apple Pay"
-  lista os cartões com uma chave cada (`recarregarCartoes` no `onAppear`);
-  desligar não apaga gastos já lançados.
+  mesmo `ArquivoDeLista`. O nome é o `cartao` do intent aparado; sem
+  nome vira `"Cartão sem nome"` (`nomePadrao`). `registrarChegada` cria o
+  cartão **ligado**, atualiza `vistoEm` e devolve `ligado`; **lança** em
+  falha de leitura/gravação (sem a lista não dá para saber se está ligado).
+  `definirLigado` devolve `true` só quando grava; falha de leitura ou de
+  gravação, ou cartão fora da lista, devolve `false` e só loga. No Perfil, a
+  seção "Cartões do Apple Pay" lista os cartões com uma chave cada
+  (`recarregarCartoes` no `onAppear`); com `false`, o rodapé vira "Não foi
+  possível salvar a escolha deste cartão. Tente de novo." em `Tema.estouro`,
+  falado pelo VoiceOver, e a frase some no próximo toque que salvar e ao
+  reabrir o Perfil. Desligar não apaga gastos já lançados.
 - Aviso da fila no `InicioView` (`AlertaPendencia` com `textoComprasApplePay`,
   lido por `recarregarFila` no `task(id: hoje)`) e folha
   `Scenes/ComprasSemViagemView.swift`: cada item mostra estabelecimento,

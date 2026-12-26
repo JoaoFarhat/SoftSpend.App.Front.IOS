@@ -28,7 +28,9 @@ final class PedidosDeEnvio {
 /// para na 3ª falha, fica de fora do envio (nem com `forcar`) e só volta por
 /// "Tentar de novo", editar ou apagar.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+/// Limite folgado: nos Macs do GitHub os testes `@MainActor` rodam juntos e um
+/// deles já esperou 95 s a vez. O limite só existe para não travar o CI.
+@Suite(.timeLimit(.minutes(10)))
 struct GastoParadoSyncTests {
     let container: ModelContainer
     let api = FakeSyncAPI()
