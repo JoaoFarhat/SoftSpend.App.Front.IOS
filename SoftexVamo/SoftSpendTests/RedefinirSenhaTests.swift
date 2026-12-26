@@ -1,6 +1,18 @@
 import Testing
 import Foundation
+import Combine
 @testable import SoftSpend
+
+private final class ErrosPublicados: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _valores: [String] = []
+
+    var valores: [String] { lock.withLock { _valores } }
+
+    func registrar(_ valor: String?) {
+        lock.withLock { _valores.append(valor ?? "<sem erro>") }
+    }
+}
 
 /// "Esqueci minha senha" (`RedefinirSenhaViewModel`) e o aviso de e-mail já
 /// cadastrado no cadastro (`APIError.emailJaCadastrado`).
@@ -71,6 +83,15 @@ struct RedefinirSenhaTests {
         #expect(vm.erro == RedefinirSenhaViewModel.Texto.semConexao)
     }
 
+    @Test func urlErrorForaDaClassificacaoMostraInesperado() async {
+        api.erroAoPedir = URLError(.cannotParseResponse)
+        let vm = viewModel()
+        await vm.enviarCodigo()
+
+        #expect(vm.etapa == .email)
+        #expect(vm.erro == RedefinirSenhaViewModel.Texto.inesperado)
+    }
+
     @Test func limiteDeTentativasMostraAviso() async {
         api.erroAoPedir = falhaServidor("Rate limit exceeded", 429)
         let vm = viewModel()
@@ -85,6 +106,22 @@ struct RedefinirSenhaTests {
         let vm = viewModel()
         vm.codigo = "12 34a5678"
         #expect(vm.codigo == "123456")
+    }
+
+    @Test func redefinirComCodigoDeCincoDigitosContaCadaTentativa() async {
+        let vm = viewModel()
+        await vm.enviarCodigo()
+        vm.codigo = "12345"
+        #expect(vm.tentativasComErro == 0)
+
+        await vm.redefinir()
+        #expect(vm.erro == RedefinirSenhaViewModel.Texto.codigoFormato)
+        #expect(vm.tentativasComErro == 1)
+
+        await vm.redefinir()
+        #expect(vm.erro == RedefinirSenhaViewModel.Texto.codigoFormato)
+        #expect(vm.tentativasComErro == 2)
+        #expect(api.chamadas == [.pedir(email: "joao@empresa.com")])
     }
 
     @Test func redefinirTrocaASenhaEEntraComAsenhaNova() async {
@@ -155,6 +192,22 @@ struct RedefinirSenhaTests {
         #expect(vm.erro == RedefinirSenhaViewModel.Texto.senhaFraca)
 
         #expect(api.chamadas == [.pedir(email: "joao@empresa.com")])
+    }
+
+    @Test func mesmaValidacaoTocadaDeNovoLimpaERepublicaOErro() async {
+        let vm = viewModel()
+        vm.codigo = "123"
+
+        await vm.redefinir()
+        #expect(vm.erro == RedefinirSenhaViewModel.Texto.codigoFormato)
+
+        let publicados = ErrosPublicados()
+        let assinatura = vm.$erro.dropFirst().sink { publicados.registrar($0) }
+        defer { assinatura.cancel() }
+
+        await vm.redefinir()
+
+        #expect(publicados.valores == ["<sem erro>", RedefinirSenhaViewModel.Texto.codigoFormato])
     }
 
     @Test func usarOutroEmailVoltaAoComecoELimpaOCodigo() async {

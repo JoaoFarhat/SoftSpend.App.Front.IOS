@@ -114,4 +114,25 @@ struct GastoEmMoedaTests {
         #expect(GastoEmMoeda.ultimaCotacao(moeda: "EUR", em: defaults) == d("6.21"))
         #expect(GastoEmMoeda.ultimaCotacao(moeda: "BTC", em: defaults) == nil)
     }
+
+    @Test func apagarUltimasCotacoesRemoveSoAsCotacoes() throws {
+        let (defaults, nome) = try defaultsDeTeste("apagar")
+        defer { defaults.removePersistentDomain(forName: nome) }
+
+        GastoEmMoeda.gravarUltimaCotacao(d("6.21"), moeda: "EUR", em: defaults)
+        GastoEmMoeda.gravarUltimaCotacao(d("5.4321"), moeda: "USD", em: defaults)
+        defaults.set("fica", forKey: "preferencia")
+        defaults.set("fica", forKey: "gastoEmMoeda.ultimaCotacao")
+        defaults.set("sai", forKey: "gastoEmMoeda.ultimaCotacao.BTC")
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "EUR", em: defaults) == d("6.21"))
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "USD", em: defaults) == d("5.4321"))
+
+        GastoEmMoeda.apagarUltimasCotacoes(em: defaults)
+
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "EUR", em: defaults) == nil)
+        #expect(GastoEmMoeda.ultimaCotacao(moeda: "USD", em: defaults) == nil)
+        #expect(defaults.object(forKey: "gastoEmMoeda.ultimaCotacao.BTC") == nil)
+        #expect(defaults.string(forKey: "preferencia") == "fica")
+        #expect(defaults.string(forKey: "gastoEmMoeda.ultimaCotacao") == "fica")
+    }
 }

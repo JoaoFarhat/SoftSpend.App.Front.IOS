@@ -191,6 +191,7 @@ struct ConfirmarGastoView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Tema.fundo.ignoresSafeArea())
+        .anunciarErro(rascunho.aviso, tentativa: rascunho.tentativasComErro)
         // Gasto novo em outra moeda: pede a sugestão da cotação. Na edição a
         // cotação guardada já está fixada e nada é buscado (regra 4).
         .task { rascunho.prepararCotacao() }
@@ -805,9 +806,12 @@ struct ConfirmarGastoView: View {
         // Síncrono, antes da Task: um segundo toque não cria outro gasto.
         guard rascunho.iniciarSalvamento() else { return }
         foco = nil
-        viewModel.garantirAtual(ciclo)
         Task {
             do {
+                // A releitura depois de um envio pode trocar o `atualCiclo`
+                // antes desta tarefa; sem nenhum `await` entre este ajuste e
+                // o `salvar`, o gasto fica na viagem desta tela.
+                viewModel.garantirAtual(ciclo)
                 // `salvando` volta a false dentro do `salvar` antes do dismiss.
                 try await rascunho.salvar(em: viewModel)
                 // Aviso de diária (tela 13): só quando o gasto é de hoje.
@@ -831,6 +835,8 @@ struct ConfirmarGastoView: View {
                 }
                 aoSalvar()
             } catch let erro as GastoApagado {
+                rascunho.aviso = erro.localizedDescription
+            } catch let erro as DiaApagado {
                 rascunho.aviso = erro.localizedDescription
             } catch is FalhaComprovante {
                 rascunho.aviso = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."

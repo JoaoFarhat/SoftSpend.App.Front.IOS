@@ -119,6 +119,12 @@ enum AvisoDiaria: Equatable {
         }
     }
 
+    /// O identificador é de um aviso de diária. Só estes pendentes saem na
+    /// saída da conta; os `lembrete-` seguem com o `LembreteFimDoDiaApp`.
+    nonisolated static func ehIdDeAviso(_ id: String) -> Bool {
+        id.hasPrefix("80-") || id.hasPrefix("passou-")
+    }
+
     /// Título e texto da notificação, como na tela 13. Com "Bloquear o app"
     /// ligado (`bloqueado`, docs/bloqueio-do-app.md) a notificação não
     /// mostra valor nem cidade — os mesmos textos do Android.
@@ -191,15 +197,19 @@ enum AvisoDiaria: Equatable {
     /// `podePedirPermissao == false` nunca abre o pedido do sistema (automação
     /// sem tela); se a permissão ainda não foi perguntada, o aviso não sai e as
     /// chaves não são gravadas, para uma próxima verificação com tela perguntar.
+    /// Devolve a tarefa que resolve a permissão e mostra o aviso (os testes a
+    /// aguardam), ou `nil` quando não há aviso novo.
     @MainActor
+    @discardableResult
     static func verificar(ciclo: CicloSoftex, hoje: Date, calendario: Calendar,
+                          central: CentralDeAvisos = CentralDeAvisosDoSistema.compartilhada,
                           defaults: UserDefaults = .standard,
-                          podePedirPermissao: Bool = true) {
-        guard ativos(em: defaults) else { return }
+                          podePedirPermissao: Bool = true) -> Task<Void, Never>? {
+        guard ativos(em: defaults) else { return nil }
         guard let avaliacao = avaliar(ciclo: ciclo, hoje: hoje, calendario: calendario,
-                                      jaAvisados: avisados(em: defaults).union(chavesEmAgendamento)) else { return }
+                                      jaAvisados: avisados(em: defaults).union(chavesEmAgendamento)) else { return nil }
         let avisos = avaliacao.avisos
-        guard !avisos.isEmpty else { return }
+        guard !avisos.isEmpty else { return nil }
         let chavesRegistradas = Set(avisos.map(\.chave))
         chavesEmAgendamento.formUnion(chavesRegistradas)
 
@@ -209,11 +219,11 @@ enum AvisoDiaria: Equatable {
         let enviar = passou ? avisos.filter { if case .passou = $0 { true } else { false } } : avisos
         let cidade = nomeCidade(ciclo.titulo)
         let diaria = avaliacao.diaria
-        Task {
+        return Task {
             defer { chavesEmAgendamento.subtract(chavesRegistradas) }
             for aviso in enviar {
                 await agendar(aviso, cidade: cidade, diaria: diaria,
-                              podePedirPermissao: podePedirPermissao,
+                              podePedirPermissao: podePedirPermissao, central: central,
                               registrarChaves: chavesRegistradas, defaults: defaults)
             }
         }
@@ -229,10 +239,10 @@ enum AvisoDiaria: Equatable {
     @discardableResult
     static func agendar(_ aviso: AvisoDiaria, cidade: String, diaria: Decimal,
                         podePedirPermissao: Bool = true,
+                        central: CentralDeAvisos = CentralDeAvisosDoSistema.compartilhada,
                         registrarChaves chaves: Set<String> = [],
                         defaults: UserDefaults = .standard) async -> DecisaoAgendamento {
-        let central = UNUserNotificationCenter.current()
-        let status = await central.notificationSettings().authorizationStatus
+        let status = await central.status()
         let decisao = decidir(status: status, podePedirPermissao: podePedirPermissao)
         switch decisao {
         case .aindaNaoPerguntado:
@@ -243,7 +253,7 @@ enum AvisoDiaria: Equatable {
         case .pedirAntes:
             let permitiu: Bool
             do {
-                permitiu = try await central.requestAuthorization(options: [.alert, .sound])
+                permitiu = try await central.pedirPermissao()
             } catch {
                 // Erro do sistema não é recusa da pessoa: a chave fica livre
                 // para a próxima verificação tentar perguntar de novo.
@@ -262,14 +272,9 @@ enum AvisoDiaria: Equatable {
         let grupo = PainelHojeApp.userDefaults
         let (titulo, corpo) = aviso.conteudo(cidade: cidade, diaria: diaria,
                                              bloqueado: PainelHoje.bloqueioAtivo(em: grupo))
-        let conteudo = UNMutableNotificationContent()
-        conteudo.title = titulo
-        conteudo.body = corpo
-        conteudo.sound = .default
-        let pedido = UNNotificationRequest(identifier: aviso.chave, content: conteudo, trigger: nil)
         var agendou = false
         do {
-            try await central.add(pedido)
+            try await central.mostrarAgora(id: aviso.chave, titulo: titulo, corpo: corpo)
             agendou = true
         } catch {
             logger.error("Falha ao agendar aviso de diária: \(error.localizedDescription, privacy: .public)")
@@ -278,6 +283,28 @@ enum AvisoDiaria: Equatable {
             registrar(chaves, em: defaults)
         }
         return .agendar
+    }
+
+    /// Tira da Central o que a conta que saiu deixou visível ou a caminho:
+    /// todas as notificações entregues do app e os pendentes de diária. Os
+    /// `lembrete-` pendentes não entram aqui — o `LembreteFimDoDiaApp` os
+    /// remove pela fila dele. As chaves de avisos já dados no `UserDefaults`
+    /// ficam como estão.
+    @discardableResult
+    static func removerDaCentral(
+        central: CentralDeLembretes = CentralDeLembretesDoSistema.compartilhada
+    ) -> Task<Void, Never> {
+        central.removerEntregues()
+        return Task { @MainActor in
+            let ids = await central.idsPendentes()
+                .filter { ehIdDeAviso($0) }
+            if !ids.isEmpty {
+                await central.remover(ids: ids)
+            }
+            // Um aviso que era pendente na leitura pode ter sido entregue
+            // durante o `await`: a segunda limpeza cobre essa janela.
+            central.removerEntregues()
+        }
     }
 }
 

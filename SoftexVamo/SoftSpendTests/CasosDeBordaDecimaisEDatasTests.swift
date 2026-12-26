@@ -46,7 +46,7 @@ struct CasosDeBordaDecimaisEDatasTests {
     }
 
     private func abrirBanco(em url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: SoftSpendSchemaV4.self)
+        let schema = Schema(versionedSchema: SoftSpendSchemaV6.self)
         let config = ModelConfiguration("borda-decimais", schema: schema, url: url,
                                         allowsSave: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, migrationPlan: SoftSpendMigrationPlan.self,
@@ -239,18 +239,21 @@ struct CasosDeBordaDecimaisEDatasTests {
 
     /// A contagem da viagem inclui os dois limites (decisão de 08/11/2026) e
     /// não muda em virada de mês/ano, ano bissexto ou horário de verão.
-    @Test func contagemDeDiasIncluiIdaEVoltaNasViradas() throws {
-        let utc = try calendario("UTC")
-        func data(_ ano: Int, _ mes: Int, _ dia: Int, _ cal: Calendar) throws -> Date {
-            try #require(cal.date(from: DateComponents(year: ano, month: mes, day: dia)))
+    @Test func contagemDeDiasIncluiIdaEVoltaNasViradas() {
+        func contagem(de inicio: DiaCivil, ate fim: DiaCivil) -> Int {
+            inicio.dias(ate: fim) + 1
         }
 
-        #expect(utc.datesBetween(try data(2026, 9, 1, utc), and: try data(2026, 9, 7, utc)) == 7)
-        #expect(utc.datesBetween(try data(2024, 2, 27, utc), and: try data(2024, 2, 29, utc)) == 3)
-        #expect(utc.datesBetween(try data(2026, 12, 31, utc), and: try data(2027, 1, 1, utc)) == 2)
+        #expect(contagem(de: DiaCivil(ano: 2026, mes: 9, dia: 1)!,
+                         ate: DiaCivil(ano: 2026, mes: 9, dia: 7)!) == 7)
+        #expect(contagem(de: DiaCivil(ano: 2024, mes: 2, dia: 27)!,
+                         ate: DiaCivil(ano: 2024, mes: 2, dia: 29)!) == 3)
+        #expect(contagem(de: DiaCivil(ano: 2026, mes: 12, dia: 31)!,
+                         ate: DiaCivil(ano: 2027, mes: 1, dia: 1)!) == 2)
 
-        let novaIorque = try calendario("America/New_York")
-        // 08/03/2026 começa o horário de verão: 07/03 a 09/03 continuam sendo 3 dias.
-        #expect(novaIorque.datesBetween(try data(2026, 3, 7, novaIorque), and: try data(2026, 3, 9, novaIorque)) == 3)
+        // 08/03/2026 começa o horário de verão em Nova York: 07/03 a 09/03
+        // continuam sendo 3 dias de calendário.
+        #expect(contagem(de: DiaCivil(ano: 2026, mes: 3, dia: 7)!,
+                         ate: DiaCivil(ano: 2026, mes: 3, dia: 9)!) == 3)
     }
 }

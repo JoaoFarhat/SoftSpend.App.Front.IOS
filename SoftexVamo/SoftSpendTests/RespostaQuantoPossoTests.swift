@@ -33,7 +33,17 @@ struct RespostaQuantoPossoTests {
     }
 
     func texto(painel: PainelHoje?, userId: String? = "u1", agora: Date) -> String {
-        RespostaQuantoPosso.texto(painel: painel, userIdAtual: userId,
+        let conteudo: ConteudoWidget
+        if let painel {
+            conteudo = .painel(painel)
+        } else {
+            conteudo = .semViagem
+        }
+        return texto(conteudo: conteudo, userId: userId, agora: agora)
+    }
+
+    func texto(conteudo: ConteudoWidget, userId: String? = "u1", agora: Date) -> String {
+        RespostaQuantoPosso.texto(conteudo: conteudo, userIdAtual: userId,
                                   agora: agora, calendario: cal)
     }
 
@@ -118,5 +128,42 @@ struct RespostaQuantoPossoTests {
             #expect(!resposta.contains("Cuiabá"))
             #expect(!resposta.contains("R$"))
         }
+    }
+
+    @Test func bloqueioLigadoComResumoGravadoDaFraseSemCidadeNemValor() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RespostaBloqueada-\(UUID().uuidString)"))
+        PainelHoje.gravar(painel(), em: defaults)
+        PainelHoje.gravarBloqueioAtivo(true, em: defaults)
+
+        let resposta = texto(conteudo: PainelHoje.conteudoDoWidget(de: defaults), agora: d("11/07"))
+
+        #expect(PainelHoje.ler(de: defaults) != nil)
+        #expect(resposta == RespostaQuantoPosso.bloqueado)
+        #expect(resposta == "Abra o SoftSpend para ver o saldo de hoje.")
+        #expect(!resposta.contains("Cuiabá"))
+        #expect(!resposta.contains("R$"))
+    }
+
+    @Test func bloqueioLigadoSemResumoDaMesmaFrase() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RespostaBloqueada-\(UUID().uuidString)"))
+        PainelHoje.gravarBloqueioAtivo(true, em: defaults)
+
+        let resposta = texto(conteudo: PainelHoje.conteudoDoWidget(de: defaults), agora: d("11/07"))
+
+        #expect(PainelHoje.ler(de: defaults) == nil)
+        #expect(resposta == RespostaQuantoPosso.bloqueado)
+        #expect(resposta == "Abra o SoftSpend para ver o saldo de hoje.")
+        #expect(!resposta.contains("Cuiabá"))
+        #expect(!resposta.contains("R$"))
+    }
+
+    @Test func bloqueioDesligadoLeResumoPelaLeituraDoWidget() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RespostaLiberada-\(UUID().uuidString)"))
+        PainelHoje.gravar(painel(), em: defaults)
+        PainelHoje.gravarBloqueioAtivo(false, em: defaults)
+
+        let resposta = texto(conteudo: PainelHoje.conteudoDoWidget(de: defaults), agora: d("11/07"))
+
+        #expect(resposta == "Hoje em Cuiabá você ainda pode gastar R$ 84,00. Já gastou R$ 96,00 da diária de R$ 180,00.")
     }
 }

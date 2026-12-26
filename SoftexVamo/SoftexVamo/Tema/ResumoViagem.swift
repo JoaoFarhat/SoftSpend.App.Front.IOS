@@ -81,6 +81,46 @@ private nonisolated func valorNaDiaria(id: UUID, valor: Decimal, partes: [UUID: 
     return partes[id] ?? valor
 }
 
+/// A parte do dono em cada gasto informado, já com a leitura conservadora da
+/// diária: sem grupo, gasto sem divisão ou divisão que não fecha contam o
+/// valor inteiro. A divisão ilegível chega aqui como `nil` e segue a regra do
+/// gasto sem divisão. Quem chama passa só os gastos vivos; o dicionário tem
+/// uma entrada por id.
+nonisolated func parteDoDonoPorGasto(participantes: [Participante]?,
+                                     gastos: [AcertoDaViagem.Gasto]) -> [UUID: Decimal] {
+    let calculadas = partesDoDono(participantes: participantes, gastos: gastos)
+    var resultado: [UUID: Decimal] = [:]
+    resultado.reserveCapacity(gastos.count)
+    for gasto in gastos {
+        resultado[gasto.id] = valorNaDiaria(id: gasto.id, valor: gasto.valor, partes: calculadas)
+    }
+    return resultado
+}
+
+/// Quanto cada dia da viagem conta contra a diária: a parte de "eu" nos
+/// gastos quando há grupo; o valor inteiro fora dela. Divisão ilegível ou a
+/// refazer conta inteira, a leitura conservadora da regra 7. É a conta das
+/// barras do Início no caminho do `@Model`, aberta para as outras telas que
+/// mostram dia contra diária com o mesmo significado.
+nonisolated func gastoNaDiariaPorDia(_ ciclo: CicloSoftex) -> [DiaCivil: Decimal] {
+    var porDia: [DiaCivil: [GastosDia]] = [:]
+    for dia in ciclo.dias ?? [] where dia.deletadoEm == nil {
+        porDia[dia.diaCivil, default: []] += dia.gastos.filter { $0.deletadoEm == nil }
+    }
+    let gastosEmOrdem = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }
+    let partes = parteDoDonoPorGasto(participantes: ciclo.participantes, gastos: gastosEmOrdem.map {
+        AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
+    })
+
+    var naDiaria: [DiaCivil: Decimal] = [:]
+    for (data, gastos) in porDia {
+        naDiaria[data] = gastos.reduce(Decimal(0)) { soma, gasto in
+            soma + (partes[gasto.id] ?? gasto.valor)
+        }
+    }
+    return naDiaria
+}
+
 /// O saldo previsto no fim da viagem, já arredondado para o real inteiro
 /// (`.plain`); `nil` fora das regras: sem dias, hoje fora do intervalo,
 /// primeiro dia ou total não positivo.
@@ -200,18 +240,14 @@ nonisolated struct ResumoViagem {
             porDia[dia.diaCivil, default: []] += validos
         }
         let gastosEmOrdem = porDia.keys.sorted().flatMap { porDia[$0] ?? [] }
-        let partes = partesDoDono(participantes: ciclo.participantes, gastos: gastosEmOrdem.map {
-            AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
-        })
+        let naDiariaPorDia = gastoNaDiariaPorDia(ciclo)
         var integralPorDia: [DiaCivil: Decimal] = [:]
         for (data, gastos) in porDia {
             integralPorDia[data] = gastos.reduce(Decimal(0)) { $0 + $1.valor }
         }
 
         let (lista, estadoCalculado) = diasEEstado(ini: ini, fim: fim, hoje: hojeDia, diaria: diariaCiclo) { dia in
-            (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in
-                soma + valorNaDiaria(id: gasto.id, valor: gasto.valor, partes: partes)
-            }
+            naDiariaPorDia[dia] ?? 0
         }
         estado = estadoCalculado
         dias = lista
@@ -249,7 +285,7 @@ nonisolated struct ResumoViagem {
             porDia[dia.data, default: []] += dia.gastos
         }
         let gastosEmOrdem = viagem.dias.flatMap(\.gastos)
-        let partes = partesDoDono(participantes: viagem.participantes, gastos: gastosEmOrdem.map {
+        let partePorGasto = parteDoDonoPorGasto(participantes: viagem.participantes, gastos: gastosEmOrdem.map {
             AcertoDaViagem.Gasto(id: $0.id, titulo: $0.titulo, valor: $0.valor, divisao: $0.divisao)
         })
         var integralPorDia: [DiaCivil: Decimal] = [:]
@@ -259,7 +295,7 @@ nonisolated struct ResumoViagem {
 
         let (lista, estadoCalculado) = diasEEstado(ini: ini, fim: fim, hoje: hojeDia, diaria: viagem.diaria) { dia in
             (porDia[dia] ?? []).reduce(Decimal(0)) { soma, gasto in
-                soma + valorNaDiaria(id: gasto.id, valor: gasto.valor, partes: partes)
+                soma + (partePorGasto[gasto.id] ?? gasto.valor)
             }
         }
         estado = estadoCalculado
@@ -334,6 +370,14 @@ nonisolated func cicloDoInicio(_ ciclos: [CicloSoftex], hoje: Date, calendario: 
 /// Ordem da sobreposição: primeiro dia mais antigo; no empate, a criada antes.
 nonisolated func comecouAntes(_ a: CicloSoftex, _ iniA: DiaCivil, que b: CicloSoftex, _ iniB: DiaCivil) -> Bool {
     iniA != iniB ? iniA < iniB : a.criadoEm < b.criadoEm
+}
+
+/// Ordem da sobreposição para receber um gasto: a viagem que não é de
+/// convidado vence; entre duas do mesmo papel, vale `comecouAntes`.
+nonisolated func venceParaReceberGasto(_ a: CicloSoftex, _ iniA: DiaCivil,
+                                       que b: CicloSoftex, _ iniB: DiaCivil) -> Bool {
+    if a.ehConvidado != b.ehConvidado { return !a.ehConvidado }
+    return comecouAntes(a, iniA, que: b, iniB)
 }
 
 enum ValoresViagem {

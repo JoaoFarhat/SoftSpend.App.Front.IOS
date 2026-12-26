@@ -171,6 +171,7 @@ final class ImportarFaturaViewModel: ObservableObject {
     private var tipoArquivo: ArquivoFatura.Tipo = .pdf
     private var gastosCriados = 0
     private var gastosFalharam = 0
+    private var falhasPorDiaApagado = 0
     private var vinculosNaoDesfeitos = 0
     private var confirmacoesNaoEnviadas = 0
     /// O fechamento do sync do "Importar" liga este marcador: `false`
@@ -486,6 +487,7 @@ final class ImportarFaturaViewModel: ObservableObject {
         envio.compras = compras.filter { $0.dia != nil }.map(\.compra)
         gastosCriados = 0
         gastosFalharam = 0
+        falhasPorDiaApagado = 0
         vinculosNaoDesfeitos = 0
         confirmacoesNaoEnviadas = 0
         do {
@@ -497,6 +499,7 @@ final class ImportarFaturaViewModel: ObservableObject {
                     gastosCriados += 1
                 } catch {
                     gastosFalharam += 1
+                    if error is DiaApagado { falhasPorDiaApagado += 1 }
                     logger.error("Gasto da fatura não criado: \(error.localizedDescription, privacy: .public)")
                 }
             }
@@ -522,6 +525,10 @@ final class ImportarFaturaViewModel: ObservableObject {
             etapa = .pronto
         } catch {
             guard !Task.isCancelled else { return }
+            if acesso.tratarErroDeAcesso(error) {
+                etapa = .conferindo
+                return
+            }
             etapa = .erro(mensagemDeErro(error))
         }
     }
@@ -597,8 +604,12 @@ final class ImportarFaturaViewModel: ObservableObject {
         } else if gastosFalharam == 0 {
             partes.append("nenhum gasto novo")
         }
-        if gastosFalharam > 0 {
-            partes.append("\(gastosFalharam) \(gastosFalharam == 1 ? "gasto não foi criado" : "gastos não foram criados")")
+        let falhasGenericas = gastosFalharam - falhasPorDiaApagado
+        if falhasGenericas > 0 {
+            partes.append("\(falhasGenericas) \(falhasGenericas == 1 ? "gasto não foi criado" : "gastos não foram criados")")
+        }
+        if falhasPorDiaApagado > 0 {
+            partes.append(DiaApagado().localizedDescription)
         }
         if vinculosNaoDesfeitos > 0 {
             partes.append("\(vinculosNaoDesfeitos) \(vinculosNaoDesfeitos == 1 ? "vínculo não foi desfeito no servidor" : "vínculos não foram desfeitos no servidor")")
@@ -622,16 +633,21 @@ final class ImportarFaturaViewModel: ObservableObject {
         if (error as? APIError)?.limiteDiarioIA == true {
             return "Você chegou ao limite de leituras de fatura por hoje. Amanhã volta; OFX e CSV não passam pela IA e funcionam agora."
         }
-        if case APIError.serverError(let message, _, let code) = error {
+        if case APIError.serverError(_, _, let code) = error {
             if code == 503 {
                 return "Leitura por IA indisponível no momento. Tente de novo mais tarde — OFX e CSV não passam pela IA e podem funcionar."
             }
             if code == 429 {
                 return "Muitas leituras seguidas. Espere um minuto e tente de novo."
             }
+        }
+        if ErroDeConexao.eh(error) {
+            return "Sem conexão com o servidor. Confira a internet e tente de novo."
+        }
+        if case APIError.serverError(let message, _, _) = error {
             return message
         }
-        return "Sem conexão com o servidor. Confira a internet e tente de novo."
+        return ErrorManager.texto(de: error)
     }
 
     /// Título do gasto criado: a descrição da fatura, formatada como o

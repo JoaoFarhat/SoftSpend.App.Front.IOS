@@ -31,9 +31,10 @@ struct AvatarIniciais: View {
 
 /// Menu do avatar (tela 7): substitui a barra de abas.
 ///
-/// Sem "Cartão corporativo": o Open Finance só aparece com `GET /api/features`
-/// dizendo `open_finance: true`, e esta versão ainda não tem a checagem
-/// (sem resposta = desligado). "Ambiente API" só em build de desenvolvimento.
+/// Sem "Cartão corporativo": os gastos do cartão entram pela fatura em
+/// arquivo ("Importar fatura do cartão") e pelo atalho do Apple Pay; a tela
+/// antiga do Open Finance não existe mais. "Ambiente API" só em build de
+/// desenvolvimento.
 struct MenuAvatar: View {
     let usuario: UsuarioMenu
     /// Viagem que "Fechar viagem e PDF" abre; sem viagem o item some.

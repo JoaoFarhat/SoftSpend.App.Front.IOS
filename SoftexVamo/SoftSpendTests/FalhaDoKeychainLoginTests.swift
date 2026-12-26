@@ -63,6 +63,8 @@ nonisolated private let jsonAuthRenovado = #"{"id":"u1","nome":"Teste","username
 /// Resposta da renovação seguinte, com o refresh `refresh-novo`.
 nonisolated private let jsonAuthRenovadoDeNovo = #"{"id":"u1","nome":"Teste","username":"u1","email":"u1@x.com","access_token":"token-3","refresh_token":"refresh-3","expires_in":3600,"token_type":"bearer"}"#
 
+nonisolated private let jsonAssinatura = #"{"status":"active","tem_acesso":true,"expira_em":null,"produto":null,"app_account_token":"token-teste"}"#
+
 /// `AuthResponse` para as costuras de entrada do `AuthService`.
 nonisolated private let respostaAuth = AuthResponse(
     id: "u1", nome: "Teste", username: "u1", email: "u1@x.com",
@@ -111,7 +113,7 @@ struct FalhaDoKeychainLoginTests {
             if pedido.value(forHTTPHeaderField: "Authorization") == "Bearer access-vencido" {
                 return (401, #"{"error":"expirado","request_id":"r-exp"}"#)
             }
-            return (200, #"{"open_finance":true}"#)
+            return (200, jsonAssinatura)
         }
     }
 
@@ -162,7 +164,7 @@ struct FalhaDoKeychainLoginTests {
 
         // O pedido dá certo com o token novo: a renovação vingou mesmo com
         // o Keychain recusando a gravação (§1.1, regra 2).
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
 
         // O cofre não recebeu o access — o refresh recusou, então o access
         // nem tenta (regra 1).
@@ -181,10 +183,10 @@ struct FalhaDoKeychainLoginTests {
         // recusada e o par segue pendente).
         // Três pedidos ao todo: o 1º pedido levou 401 e foi reenviado com o
         // token novo; o 2º (o terceiro da lista) sai direto com ele.
-        _ = try await rede.fetchFeatures()
-        let pedidosFeatures = ProtocoloComRota.estado.pedidos(para: "/api/features")
-        try #require(pedidosFeatures.count == 3)
-        #expect(pedidosFeatures[2].value(forHTTPHeaderField: "Authorization") == "Bearer token-novo")
+        _ = try await rede.obterAssinatura()
+        let pedidosAssinatura = ProtocoloComRota.estado.pedidos(para: "/api/assinatura")
+        try #require(pedidosAssinatura.count == 3)
+        #expect(pedidosAssinatura[2].value(forHTTPHeaderField: "Authorization") == "Bearer token-novo")
 
         // Nenhum pedido de renovação reenviou o refresh antigo: uma só
         // chamada a `/auth/refresh`.
@@ -200,13 +202,13 @@ struct FalhaDoKeychainLoginTests {
         let registro = RegistroDeLogout()
         let rede = redeDeTeste(cofre: cofre, registro: registro)
 
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
         try #require(rede.parDeTokensPendente != nil)
 
         // O Keychain voltou a gravar: o pedido seguinte tenta de novo
         // (regra 4) — refresh antes do access, e o pendente some.
         cofre.recusarGravacaoRefresh = nil
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
 
         #expect(cofre.ordemGravacoes == ["refresh:refresh-novo", "access:token-novo"])
         #expect(rede.parDeTokensPendente == nil)
@@ -255,18 +257,18 @@ struct FalhaDoKeychainLoginTests {
                     return n
                 }
                 if usosAnteriores == 0 {
-                    return (200, #"{"open_finance":true}"#)
+                    return (200, jsonAssinatura)
                 }
                 return (401, #"{"error":"expirado","request_id":"r-exp"}"#)
             default:
-                return (200, #"{"open_finance":true}"#)
+                return (200, jsonAssinatura)
             }
         }
         let registro = RegistroDeLogout()
         let rede = redeDeTeste(cofre: cofre, registro: registro)
 
         // 1ª renovação, gravação recusada: par pendente.
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
         try #require(rede.parDeTokensPendente == ParDeTokensPendente(
             refreshToken: "refresh-novo",
             accessToken: "token-novo"
@@ -274,7 +276,7 @@ struct FalhaDoKeychainLoginTests {
         try #require(cofre.ordemGravacoes.isEmpty)
 
         // 2ª renovação (com o refresh do pendente), gravada.
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
         try #require(ProtocoloComRota.estado.pedidos(para: "/auth/refresh").count == 2)
 
         // A leitura devolve o par novo e o pendente velho sumiu.
@@ -288,10 +290,10 @@ struct FalhaDoKeychainLoginTests {
         // retentativa direta (volta para o primeiro plano), nem a do começo
         // do próximo pedido.
         rede.tentarGravarParPendente()
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
         #expect(cofre.ordemGravacoes == ["refresh:refresh-3", "access:token-3"])
         #expect(cofre.refresh == "refresh-3")
-        let ultimo = try #require(ProtocoloComRota.estado.pedidos(para: "/api/features").last)
+        let ultimo = try #require(ProtocoloComRota.estado.pedidos(para: "/api/assinatura").last)
         #expect(ultimo.value(forHTTPHeaderField: "Authorization") == "Bearer token-3")
         #expect(ProtocoloComRota.estado.pedidos(para: "/auth/refresh").count == 2)
         #expect(registro.vezes == 0)
@@ -306,7 +308,7 @@ struct FalhaDoKeychainLoginTests {
         let registro = RegistroDeLogout()
         let rede = redeDeTeste(cofre: cofre, registro: registro)
 
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
         try #require(rede.parDeTokensPendente != nil)
 
         // Descartado, as leituras voltam a olhar o cofre (regra 5).
@@ -327,7 +329,7 @@ struct FalhaDoKeychainLoginTests {
         let registro = RegistroDeLogout()
         let rede = redeDeTeste(cofre: cofre, registro: registro)
 
-        _ = try await rede.fetchFeatures()
+        _ = try await rede.obterAssinatura()
         try #require(rede.parDeTokensPendente != nil)
 
         let auth = AuthService.deTeste()
@@ -392,7 +394,7 @@ struct FalhaDoKeychainLoginTests {
     // MARK: - §4.6: `.ilegivel` no access
 
     @Test func acessoIlegivelNaoSaiEDeslogaUmaVezSo() async throws {
-        ProtocoloComRota.estado.zerar { _ in (200, #"{"open_finance":true}"#) }
+        ProtocoloComRota.estado.zerar { _ in (200, jsonAssinatura) }
         let cofre = CofreDeTokensFalso(access: "access-1", refresh: "refresh-1")
         cofre.accessIlegivel = true
         let registro = RegistroDeLogout()
@@ -405,7 +407,7 @@ struct FalhaDoKeychainLoginTests {
             for _ in 0..<3 {
                 grupo.addTask {
                     do {
-                        _ = try await rede.fetchFeatures()
+                        _ = try await rede.obterAssinatura()
                         return false
                     } catch {
                         if case APIError.loginIlegivel = error { return true }
@@ -446,7 +448,7 @@ struct FalhaDoKeychainLoginTests {
         let rede = redeDeTeste(cofre: cofre, registro: registro)
 
         await #expect {
-            _ = try await rede.fetchFeatures()
+            _ = try await rede.obterAssinatura()
         } throws: { erro in
             if case APIError.loginIlegivel = erro { return true }
             return false

@@ -637,6 +637,40 @@ struct RegistroApplePayTests {
         #expect(d.ciclo === antiga)
     }
 
+    @Test func destinoEmSobreposicaoPrefereViagemPropriaAConvidada() throws {
+        let convidada = viagem(titulo: "Convidada", dias: [dia(10), dia(11), dia(12)])
+        convidada.papel = PapelNaViagem.convidado.rawValue
+        let propria = viagem(titulo: "Própria", dias: [dia(11), dia(12)])
+
+        let d = try #require(RegistroApplePay.viagemEDia(para: dia(11), userId: userId,
+                                                       ciclos: [convidada, propria], calendario: cal))
+
+        #expect(d.ciclo === propria)
+    }
+
+    @Test func destinoEntreDuasConvidadasUsaAQueComecouPrimeiro() throws {
+        let antiga = viagem(titulo: "Convidada antiga", dias: [dia(10), dia(11), dia(12)])
+        antiga.papel = PapelNaViagem.convidado.rawValue
+        let recente = viagem(titulo: "Convidada recente", dias: [dia(11), dia(12)])
+        recente.papel = PapelNaViagem.convidado.rawValue
+
+        let d = try #require(RegistroApplePay.viagemEDia(para: dia(11), userId: userId,
+                                                       ciclos: [recente, antiga], calendario: cal))
+
+        #expect(d.ciclo === antiga)
+    }
+
+    @Test func destinoUsaConvidadaQuandoSohElaCobreAData() throws {
+        let convidada = viagem(titulo: "Convidada", dias: [dia(10), dia(11), dia(12)])
+        convidada.papel = PapelNaViagem.convidado.rawValue
+        let propriaFora = viagem(titulo: "Própria", dias: [dia(13), dia(14)])
+
+        let d = try #require(RegistroApplePay.viagemEDia(para: dia(11), userId: userId,
+                                                       ciclos: [convidada, propriaFora], calendario: cal))
+
+        #expect(d.ciclo === convidada)
+    }
+
     // MARK: Filtro por cartão (§1.10)
 
     @Test func cartaoNovoEntraNaListaLigado() throws {

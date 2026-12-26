@@ -18,12 +18,13 @@ struct MensagemErroEntradaTests {
             "Sem conexão com o servidor. Confira a internet e tente de novo.")
     }
 
-    /// Os outros `URLError.Code` da lista (conexão perdida, host não
-    /// encontrado, host inalcançável, dados celulares bloqueados) dão a
-    /// mesma frase de conexão.
+    /// Os outros `URLError.Code` da classificação (conexão perdida, host não
+    /// encontrado, host inalcançável, dados celulares bloqueados, roaming
+    /// desligado, DNS e TLS do portal de Wi-Fi) dão a mesma frase de conexão.
     @Test func outrosCodigosDeRedeViramFraseDeConexao() {
         for code in [URLError.Code.networkConnectionLost, .cannotFindHost,
-                     .cannotConnectToHost, .dataNotAllowed] {
+                     .cannotConnectToHost, .dataNotAllowed, .dnsLookupFailed,
+                     .internationalRoamingOff, .callIsActive, .secureConnectionFailed] {
             #expect(AuthService.mensagemDeErroDeEntrada(URLError(code)) ==
                 "Sem conexão com o servidor. Confira a internet e tente de novo.")
         }
@@ -46,5 +47,39 @@ struct MensagemErroEntradaTests {
             "Não foi possível entrar agora. Tente de novo.")
         #expect(AuthService.mensagemDeErroDeEntrada(URLError(.cancelled)) ==
             "Não foi possível entrar agora. Tente de novo.")
+    }
+
+    @MainActor
+    @Test func loginRepetidoComOMesmoErroContaCadaTentativa() async {
+        let auth = AuthService.deTeste()
+        auth.entrarNoServidor = { _ in
+            throw APIError.serverError(
+                message: "E-mail ou senha incorretos.", requestId: "r", statusCode: 401)
+        }
+
+        await auth.login(email: "joao@empresa.com", senha: "errada")
+        #expect(auth.errorMessage == "E-mail ou senha incorretos.")
+        #expect(auth.tentativasComErro == 1)
+
+        await auth.login(email: "joao@empresa.com", senha: "outra errada")
+        #expect(auth.errorMessage == "E-mail ou senha incorretos.")
+        #expect(auth.tentativasComErro == 2)
+    }
+
+    @MainActor
+    @Test func cadastroRepetidoComOMesmoErroContaCadaTentativa() async {
+        let auth = AuthService.deTeste()
+        auth.registrarNoServidor = { _ in
+            throw APIError.serverError(
+                message: APIError.codigoEmailJaCadastrado, requestId: "r", statusCode: 409)
+        }
+
+        await auth.register(nome: "João", username: "joao", email: "joao@empresa.com", senha: "Senha#123")
+        #expect(auth.errorMessage == AuthService.mensagemEmailJaCadastrado)
+        #expect(auth.tentativasComErro == 1)
+
+        await auth.register(nome: "João", username: "joao", email: "joao@empresa.com", senha: "Senha#123")
+        #expect(auth.errorMessage == AuthService.mensagemEmailJaCadastrado)
+        #expect(auth.tentativasComErro == 2)
     }
 }

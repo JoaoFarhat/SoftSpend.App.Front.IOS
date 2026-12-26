@@ -51,7 +51,7 @@ struct CarregadorComprovanteTests {
         let leituraEmVoo = Task {
             await carregador.carregar(id: id, dadosCriptografados: cifrada, crypto: crypto)
         }
-        try #require(trava.aguardarChegada())
+        try #require(await trava.aguardarChegada())
         let guardada = LeituraComprovanteLocal(situacao: .semNota, imagem: nil)
         await carregador.guardar(guardada, id: id)
         trava.liberar()

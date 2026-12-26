@@ -34,6 +34,7 @@ struct NewCicloView: View {
     @State private var sugestaoDiaria = SugestaoDiariaNovaViagem()
     @State private var dataAberta: DataAberta?
     @State private var erroSalvar: String?
+    @State private var tentativasComErro = 0
     @State private var salvando = false
     @State private var confirmandoEncurtar = false
     @State private var gastosEmRisco = 0
@@ -130,6 +131,7 @@ struct NewCicloView: View {
                 .background(Tema.fundo.ignoresSafeArea())
         }
         .background(Tema.fundo.ignoresSafeArea())
+        .anunciarErro(erroSalvar, tentativa: tentativasComErro)
         .onChange(of: foco) { anterior, _ in
             if anterior == .total || anterior == .diaria { form.formatarCampos() }
         }
@@ -543,18 +545,23 @@ struct NewCicloView: View {
         }
     }
 
+    private func mostrarErroSalvar(_ texto: String) {
+        erroSalvar = texto
+        tentativasComErro += 1
+    }
+
     private func salvar() {
         guard !salvando else { return }
         foco = nil
         form.formatarCampos()
         if let erro = form.erro {
-            erroSalvar = erro
+            mostrarErroSalvar(erro)
             return
         }
         guard let total = form.total else { return }
         grupo?.aparar()
         if let erro = grupo?.erro {
-            erroSalvar = erro
+            mostrarErroSalvar(erro)
             return
         }
         erroSalvar = nil
@@ -593,18 +600,13 @@ struct NewCicloView: View {
         let participantes = grupo?.paraSalvar
         Task {
             if let ciclo {
-                guard let cicloId = ciclo.backendId else {
-                    // `editCiclo` localiza o ciclo pelo id do backend; antes dele, não edita
-                    // (a tela antiga criava uma viagem nova por engano).
-                    salvando = false
-                    erroSalvar = "A viagem ainda está sincronizando. Tente editar daqui a pouco."
-                    return
-                }
+                // Viagem que ainda não subiu (sem `backendId`) também edita: o
+                // `editCiclo` a acha pelo id local e o envio sobe a versão nova.
                 guard (ciclo.dias ?? []).contains(where: { $0.deletadoEm == nil }) else {
                     // Sem os dias locais, `editCiclo` recriaria todos os dias com clientIds novos:
                     // a viagem ficaria com dias duplicados ou em datas erradas.
                     salvando = false
-                    erroSalvar = "Os dias da viagem ainda estão carregando. Tente de novo em instantes."
+                    mostrarErroSalvar("Os dias da viagem ainda estão carregando. Tente de novo em instantes.")
                     return
                 }
                 let novosDias = cicloViewModel.createAllDiasLoteRequest(de: ida, ate: volta)
@@ -617,16 +619,16 @@ struct NewCicloView: View {
                                              diaria: ValoresViagem.diaria(total: total, dias: novosDias.count),
                                              titulo: titulo, dias: nil)
                 do {
-                    try await cicloViewModel.editCiclo(cicloId: cicloId, ciclo: cicloEditado, dias: novosDias,
+                    try await cicloViewModel.editCiclo(id: ciclo.id, ciclo: cicloEditado, dias: novosDias,
                                                        moeda: moeda, participantes: participantes)
                 } catch {
                     salvando = false
                     // Mesmo aviso do ramo de criação: ErroSemEspaco e
                     // ErroGrupoComGasto já trazem a frase exata; o formulário
                     // fica aberto.
-                    erroSalvar = error is ErroSemEspaco || error is ErroGrupoComGasto || error is ViagemApagada
+                    mostrarErroSalvar(error is ErroSemEspaco || error is ErroGrupoComGasto || error is ViagemApagada
                         ? error.localizedDescription
-                        : "Não foi possível salvar a viagem. Tente novamente."
+                        : "Não foi possível salvar a viagem. Tente novamente.")
                     return
                 }
             } else {
@@ -639,9 +641,9 @@ struct NewCicloView: View {
                     // sobre esta tela (fullScreenCover) e seria um aviso em dobro.
                     // ErroSemEspaco (sem espaço + sem internet) já traz a frase
                     // exata do motivo; o formulário fica aberto.
-                    erroSalvar = error is ErroSemEspaco
+                    mostrarErroSalvar(error is ErroSemEspaco
                         ? error.localizedDescription
-                        : "Não foi possível criar a viagem. Tente novamente."
+                        : "Não foi possível criar a viagem. Tente novamente.")
                     return
                 }
             }

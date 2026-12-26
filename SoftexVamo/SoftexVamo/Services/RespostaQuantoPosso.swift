@@ -2,10 +2,12 @@ import Foundation
 
 nonisolated enum RespostaQuantoPosso {
     static let neutra = "Não achei uma viagem em andamento. Abra o SoftSpend."
+    static let bloqueado = "Abra o SoftSpend para ver o saldo de hoje."
 
-    static func texto(painel: PainelHoje?, userIdAtual: String?, agora: Date,
-                      calendario: Calendar = .current) -> String {
-        guard let painel,
+    static func texto(conteudo: ConteudoWidget, userIdAtual: String?, agora: Date,
+                      calendario: Calendar) -> String {
+        if case .bloqueado = conteudo { return bloqueado }
+        guard case .painel(let painel) = conteudo,
               let userIdAtual,
               !userIdAtual.isEmpty,
               userIdAtual == painel.userId else { return neutra }

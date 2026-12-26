@@ -29,4 +29,12 @@ enum CiclosLocais {
     static func vivosOuErro(userId: String, em contexto: ModelContext) throws -> [CicloSoftex] {
         try contexto.fetch(descritorVivos(userId: userId))
     }
+
+    /// Uma viagem pelo id local, com o erro do banco. Telas que abrem para uma
+    /// viagem só (como "Convidar") leem assim em vez de confiar na lista
+    /// paginada do `CiclosViewModel`.
+    static func comIdOuErro(id: UUID, em contexto: ModelContext) throws -> CicloSoftex? {
+        let descriptor = FetchDescriptor<CicloSoftex>(predicate: #Predicate { $0.id == id })
+        return try contexto.fetch(descriptor).first
+    }
 }

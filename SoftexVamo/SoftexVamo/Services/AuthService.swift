@@ -19,8 +19,16 @@ final class AuthService: ObservableObject {
     @Published var isAuthenticated: Bool = false
     @Published var isLoading: Bool = false
     @Published var errorMessage: String? {
-        didSet { if errorMessage == nil { emailJaCadastrado = false } }
+        didSet {
+            if errorMessage == nil {
+                emailJaCadastrado = false
+            } else {
+                tentativasComErro += 1
+            }
+        }
     }
+    @Published private(set) var tentativasComErro = 0
+
     /// O último cadastro foi recusado porque o e-mail já tem conta: a `RegisterView`
     /// mostra "Entrar com este e-mail". Volta a `false` junto com o `errorMessage`.
     @Published private(set) var emailJaCadastrado: Bool = false
@@ -29,7 +37,7 @@ final class AuthService: ObservableObject {
 
     var errorManager: ErrorManager?
 
-    private static let logger = Logger(subsystem: "br.com.softspend", category: "AuthService")
+    private nonisolated static let logger = Logger(subsystem: "br.com.softspend", category: "AuthService")
 
     /// Costura de teste: `POST /auth/login` e `POST /auth/register`.
     var entrarNoServidor: (LoginRequest) async throws -> AuthResponse = {
@@ -48,11 +56,11 @@ final class AuthService: ObservableObject {
     /// Costura de teste: a limpeza local da conta excluída (exigência das
     /// lojas, docs/publicacao.md §2 e docs/exclusao-de-conta.md). Em produção
     /// roda no `mainContext` do `BancoLocal.container`, o mesmo das telas.
-    /// Com o banco só em memória (sem espaço no iPhone), "apagar" não tiraria
-    /// nada do arquivo de verdade: lança e o marcador fica para a próxima
-    /// abertura.
+    /// Com o banco só em memória (sem espaço no iPhone ou erro passageiro na
+    /// abertura), "apagar" não tiraria nada do arquivo de verdade: lança e o
+    /// marcador fica para a próxima abertura.
     var apagarDadosLocais: (String) throws -> Void = { userId in
-        guard !BancoLocal.semEspacoNoDisco else { throw ErroApagarDadosLocais.bancoSoEmMemoria }
+        guard !BancoLocal.soEmMemoria else { throw ErroApagarDadosLocais.bancoSoEmMemoria }
         try ApagarDadosLocais.apagar(userId: userId, contexto: BancoLocal.container.mainContext)
     }
 
@@ -85,6 +93,28 @@ final class AuthService: ObservableObject {
         _ = LembreteFimDoDiaApp.removerTodos()
     }
 
+    /// Costura de teste: tira da Central os avisos de diária da conta que
+    /// saiu — todas as notificações entregues do app e os pendentes `80-` /
+    /// `passou-`. Os `lembrete-` pendentes seguem com o `apagarLembretes`.
+    var apagarAvisosDeDiaria: () -> Void = {
+        _ = AvisoDiaria.removerDaCentral()
+    }
+
+    /// Costura de teste: apaga os relatórios exportados (`relatorio_*`) da
+    /// pasta temporária. O arquivo tem lugares, valores e notas da conta que
+    /// saiu; como o nome não leva `userId`, saem todos. Falha vai só para o
+    /// log (sem nome de arquivo) e não impede o resto da saída.
+    var apagarRelatoriosExportados: () -> Void = {
+        do {
+            try QuarentenaArquivo.apagarItens(
+                em: FileManager.default.temporaryDirectory,
+                comPrefixo: CiclosViewModel.prefixoArquivoExportacao)
+        } catch {
+            let identificacao = ErrorManager.identificacaoParaLog(de: error)
+            AuthService.logger.error("Falha ao apagar relatórios exportados na saída da conta (\(identificacao, privacy: .public))")
+        }
+    }
+
     /// Costura de teste: desliga "Bloquear o app" (docs/bloqueio-do-app.md,
     /// regra 6). Toda saída de sessão desliga — inclusive o "Sair da conta"
     /// da cortina, para quem perdeu o desbloqueio não ficar preso fora.
@@ -96,6 +126,11 @@ final class AuthService: ObservableObject {
     /// fatura. O consentimento é da pessoa que saiu, não do aparelho; as demais
     /// preferências ficam como estão.
     var apagarConsentimentosDeLeitura: () -> Void
+
+    /// Costura de teste: apaga a última cotação usada de cada moeda. A cotação
+    /// lembrada é da pessoa que saiu, não do aparelho; as demais preferências
+    /// ficam como estão.
+    var apagarCotacoes: () -> Void
 
     /// Costura de teste: encerra a sessão do sync (`SyncManager.encerrarSessao`).
     /// Roda primeiro em toda saída de sessão: o sync em andamento para de
@@ -146,14 +181,8 @@ final class AuthService: ObservableObject {
         if let apiError = erro as? APIError {
             return apiError.localizedDescription
         }
-        if let urlError = erro as? URLError {
-            switch urlError.code {
-            case .notConnectedToInternet, .networkConnectionLost, .timedOut,
-                 .cannotFindHost, .cannotConnectToHost, .dataNotAllowed:
-                return "Sem conexão com o servidor. Confira a internet e tente de novo."
-            default:
-                break
-            }
+        if ErroDeConexao.tipo(erro) != nil {
+            return "Sem conexão com o servidor. Confira a internet e tente de novo."
         }
         return "Não foi possível entrar agora. Tente de novo."
     }
@@ -169,6 +198,9 @@ final class AuthService: ObservableObject {
         self.relogio = relogio
         self.apagarConsentimentosDeLeitura = {
             Consentimento.apagar(em: defaultsDeConsentimento)
+        }
+        self.apagarCotacoes = {
+            GastoEmMoeda.apagarUltimasCotacoes(em: defaultsDeConsentimento)
         }
         checkAuthentication()
     }
@@ -394,12 +426,15 @@ final class AuthService: ObservableObject {
     /// Toda saída de sessão passa pelo `encerrarTokens` (descarta o par
     /// pendente e apaga o Keychain sob a trava do par, §1.1 regra 5) e apaga
     /// o resumo do widget, para o painel não mostrar os gastos da conta que
-    /// saiu. Também apaga a escolha da leitura automática e o aviso da fatura:
-    /// o consentimento é da pessoa que saiu, não do aparelho. A revogação no
-    /// servidor só sai quando o refresh token pôde ser lido — `.indisponivel`
-    /// não tem o que mandar (§1.3). A leitura vem ANTES do descarte, na mesma
-    /// região: o pendente vale como o cofre e o refresh que ele guarda é o
-    /// atual — o do Keychain já foi trocado, e revogá-lo contaria como reuso.
+    /// saiu. Também tira os avisos de diária da Central, apaga os relatórios
+    /// exportados, a escolha da leitura automática, o aviso da fatura e as
+    /// últimas cotações usadas: dados e consentimento são da pessoa que saiu,
+    /// não do aparelho. A revogação no servidor só sai quando o refresh token
+    /// pôde ser lido —
+    /// `.indisponivel` não tem o que mandar (§1.3). A leitura vem ANTES do
+    /// descarte, na mesma região: o pendente vale como o cofre e o refresh que
+    /// ele guarda é o atual — o do Keychain já foi trocado, e revogá-lo
+    /// contaria como reuso.
     ///
     /// Exclusão de conta pendente (docs/exclusao-de-conta.md): se a conta que
     /// sai tem o marcador `aguardandoServidor` — o DELETE saiu e a resposta
@@ -435,7 +470,10 @@ final class AuthService: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "ultimo_ciclo_cache")
         apagarResumoDoWidget()
         apagarLembretes()
+        apagarAvisosDeDiaria()
+        apagarRelatoriosExportados()
         apagarConsentimentosDeLeitura()
+        apagarCotacoes()
         currentUser = nil
         isAuthenticated = false
         desligarBloqueio()

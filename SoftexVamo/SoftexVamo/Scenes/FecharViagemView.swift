@@ -20,6 +20,18 @@ func fraseFechamento(gasto: Decimal, total: Decimal, diasEstourados: Int) -> Str
     return "\(saldo) \(dias)"
 }
 
+nonisolated func mensagemDoExportar(_ erro: Error) -> (titulo: String, mensagem: String)? {
+    guard let tipo = ErroDeConexao.tipo(erro) else { return nil }
+    switch tipo {
+    case .semRede:
+        return (titulo: "Sem conexão",
+                mensagem: "Você precisa estar online para exportar o relatório.")
+    case .servidorNaoRespondeu:
+        return (titulo: "Erro",
+                mensagem: "Sem conexão com o servidor. Confira a internet e tente de novo.")
+    }
+}
+
 /// Tela 14: resumo da viagem, o que falta antes de gerar e a geração do
 /// relatório (PDF ou CSV, montado pelo servidor em `GET /ciclos/{id}/export`)
 /// com a folha de compartilhar. Gerar com pendências é permitido.
@@ -162,6 +174,8 @@ struct FecharViagemView: View {
                         }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Tema.marcaTexto)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                         .accessibilityLabel("Resolver gastos sem foto")
                         .padding(.trailing, Espaco.g)
                     }
@@ -250,13 +264,12 @@ struct FecharViagemView: View {
     /// `exportando` já solto para o botão não ficar girando atrás dele.
     private func exportar(aceitarPendencias: Bool = false) {
         guard let ciclo, !exportando else { return }
-        viewModel.garantirAtual(ciclo)
         exportando = true
         let escolhido = formato
         tarefa = Task {
             do {
                 let resultado = try await viewModel.exportarCiclo(
-                    formato: escolhido, aceitarPendencias: aceitarPendencias)
+                    ciclo: ciclo, formato: escolhido, aceitarPendencias: aceitarPendencias)
                 guard !Task.isCancelled else { return }
                 exportando = false
                 switch resultado {
@@ -270,12 +283,13 @@ struct FecharViagemView: View {
                 }
             } catch is CancellationError {
                 return
-            } catch let erro as URLError where erro.code == .notConnectedToInternet {
-                viewModel.errorManager?.show(title: "Sem conexão",
-                                             message: "Você precisa estar online para exportar o relatório.")
             } catch {
                 if Task.isCancelled { return }
-                viewModel.errorManager?.show(error: error)
+                if let mensagem = mensagemDoExportar(error) {
+                    viewModel.errorManager?.show(title: mensagem.titulo, message: mensagem.mensagem)
+                } else {
+                    viewModel.errorManager?.show(error: error)
+                }
             }
             guard !Task.isCancelled else { return }
             exportando = false

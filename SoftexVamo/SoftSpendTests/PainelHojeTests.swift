@@ -373,6 +373,98 @@ struct PainelHojeTests {
         #expect(PainelHoje.ler(de: defaults) == nil)
     }
 
+    // MARK: Banco só em memória
+
+    /// Sem espaço no iPhone o banco abre só em memória e vazio: essa lista
+    /// vazia não é "sem viagem". O resumo bom fica gravado e o retorno
+    /// `false` não recarrega o widget.
+    @Test func bancoSoEmMemoriaMantemOResumoEDevolveFalse() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+
+        let mudou = PainelHojeApp.atualizar(
+            ciclos: [], userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal, soEmMemoria: true
+        )
+
+        #expect(mudou == false)
+        #expect(PainelHoje.ler(de: defaults) == painel)
+    }
+
+    /// O caminho do `scenePhase == .background` também sai antes de ler o
+    /// banco em memória — a leitura vazia não pode apagar o resumo bom.
+    @Test func bancoSoEmMemoriaPeloContextoNemLeAsViagens() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+        var leituras = 0
+
+        let mudou = PainelHojeApp.atualizar(
+            contexto: ctx, userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal, soEmMemoria: true,
+            buscarCiclos: { _, _ in
+                leituras += 1
+                return []
+            }
+        )
+
+        #expect(mudou == false)
+        #expect(leituras == 0)
+        #expect(PainelHoje.ler(de: defaults) == painel)
+    }
+
+    /// Com "Bloquear o app" ligado o resumo sai mesmo com o banco só em
+    /// memória: esconder os valores não depende de ler viagem nenhuma.
+    @Test func bloqueioLigadoApagaOResumoMesmoComBancoSoEmMemoria() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+        PainelHoje.gravarBloqueioAtivo(true, em: defaults)
+
+        let mudou = PainelHojeApp.atualizar(
+            ciclos: [], userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal, soEmMemoria: true
+        )
+
+        #expect(mudou == true)
+        #expect(PainelHoje.ler(de: defaults) == nil)
+    }
+
+    /// O mesmo vale no caminho do contexto: o bloqueio é conferido antes da
+    /// saída por banco em memória.
+    @Test func bloqueioLigadoApagaOResumoPeloContextoMesmoComBancoSoEmMemoria() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+        PainelHoje.gravarBloqueioAtivo(true, em: defaults)
+        var leituras = 0
+
+        let mudou = PainelHojeApp.atualizar(
+            contexto: ctx, userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal, soEmMemoria: true,
+            buscarCiclos: { _, _ in
+                leituras += 1
+                return []
+            }
+        )
+
+        #expect(mudou == true)
+        #expect(leituras == 0)
+        #expect(PainelHoje.ler(de: defaults) == nil)
+    }
+
+    /// `soEmMemoria: false` mantém o comportamento de antes: uma lista lida
+    /// e vazia apaga o resumo.
+    @Test func bancoEmDiscoListaVaziaApagaOResumoComoAntes() throws {
+        let painel = try #require(montar([viagem()]))
+        PainelHoje.gravar(painel, em: defaults)
+
+        let mudou = PainelHojeApp.atualizar(
+            ciclos: [], userId: userId, hoje: d("11/07"), defaults: defaults,
+            calendario: cal, soEmMemoria: false
+        )
+
+        #expect(mudou == true)
+        #expect(PainelHoje.ler(de: defaults) == nil)
+    }
+
     /// Logout/exclusão: apagar devolve `true` quando havia resumo e tira a
     /// chave para o widget não mostrar os gastos da conta que saiu.
     @Test func apagarTiraOResumoEAvisaMudanca() throws {

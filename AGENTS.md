@@ -38,24 +38,29 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
 
 - `Models/SoftSpendSchema.swift` define `SoftSpendSchemaV1` (1.0.0),
   `SoftSpendSchemaV2` (2.0.0), `SoftSpendSchemaV3` (3.0.0),
-  `SoftSpendSchemaV4` (4.0.0) e `SoftSpendMigrationPlan`
-  (`schemas = [V1, V2, V3, V4]`, stages `.lightweight` V1 → V2, V2 → V3 e
-  V3 → V4), todos `nonisolated`. O `BancoLocal` abre com o V4.
-- O V1, o V2 e o V3 estão **congelados** em 7 classes aninhadas cada (só
-  propriedades armazenadas, nome de entidade curto, igual ao do banco). Não
-  mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
+  `SoftSpendSchemaV4` (4.0.0), `SoftSpendSchemaV5` (5.0.0),
+  `SoftSpendSchemaV6` (6.0.0) e `SoftSpendMigrationPlan`
+  (`schemas = [V1 … V6]`, stages `.lightweight` V1 → V2, V2 → V3, V3 → V4,
+  V4 → V5 e V5 → V6), todos `nonisolated`. O `BancoLocal` abre com o V6.
+- O V1 ao V5 estão **congelados** em 7 classes aninhadas cada
+  (só propriedades armazenadas, nome de entidade curto, igual ao do banco).
+  Não mexer nelas. O V2 tem a moeda (`CicloSoftex.moeda`,
   `GastosDia.moedaOriginal`/`valorOriginal`/`cotacao`); o V3 acrescenta
   `DiaSoftex.dataLocal` (`"yyyy-MM-dd"`, default `""`; ver "Dia da viagem"
+  abaixo); o V4, a divisão da viagem (`CicloSoftex.participantesJSON` e
+  `GastosDia.divisaoJSON`, texto opcional; ver "Divisão da viagem" abaixo);
+  o V5, quem pagou o gasto (`GastosDia.pagoPor`, `String?`, e
+  `GastosDia.pagoPorMexido`, `Bool` default `false`; ver "Quem pagou"
   abaixo). Logo depois de abrir, `BancoLocal.migrarDias` →
   `DiaSoftex.preencherDataLocal` preenche os dias antigos (idempotente, não
   mexe em `syncStatus`).
-- O V4 aponta para as classes vivas e acrescenta a divisão da viagem:
-  `CicloSoftex.participantesJSON` e `GastosDia.divisaoJSON` (texto opcional;
-  ver "Divisão da viagem" abaixo). **Qualquer mudança em um `@Model` exige,
-  antes, congelar o V4** em cópias aninhadas e criar o V5 (seção 5 da
-  spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift`,
-  `MigracaoV3Tests.swift` e `MigracaoV4Tests.swift` (este compara o V3
-  congelado com as classes vivas).
+- O V6 aponta para as classes vivas e acrescenta a viagem compartilhada:
+  `CicloSoftex.papel` (`String`, default `"dono"`),
+  `CicloSoftex.membrosJSON` (`String?`) e `GastosDia.lancadoPor`
+  (`String?`; ver "Viagem compartilhada" abaixo). **Qualquer mudança em um
+  `@Model` exige, antes, congelar o V6** em cópias aninhadas e criar o V7
+  (seção 5 da spec). Testes em `SoftSpendTests/MigracaoV2Tests.swift` a
+  `MigracaoV6Tests.swift` (este compara o V5 congelado com as classes vivas).
 - O store continua com o nome `"softspend"` e o arquivo `softspend_v1.sqlite`
   (renomear deixaria os dados atuais órfãos).
 - Não existe mais fallback destrutivo. Se o container não abrir, o erro é logado
@@ -81,23 +86,37 @@ Spec completa: `docs/migracao-banco-local-ios.md`.
   `NSSQLiteErrorDomain` 13 (`SQLITE_FULL`) ou `NSPOSIXErrorDomain` 28
   (`ENOSPC`), também via `NSUnderlyingErrorKey` — ver
   `BancoLocal.acaoAposFalhaDeAbertura` — **nenhum arquivo é movido**. O app
-  abre um `ModelContainer` só em memória (`BancoLocal.semEspacoNoDisco`,
-  nada é gravado) e uma faixa fixa no topo do `SoftexVamoApp.raiz` avisa
-  "Sem espaço no iPhone; libere espaço e abra de novo"
-  (`BancoLocal.avisoSemEspaco`). Reabrindo com espaço, o banco real volta
-  com o que ainda não tinha subido. Testes em
+  abre um `ModelContainer` só em memória (`BancoLocal.motivoSoEmMemoria ==
+  .semEspaco`, `soEmMemoria`; nada é gravado) e uma faixa fixa no topo do
+  `SoftexVamoApp.raiz` avisa "Sem espaço no iPhone; libere espaço e abra de
+  novo" (`BancoLocal.avisoSemEspaco`). Reabrindo com espaço, o banco real
+  volta com o que ainda não tinha subido. Testes em
   `SoftSpendTests/FaltaDeEspacoBancoTests.swift`.
-- Nesse modo, a gravação é recusada em todas as entradas: o atalho do
-  Apple Pay (`RegistrarGastoIntent.respostaSemEspaco`), o "Lançar" da fila
+- **Exceção à quarentena — erro passageiro** (spec §3.1): com o `.sqlite`
+  existindo, `NSCocoaErrorDomain` 257/513 (sem permissão; o arquivo
+  protegido antes do primeiro desbloqueio), `NSSQLiteErrorDomain` 5/6/23
+  (banco ocupado) e `NSPOSIXErrorDomain` 1/13/35, também via
+  `NSUnderlyingErrorKey`, dão `.emMemoriaPassageiro`: nada é movido, o banco
+  abre só em memória (`motivoSoEmMemoria == .erroPassageiro`) e a faixa e
+  as recusas dizem "Não foi possível abrir seus dados agora. Feche e abra o
+  app de novo." (`BancoLocal.avisoErroPassageiro`). O contador
+  `aberturasPassageirasSeguidas` (`UserDefaults`) soma a cada uma e sai na
+  abertura boa; na 3ª seguida, quarentena. Sem o arquivo, quarentena como
+  sempre. Fallback testável em `BancoLocal.abrirComFallback`; testes em
+  `SoftSpendTests/ErroPassageiroBancoTests.swift`.
+- Nos dois modos, a gravação é recusada em todas as entradas (com a frase
+  do motivo, `MotivoSoEmMemoria`): o atalho do
+  Apple Pay (`RegistrarGastoIntent.respostaSoEmMemoria`), o "Lançar" da fila
   de compras (`RegistroApplePay.lancar`, `ErroRegistro.semEspaco`) e as
   escritas manuais do `CiclosViewModel` (`createNewCiclo`, `editCiclo`,
   `createNewGasto`, `editGasto`, `anexarComprovante`; apagar gasto, viagem
   ou nota fica de fora — no pior caso o item reaparece, nada se perde).
   As manuais só recusam quando também não há internet — com
   internet o envio sobe o item e ele não se perde — e lançam
-  `ErroSemEspaco` antes de mexer no `modelContext`; a tela mostra o
-  `localizedDescription` sem fechar o formulário. O `semEspaco` entra pelo
-  `init` do ViewModel, como o `estaConectado`. Testes em
+  `ErroSemEspaco(motivo:)` antes de mexer no `modelContext`; a tela mostra o
+  `localizedDescription` sem fechar o formulário. O `soEmMemoria` (o
+  motivo, `nil` no normal) entra pelo `init` do ViewModel, como o
+  `estaConectado`. Testes em
   `SoftSpendTests/SemEspacoSemInternetTests.swift`.
 
 ### Isolamento de actor (Swift 6 / `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`)
@@ -117,6 +136,11 @@ nonisolated extension CicloSoftex: Syncavel {}
 
 `ComprovanteCrypto` também é `nonisolated` porque é acessado de propriedades
 `@Transient` do `GastosDia` (que é `nonisolated`).
+
+`ArquivoDeLista` fica `nonisolated` mesmo quando todas as chamadas de hoje
+nascem no MainActor: o estado já é protegido pela trava própria e a anotação
+evita o `deinit` isolado da classe genérica, que quebra o compilador do Xcode
+26.3 no build Release para iOS 17 (`EarlyPerfInliner`, bug do Swift).
 
 `NetworkManager` e `APIConfig` são `Sendable` com membros `nonisolated` para
 que as chamadas de rede feitas a partir do `SyncActor` (background) não façam
@@ -341,7 +365,8 @@ uma data de calendário pura em todo o app — `DiaCivil`
   `recebidaEm`, `DatePicker`): `DiaCivil(instante:fuso:)`. **Nenhuma função de
   domínio tem fuso padrão**: `ResumoViagem`, `cicloDoInicio`,
   `intervaloViagem`, `viagemDoInicio`, `gruposViagens`, `PainelHoje.situacao`,
-  `PainelHojeApp`, `RegistroApplePay.registrar`/`viagemEDia`,
+  `PainelHojeApp`, `RespostaQuantoPosso.texto`,
+  `RegistroApplePay.registrar`/`viagemEDia`,
   `AvisoDiaria.verificar`, `ComparacaoViagens.comparar`, `FormularioViagem`,
   `horaCurta`, `diaPorExtenso(Date)`, `dataCurta(Date)` pedem o
   `calendario`/`fuso`. As telas passam `DiaDoCalendario.calendarioDoAparelho()`
@@ -359,6 +384,18 @@ uma data de calendário pura em todo o app — `DiaCivil`
   pela leitura da lista) ou que tem `deletadoEm` lança `ViagemApagada` antes
   de gravar; o `NewCicloView` mostra "Esta viagem foi apagada. A edição não
   foi salva." e o formulário não fecha. Testes em `CiclosViewModelTests`.
+- A edição acha a viagem pelo id local: `editCiclo(id: UUID, …)`
+  (`editCiclo(cicloId: Int, …)` só acha o `UUID` pelo `backendId` e
+  delega). Viagem que ainda não subiu (criada sem internet ou parada em
+  "Assinatura necessária") edita como as outras: fica `.pending` e o
+  `syncCiclos` a sobe num `POST` só, já com os campos novos; dia tirado que
+  nunca subiu sai sem pedido (T7). O `NewCicloView` só segura a edição sem
+  os dias locais. Se a resposta do `POST` (deduplicada pelo `client_id`,
+  resposta anterior perdida) não bate com o enviado em título, total,
+  diária, período ou moeda (`SyncActor.respostaDiferenteDoEnviado`), o
+  `backendId` é gravado e a viagem fica `.pending` (`mudouDuranteEnvio`):
+  a passada seguinte manda o `PUT`. Testes em
+  `SoftSpendTests/EditarViagemNaoEnviadaTests.swift`.
 - Datas da fatura (`CompraLida.data`, `fechamento`, `vencimento`) continuam
   `Date` (início do dia no fuso do aparelho, por causa do `DatePicker`), mas o
   texto `"yyyy-MM-dd"` passa pelo `DiaCivil` (`DiaFatura.data(de:fuso:)`/
@@ -392,6 +429,21 @@ no começo de `sync`): todas as etapas param de chamar a API e as passadas
 restantes não rodam, mesmo com `forcar: true`. Testes em
 `SoftSpendTests/BackoffComSorteioTests.swift` e
 `SoftSpendTests/LimitePorMinutoTests.swift`.
+
+**Gasto parado por erro de conteúdo (P4, `docs/tratamento-erros-rede.md` §5, igual ao
+Android)**: só o gasto (POST, PUT e nota). `400`/`409`/`413`/`422`
+(`PoliticaDeReenvio.ehErroDeConteudo`) na falha que leva `tentativas` a 3 →
+`desfechoDaFalhaDoGasto` devolve `.parouDeEnviar`: `.failed`, sem prazo,
+`syncError = erroParouDeEnviar` ("Não foi possível enviar este gasto"; é o marcador, sem
+V5). Falhas 1 e 2 são backoff comum; recusa de conteúdo com o gasto mexido no meio é
+`.mudouDuranteEnvio`. Viagem e dia nunca param. `deveTentar` devolve `false` para o
+parado (`Syncavel.parouDeEnviar`) **mesmo com `forcar`**, então ele fica fora de todas as
+etapas e das exclusões. Saídas zeram com `PoliticaDeReenvio.recomecar`:
+`CiclosViewModel.tentarDeNovoGasto` (pede o envio), `editGasto`, `anexarComprovante`,
+`removerComprovante` e `deleteGasto`. Tela: `EstadoEnvio.parouDeEnviar` e
+`BotoesGastoParado` ("Tentar de novo"/"Apagar", empilhados com letra de acessibilidade)
+no `DetalheGastoView`; "Apagar" abre a confirmação de sempre. Testes em
+`SoftSpendTests/GastoParadoSyncTests.swift` e `GastoParadoTelaTests.swift`.
 
 **Token trancado (iPhone bloqueado no meio do envio)**: os tokens ficam no
 Keychain com `WhenUnlockedThisDeviceOnly`. Além do `lerAccessToken`/
@@ -623,12 +675,18 @@ gasto ou mexer na nota dele avisa sem gravar nada: `editGasto` lança
 `GastoApagado` ("Este gasto foi apagado. A edição não foi salva.") quando o id
 não aparece nos dias da viagem aberta ou o gasto já tem `deletadoEm`;
 `anexarComprovante` e `removerComprovante` lançam o mesmo erro quando o gasto
-não está no aparelho ou já tem `deletadoEm`. `editGasto` também lança quando
-o dia de destino tem `deletadoEm`. `LancamentoGasto.salvar` relança esse erro
-sem embrulhar em `FalhaComprovante`, e `ConfirmarGastoView` mostra a frase no
-formulário sem fechar a tela. Testes em
-`SoftSpendTests/ApagarGastoDuasVezesTests.swift`, `CiclosViewModelTests.swift`
-e `LancamentoGastoTests.swift`.
+não está no aparelho ou já tem `deletadoEm`. Dia ou viagem de destino fora da
+viagem é outro erro: `createNewGasto` lança `DiaApagado` ("Este dia não faz
+mais parte da viagem. O gasto não foi salvo.") antes de inserir o gasto ou
+cifrar a nota quando o dia não está mais nos dias do ciclo atual, quando o dia
+tem `deletadoEm` ou quando a viagem tem `deletadoEm`; `editGasto` lança o mesmo
+erro quando o dia de destino não está mais nos dias do ciclo atual ou tem
+`deletadoEm`, ou quando a viagem tem `deletadoEm`.
+`LancamentoGasto.salvar` relança esses erros sem embrulhar em
+`FalhaComprovante`, e `ConfirmarGastoView` mostra a frase no formulário sem
+fechar a tela. Testes em
+`SoftSpendTests/ApagarGastoDuasVezesTests.swift`, `CiclosViewModelTests.swift`,
+`LancamentoGastoTests.swift` e `DiaApagadoTests.swift`.
 
 **Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
@@ -653,7 +711,10 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 `Decimal`, texto "€ 12,50 a 6,21", última cotação por moeda no
 `UserDefaults`); os textos de tela ficam em `Services/MoedaNaTela.swift`
 (`lerCotacao` com até 6 casas, `textoCotacao`, `textoApoioCotacao`,
-`textoConversao`).
+`textoConversao`). A cotação lembrada é da pessoa logada, não do aparelho:
+toda saída de sessão chama `apagarCotacoes` →
+`GastoEmMoeda.apagarUltimasCotacoes`, que remove todas as chaves
+`gastoEmMoeda.ultimaCotacao.` e nada mais.
 
 - Viagem: "Moeda da viagem" no `NewCicloView` (padrão Real,
   `FormularioViagem.moeda`), enviada no `createNewCiclo`/`editCiclo`. Só
@@ -748,14 +809,18 @@ acerto mora em `Services/DivisaoDoGasto.swift` (`Participante`,
 - Diária com grupo (regra 7): o `ResumoViagem` soma em `DiaResumo.gasto` e
   `gastoHoje` só a parte de `"eu"` quando a viagem tem participantes —
   barras, estouro, `livreHoje` e previsão seguem essa conta; `AvisoDiaria`
-  e `PainelHoje` saem do mesmo resumo. A parte usa a validação do
-  `AcertoDaViagem` (sem divisão = gasto inteiro do dono; quem pagou não
-  importa). Divisão ilegível ou a refazer conta o valor inteiro, leitura
-  conservadora enquanto a pendência não é resolvida. O `gastoTotal` (total
-  pago da viagem e relatório) continua integral. Para o caminho imutável do
-  início bater com o `@Model`, `GastoObservado` carrega `divisao` e
-  `ViagemObservada` carrega `participantes`. Testes em
-  `SoftSpendTests/ResumoViagemTests.swift` e `PainelHojeTests.swift`.
+  e `PainelHoje` saem do mesmo resumo. A conta do caminho `@Model` mora na
+  `gastoNaDiariaPorDia` (`Tema/ResumoViagem.swift`), que o total das seções
+  de "Todos os gastos" usa também — estouro, "+N" e rótulo acessível batem
+  com o Início, enquanto cada linha de gasto segue com o valor inteiro. A
+  parte usa a validação do `AcertoDaViagem` (sem divisão = gasto inteiro do
+  dono; quem pagou não importa). Divisão ilegível ou a refazer conta o valor
+  inteiro, leitura conservadora enquanto a pendência não é resolvida. O
+  `gastoTotal` (total pago da viagem e relatório) continua integral. Para o
+  caminho imutável do início bater com o `@Model`, `GastoObservado` carrega
+  `divisao` e `ViagemObservada` carrega `participantes`. Testes em
+  `SoftSpendTests/ResumoViagemTests.swift`, `PainelHojeTests.swift` e
+  `TodosGastosGrupoTests.swift`.
 - Testes em `SoftSpendTests/DivisaoSyncTests.swift` e
   `MigracaoV4Tests.swift`; o `FakeSyncAPI` guarda os dois campos (`PUT` da
   viagem sem a chave mantém o grupo; `PUT` do gasto com `null` apaga e sem
@@ -805,17 +870,225 @@ e nada de `participantes` no envio.
   `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
   `editCiclo`).
 
+**Quem pagou (envio e leitura, V5; sem tela ainda)**: a marca de pagamento
+do gasto, chave `pago_por` do servidor (desde 21/12; contrato em
+`docs/quem-pagou.md` do servidor). Não confundir com o `pago_por` de dentro
+da `divisao`.
+
+- `QuemPagou` (`Models/Enums/QuemPagouEnum.swift`): `proprio`, `empresa`,
+  `adiantamento`, com o texto cru (`PROPRIO`, `EMPRESA`, `ADIANTAMENTO`) e
+  os rótulos do relatório ("Do próprio bolso", "Cartão da empresa",
+  "Adiantamento"). Sem marca = "Não informado". `QuemPagou(texto:)` devolve
+  `nil` para valor desconhecido.
+- Banco: `GastosDia.pagoPor` (texto, sempre um valor conhecido ou `nil`;
+  leia pelo `@Transient quemPagou`) e `pagoPorMexido` (a pessoa mexeu e o
+  envio ainda não levou a marca).
+- Escrita: `createNewGasto(quemPagou:)`/`editGasto(quemPagou:)` recebem
+  `MudancaNoQuemPagou`: `.manter` (padrão) não mexe em nada; `.definir(_:)`
+  grava a marca (`nil` = "não informado") e liga `pagoPorMexido`, mesmo que
+  a marca seja a mesma.
+- Fio: o `POST` manda `pago_por` só com marca. O `PUT` só manda a chave com
+  `pagoPorMexido` (`GastoUpdateRequest.enviarPagoPor`), com `null` quando a
+  marca foi limpa; sem a chave o servidor mantém a dele (a posta em outro
+  aparelho). Depois do `POST`/`PUT` aceito, `pagoPorMexido` volta a `false`
+  se a `FotoGasto` (que inclui `pagoPor` e `pagoPorMexido`) ainda bate;
+  marcar durante o envio deixa `.pending` e o próximo `PUT` leva a marca.
+- Leitura: `GastosDiaResponse.pago_por` em três estados
+  (`CampoDaResposta<String>`, `campoDeTexto`): sem a chave (ou com tipo
+  errado) mantém a marca do aparelho (`pagoPorAusenteNaResposta`,
+  `receberPagoPorDoServidor`), `null` tira, valor conhecido troca e valor
+  desconhecido vira "não informado" — e não volta ao servidor, porque o
+  `PUT` só manda a chave quando a pessoa mexe. Só entra sem alteração
+  local, como o resto.
+- "A reembolsar": `Services/ReembolsoDaViagem.swift` (`nonisolated`, só
+  conta, `Decimal`) soma o `valor` em reais (nunca o `valorOriginal`) dos
+  gastos `PROPRIO` vivos de dias vivos. Calculado no aparelho, vale offline
+  e com gasto não enviado; o `a_reembolsar` do servidor não é guardado. Sem
+  log de título, valor ou marca.
+- Testes em `SoftSpendTests/QuemPagouSyncTests.swift` (o `FakeSyncAPI`
+  guarda o `pago_por`: `definirPagoPorNoServidor` põe a marca "de outro
+  aparelho", `responderSemPagoPor` responde sem a chave),
+  `ReembolsoDaViagemTests.swift` e `MigracaoV5Tests.swift`.
+
+**Viagem compartilhada (dados, rede e sync; telas em outra tarefa)**.
+Contrato do servidor: `docs/viagem-compartilhada.md` do
+`SoftSpend.App.Backend` (depois da troca de `participantes` por `membros`
+na resposta da viagem). Tipos em `Models/ViagemCompartilhada.swift`.
+
+- Banco (V6): `CicloSoftex.papel` (`"dono"`/`"convidado"`, lido pelo
+  `papelNaViagem`; texto desconhecido vira `dono`; `ehConvidado`),
+  `CicloSoftex.membrosJSON` (lista `{id, username, papel, entrou_em}`, só
+  leitura, lida pelo `membros` → `[MembroDaViagem]`) e
+  `GastosDia.lancadoPor` (id da conta que lançou). **`membrosJSON` nunca é
+  o `participantesJSON`** (o grupo "Dividir com amigos" do aparelho): um
+  nunca mexe no outro. A viagem compartilhada fica no aparelho com o
+  `userId` de quem está logado; o dono se distingue pelo `papel`.
+- Leitura: `CicloResponse.papel` (`nil` = servidor antigo → `dono`) e
+  `CicloResponse.membros` (`CampoDaResposta`; `null` e ausente querem dizer
+  "não carregado" e mantêm o que o aparelho tem); `GastosDiaResponse.
+  lancado_por` (ausente mantém, `null` tira). Papel, membros e quem lançou
+  são só do servidor: entram pelo `receberCompartilhamentoDoServidor`/
+  `receberLancadoPorDoServidor` mesmo com alteração local (o app nunca os
+  envia). Gasto lançado por outra conta entra como qualquer outro.
+- Lista: `fetchCicloResumo(…, compartilhadas: true)` (`ListasAPI`;
+  `NetworkManager.urlResumoCiclos` monta a URL). O cursor `antes_de` e o
+  `removerCiclosSumidos` não mudam: viagem de que a conta saiu (ou foi
+  removida) some na leitura completa seguinte, se não tiver alteração
+  local.
+- Rede (`ViagemCompartilhadaAPI`, `NetworkManager`): `gerarConvite`
+  (`POST /ciclos/{id}/convites` → `ConviteResponse`), `cancelarConvites`,
+  `aceitarConvite(codigo:)` (devolve a viagem), `fetchMembros`
+  (`GET /ciclos/{id}/participantes`) e `removerMembro`. O `SyncAPI` ganhou
+  `fetchCicloById` (releitura da viagem).
+- `PoliticaDeReenvio`: todo `403` da API (com `request_id`, como o 404 do
+  T4) que não é `subscription_required` é `ClasseDoErro.semPermissao` ("Só quem criou a viagem pode fazer isso") e
+  vira `Desfecho.desfeito` (`.synced`, sem `syncError`, sem prazo,
+  `tentativas` como estava): não conta tentativa nem vira falha. Exceção:
+  o `POST` de viagem nova segue como falha comum (não há convidado aí).
+- `SyncActor`, convidado: o `PUT`/`DELETE` da viagem, o `POST` de dia e o
+  `DELETE` de dia **nunca saem**. Edição da viagem: `desfazerEdicaoDaViagem`
+  relê pelo `fetchCicloById` e volta os campos; dia novo sai do aparelho
+  (`desfazerDiasDeConvidado`); dia ou viagem apagados voltam
+  (`desfazerExclusao`, os gastos que saíram com o dia voltam ao total). O
+  mesmo vale para o 403 vindo do servidor em qualquer dessas chamadas e
+  no gasto (gasto novo sai; editado fica `.desfeito` até a próxima
+  leitura). Fica o aviso "Só quem criou a viagem pode fazer isso." (uma vez
+  por viagem e `sync`).
+- 404 de gasto ou nota numa viagem de convidado: o `fetchCicloById`
+  confirma (`saidaDaViagem`, uma pergunta por viagem e `sync`; sem
+  resposta — rede, limite, troca de conta — o item espera 60 s, sem
+  descarte e sem contar tentativa).
+  404 da API = a conta saiu ou foi removida → a viagem inteira sai do
+  aparelho (`descartarViagemDeQuemSaiu`) e fica "Você não participa mais
+  desta viagem." com a contagem dos gastos que não tinham subido
+  (`AvisoDaViagem.naoParticipaMais`); os outros itens dela na mesma etapa
+  não são tocados (`viagensDescartadasNesteSync`). Viagem lida (só o dia foi
+  apagado pelo dono) ou viagem do dono: a regra do T4 de sempre.
+- Avisos para a tela: `CaixaDeAvisosDaViagem` (`AvisosDaViagem.shared`,
+  `UserDefaults` por conta; `tirar(userId:)` mostra uma vez), injetável no
+  `SyncActor` (`avisos:`) e no `CiclosViewModel` (`avisosDaViagem`). A
+  exclusão de conta os apaga (`ApagarDadosLocais`).
+- `CiclosViewModel`: `editCiclo`/`deleteCiclo` de convidado lançam
+  `SoODonoPodeFazerIsso` antes de mexer no banco. `releerViagemAberta()`
+  relê os dias da viagem aberta (o `MainView` chama ao voltar ao primeiro
+  plano; a abertura já relê) — não há push. 404 da API nessa leitura numa
+  viagem de convidado tira a viagem com o mesmo aviso
+  (`sairDaViagemCompartilhada`).
+- Testes: `SoftSpendTests/ViagemCompartilhadaSyncTests.swift` (extensão do
+  `SyncActorTests`; `FakeSyncAPI.semearViagem`, `removerViagem`,
+  `contaLogada`, 403 do convidado no servidor falso),
+  `ViagemCompartilhadaListaTests.swift` (extensão do
+  `CiclosViewModelTests`; `FakeListasAPI.compartilhadasChamados`) e
+  `MigracaoV6Tests.swift`.
+
+**Convidar e entrar com código (telas)**. Estado e frases em
+`ViewModels/ConviteDaViagem.swift`; telas em `Scenes/ConviteView.swift`,
+abertas por rota (`.convidar(UUID)`, `.entrarComCodigo`), não por folha — a
+folha de planos do `MainView` precisa abrir por cima.
+
+- "Convidar" (ícone na barra da `DetalheViagemView`) só com
+  `ConviteDaViagem.podeConvidar` (papel `dono`, viagem não apagada). O
+  convidado também não vê "Editar viagem"/"Excluir viagem" (nem o "Editar
+  viagem" do Início).
+- `ConvidarViewModel`: `abrir` só lê a viagem (a tela passa a busca local,
+  `CiclosLocais.comIdOuErro`) e guarda o `backendId`; nunca chama o
+  `POST /ciclos/{id}/convites` ao abrir — abrir de novo não pode cancelar
+  sem aviso um código já enviado. Sem código, a tela mostra "Gerar um novo
+  código cancela o anterior." acima do "Gerar código"; só esse botão (ou o
+  "Gerar novo código" com código na tela) chama o `POST`. Convidado, viagem
+  sem `backendId` e falha de leitura não chamam o servidor. "Gerar outro
+  código" pede confirmação com a mesma frase; "Cancelar convite" é o
+  `DELETE` (sem assinatura) e só aparece com código. O código só fica no
+  `@Published` da tela: nunca é gravado nem vai para log.
+- `EntrarComCodigoViewModel`: `editar` normaliza (`ConviteDaViagem.normalizar`:
+  maiúsculas, sem espaço, até 8); `entrar(receber:)` chama o
+  `POST /convites/aceitar` e passa a viagem a
+  `CiclosViewModel.receberViagemDoConvite` (upsert de sempre, entra na
+  lista, relê os dias antes de devolver). Quem já participa ou é dono
+  recebe a viagem e ela abre sem erro. A viagem toma o lugar da tela do
+  código na pilha (`MainView.abrir`).
+- Erros (`ConviteDaViagem.classificar`, frases iguais às do Android): 400
+  `invalid_invite_code` (e 422) → "Código inválido, vencido ou já usado.";
+  409 `trip_full` → "Esta viagem já tem 5 convidados."; 403
+  `subscription_required` → `tratarErroDeAcesso` (planos, sem frase); 429
+  → a frase de `RedefinirSenhaViewModel.Texto.muitasTentativas`; sem
+  internet (antes de chamar, ou `ErroDeConexao`) → "Sem conexão. Tente de
+  novo quando voltar." Nada entra na fila de envio.
+- Testes em `SoftSpendTests/ConviteDaViagemTests.swift`, com
+  `SoftSpendTests/FakeConviteAPI.swift`.
+
+**Participantes, sair e "lançado por" (telas)**. Regras e frases puras em
+`Services/MembrosNaTela.swift`; rede em
+`ViewModels/ParticipantesDaViagemViewModel.swift`. A lista sai dos `membros`
+que já vêm na viagem; só o "Remover" relê a viagem depois do `DELETE`.
+Viagem "compartilhada" = `membros` com pelo menos um convidado
+(`MembrosNaTela.compartilhada`); a viagem só do dono (ou com `membros` não
+carregado) não ganha nenhuma linha nem item de menu.
+
+- "Quem está na viagem" (`Scenes/QuemEstaNaViagemView.swift`, rota
+  `.quemEstaNaViagem(UUID)`, item do menu "Ações da viagem" só com
+  `AcoesDaViagem.quemEsta`): `MembrosNaTela.linhas` põe o dono primeiro e
+  os convidados por `entrou_em` (sem data por último; empate na ordem do
+  servidor), com "Dono"/"Convidado" e o nome de usuário — o
+  `MembroDaViagem` não tem e-mail. Para o dono, cada convidado tem
+  "Remover", com a confirmação "Remover NOME da viagem?" + "Os gastos que
+  a pessoa lançou ficam nela.". Quando o dono remove o último convidado com
+  a tela aberta, `MembrosNaTela.lista` mantém o dono na lista e mostra "Só
+  você está nesta viagem."; o cartão da lista de viagens volta a não mostrar
+  "Compartilhada · N pessoas".
+- Menu da viagem (`AcoesDaViagem`): o dono vê "Editar viagem"/"Excluir
+  viagem" e nunca "Sair"; o convidado vê "Sair da viagem" no lugar (criar e
+  apagar dia só existem pela edição das datas, então somem junto).
+  Confirmação: "Você deixa de ver esta viagem. Os gastos que você lançou
+  ficam nela.".
+- "Remover" e "Sair" são o `DELETE /ciclos/{id}/participantes/{user_id}`
+  (`ViagemCompartilhadaAPI.removerMembro`; sair = o próprio id). Sem fila:
+  sem internet ficam desligados com "Precisa de conexão."
+  (`AcoesDaViagem.ligada`/`motivoDesligada`, lido do `NetworkMonitor`) e o
+  ViewModel recusa sem chamar nada. Sem `backendId` ou sem o id da conta
+  logada (sessão sendo encerrada ou usuário ainda não lido), sair mostra
+  "Não foi possível concluir agora. Tente de novo." sem chamar a rede e sem
+  tirar a viagem do aparelho. 404 da API vale como feito (a pessoa já
+  não estava). Remover tira a conta do `membrosJSON` guardado
+  (`CicloSoftex.tirarMembro`, sem mexer no `syncStatus`) e depois relê a
+  viagem pelo `GET /ciclos/{id}` (`ViagemCompartilhadaAPI.fetchCicloById`,
+  aplicada por `CiclosViewModel.receberViagemRelida`): falha dessa
+  releitura não vira erro na tela — só a falha do próprio `DELETE` mostra
+  erro. Sair tira a viagem do aparelho (`CiclosViewModel.saiuDaViagem`:
+  lista, viagem aberta, widget e lembretes pelo `salvarLocal`), sem o aviso
+  "Você não participa mais".
+- Sair com alteração da viagem ainda não enviada: o envio é tentado antes
+  (`alteracoesAntesDeSair`, sync forçado com teto `tetoSyncAntesDeSair`, 20
+  s; injetável em `sincronizarAntesDeSair`); se ainda sobrar, o
+  `sair` devolve `.pendencias(n)` sem chamar o servidor e a tela pergunta
+  "Sair assim mesmo?" (`mensagemPendenciasAoSair`).
+- "Lançado por" (`MembrosNaTela.textoLancadoPor`, só no
+  `DetalheGastoView`): "Lançado por você" quando `lancadoPor` é a conta
+  logada (`CiclosViewModel.idDoUsuarioLogado`), "Lançado por NOME" pelo
+  `membros`; nada sem `lancadoPor`, com conta que saiu (não está mais em
+  `membros`) ou em viagem não compartilhada. A linha do gasto na lista não
+  muda.
+- Cartão da lista de viagens: "Compartilhada · N pessoas" (dono +
+  convidados), pelo `ViagemObservada.pessoas`.
+- "A reembolsar" e "quem pagou" não mudam: somam todos os gastos da viagem
+  que o aparelho tem, de quem quer que tenha lançado.
+- Testes em `SoftSpendTests/ParticipantesDaViagemTests.swift`.
+
 ### Comparar viagens e sugestão de diária
 
-`Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas
-e com gasto vivo (máx. 10, da que terminou por último; desempate pelo
-`cicloId`). `sugestaoDiaria` é a mediana da média por dia das até 5 mais
-recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens. Antes da
-conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a viagem
-encerrada cuja soma dos gastos vivos no aparelho não bate com o `gasto_total`
-gravado — a leitura está incompleta e distorceria a média. A soma é a
-mesma do `ResumoViagem` (gastos não apagados de dias não apagados); gasto
-local ainda não enviado já entrou no `gasto_total`, então não vira
+`Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas,
+próprias (a viagem de convidado mistura gastos de outras contas) e com gasto
+vivo (máx. 10, da que terminou por último; desempate pelo
+`cicloId`). Total, média e categorias seguem a regra 7: em viagem com grupo
+entra só a parte de "eu" (`parteDoDonoPorGasto`, a mesma conta do
+`DiaResumo.gasto`; sem grupo, sem divisão, divisão ilegível ou a refazer
+conta o valor inteiro). `sugestaoDiaria` é a mediana da média por dia das até
+5 mais recentes, para cima no múltiplo de R$ 5, e só existe com 2+ viagens.
+Antes da conta, `ComparacaoViagens.viagemIncompletaParaComparacao` tira a
+viagem encerrada cuja soma integral dos gastos vivos no aparelho não bate com
+o `gasto_total` gravado — a leitura está incompleta e distorceria a média.
+A soma é a mesma do `ResumoViagem` (gastos não apagados de dias não apagados);
+gasto local ainda não enviado já entrou no `gasto_total`, então não vira
 divergência. A tela "Comparar viagens" usa esta mesma função.
 
 - Rota `.compararViagens` em `SubViews/Rota.swift`, montada no
@@ -829,9 +1102,12 @@ divergência. A tela "Comparar viagens" usa esta mesma função.
   barra tocada é a função pura `ModeloComparacaoViagens.indiceDaBarra`; a
   largura por barra e a altura usam `@ScaledMetric`. As porcentagens dividem
   pela soma das partes positivas, não pelo total líquido, para um estorno não
-  inflar a pilha. A frase única do VoiceOver (`descricaoAcessivel`) tem total
-  e média; o gráfico fica escondido da acessibilidade para não ler segmento
-  por segmento.
+  inflar a pilha. Na tabela, o título quebra em até 2 linhas e a média quebra
+  linha sem encolher; nos tamanhos de acessibilidade
+  (`ModeloComparacaoViagens.empilharLinha`), o total vai para baixo do título
+  e a média para baixo dos dias, tudo à esquerda. A frase única do VoiceOver
+  (`descricaoAcessivel`) tem total e média; o gráfico fica escondido da
+  acessibilidade para não ler segmento por segmento.
 - A leitura é só local e acontece no `.task` da tela com
   `CiclosLocais.vivosOuErro` — nunca no `body` e nunca `allCiclos` (que é
   paginado). Erro do banco vira a mensagem "Não foi possível ler suas
@@ -912,7 +1188,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   desligado devolve `.ignoradoCartaoDesligado` antes de gravar ou ir para a
   fila), parse do valor (`ValorDaCompra`), categoria por
   `InterpretadorComprovante.inferirCategoria`, dia de hoje da viagem aberta
-  (em sobreposição, a que começou primeiro), duplicata em janela
+  (em sobreposição, primeiro a que não é de convidado; no mesmo papel, a que
+  começou antes), duplicata em janela
   deslizante de 60 s (mesmo valor + estabelecimento normalizado, em gasto
   vivo **ou** item da fila). Sem viagem/dia de hoje, vai para a fila.
   No `.gravado`, depois do `save`, chama `avisar` — o padrão é
@@ -923,6 +1200,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   pessoa); se ela ainda não foi perguntada, a chave não é gravada e o próximo
   lançamento com tela pode perguntar e avisar. `chavesEmAgendamento` evita
   duplicar o aviso entre o lançamento e a resposta assíncrona da permissão.
+  A central de notificações entra pela porta injetável `CentralDeAvisos`
+  (`Services/CentralDeAvisos.swift`; a real é `CentralDeAvisosDoSistema`),
+  como a `CentralDeLembretes` do lembrete; os caminhos ponta a ponta estão em
+  `SoftSpendTests/AvisoDiariaAgendaTests.swift`.
   Fila, duplicata, cartão desligado e recusas não avisam.
 - `Services/UsuarioSalvo.swift` — `userId` lido do `user_data` do
   `UserDefaults` **sem Keychain**: a ação pode rodar com o iPhone trancado e o
@@ -930,28 +1211,34 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   `.semUsuario`. Se o app acordou travado, o `AuthService` nasce sem token; o
   `SoftexVamoApp` repete `checkAuthentication()` quando a cena fica `.active`
   com `isAuthenticated == false` (só lê, nunca apaga).
+- `Services/ArquivoDeLista.swift` — regras compartilhadas dos JSON pequenos
+  fora do SwiftData (fila e cartões do Apple Pay): arquivo ausente lê vazio;
+  corrompido vai para `.corrompido-<data>-<uuid>` (`QuarentenaArquivo`, nome
+  único mesmo no mesmo segundo; a poda deixa só as 5 cópias mais novas) em vez
+  de ser sobrescrito — e se o move falhar, lança para não gravar por cima;
+  arquivo que existe mas não lê (permissão, I/O) também lança, porque ler como
+  vazio deixaria a próxima gravação apagar os itens de todos. Gravação é
+  atômica e ler+regravar é serializado por `comTrava` (`NSLock`). Os logs não
+  levam valor, nome de loja ou de cartão.
 - `Services/ComprasAguardandoViagem.swift` — fila "sem viagem" em JSON
-  (`Application Support/compras-apple-pay.json`, escrita atômica, teto de 50
-  por usuário, fora do SwiftData de propósito: nenhum `@Model` novo, sem V2).
-  Ler+regravar é serializado por `NSLock`; arquivo corrompido vai para
-  `.corrompido-<data>-<uuid>` (`QuarentenaArquivo`, nome único mesmo no
-  mesmo segundo; a poda deixa só as 5 cópias mais novas) em vez de ser
-  sobrescrito — e se o move falhar, lança para não gravar por cima. Arquivo
-  que existe mas não lê (permissão, I/O) também lança: ler como vazio
-  deixaria a próxima gravação apagar os itens de todos. `adicionar`
-  **lança** quando a leitura ou a gravação falha (o `registrar` propaga e
-  a ação responde "lance no app"), enquanto `remover` só loga e deixa o
-  item.
+  (`Application Support/compras-apple-pay.json`, teto de 50 por usuário, fora
+  do SwiftData de propósito: nenhum `@Model` novo, sem V2), usando
+  `ArquivoDeLista`. `adicionar` **lança** quando a leitura ou a gravação falha
+  (o `registrar` propaga e a ação responde "lance no app"), enquanto `remover`
+  só loga e deixa o item.
 - `Services/CartoesApplePay.swift` — cartões que já chegaram pela ação, em
-  JSON (`Application Support/cartoes-apple-pay.json`, por usuário, mesmas
-  regras de arquivo da fila: fora do SwiftData, escrita atômica, `NSLock`,
-  corrompido para quarentena). O nome é o `cartao` do intent aparado; sem
+  JSON (`Application Support/cartoes-apple-pay.json`, por usuário), usando o
+  mesmo `ArquivoDeLista`. O nome é o `cartao` do intent aparado; sem
   nome vira `"Cartão sem nome"` (`nomePadrao`). `registrarChegada` cria o
   cartão **ligado**, atualiza `vistoEm` e devolve `ligado`; **lança** em
   falha de leitura/gravação (sem a lista não dá para saber se está ligado).
-  `definirLigado` só loga em falha. No Perfil, a seção "Cartões do Apple
-  Pay" lista os cartões com uma chave cada (`recarregarCartoes` no
-  `onAppear`); desligar não apaga gastos já lançados.
+  `definirLigado` devolve `true` só quando grava; falha de leitura ou de
+  gravação, ou cartão fora da lista, devolve `false` e só loga. No Perfil, a
+  seção "Cartões do Apple Pay" lista os cartões com uma chave cada
+  (`recarregarCartoes` no `onAppear`); com `false`, o rodapé vira "Não foi
+  possível salvar a escolha deste cartão. Tente de novo." em `Tema.estouro`,
+  falado pelo VoiceOver, e a frase some no próximo toque que salvar e ao
+  reabrir o Perfil. Desligar não apaga gastos já lançados.
 - Aviso da fila no `InicioView` (`AlertaPendencia` com `textoComprasApplePay`,
   lido por `recarregarFila` no `task(id: hoje)`) e folha
   `Scenes/ComprasSemViagemView.swift`: cada item mostra estabelecimento,
@@ -965,8 +1252,10 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   "Lançar em …" nem "Crie a viagem desta data para lançar". Sem viagem para
   a data (leitura boa), só "Descartar" e o texto "Crie a viagem desta data
   para lançar". `lancar` só grava se o `id` ainda estiver na fila (toque
-  duplo vira no-op), tira o item da fila **antes** do `save` e grava
-  `criadoEm = recebidaEm`; se a remoção não regrava o arquivo,
+  duplo vira no-op). Dia ou viagem de destino com `deletadoEm` lança
+  `DiaApagado` antes de tirar o item da fila — a compra continua lá e a folha
+  mostra a frase. No caminho gravável, tira o item da fila **antes** do
+  `save` e grava `criadoEm = recebidaEm`; se a remoção não regrava o arquivo,
   `ErroRegistro.filaIlegivel` sai antes de gravar, e a folha mostra "Não foi
   possível ler esta compra agora. Tente de novo." — sem recarregar a lista,
   para a compra não sumir como se tivesse sido lançada. Se o `save` falha, a
@@ -1008,10 +1297,16 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   vazia ou ter só a primeira página. Se a leitura falha, o resumo gravado
   fica como estava: nada é gravado nem apagado, o widget não recarrega e o
   log leva só o tipo do erro; uma leitura boa e vazia continua apagando.
-  A mesma regra vale para a leitura única do painel e dos lembretes no
+  Com o banco só em memória (`BancoLocal.semEspacoNoDisco`, parâmetro
+  `soEmMemoria` das duas `atualizar`) e o bloqueio desligado, nada é lido,
+  gravado nem apagado e o retorno é `false` — a lista vazia desse banco não
+  significa "sem viagem", então o último resumo bom fica no widget. Com
+  "Bloquear o app" ligado o resumo sai como sempre. A mesma regra de falha
+  de leitura vale para a leitura única do painel e dos lembretes no
   `CiclosViewModel.atualizarDepoisDeGravar` e no `RegistroApplePay.registrar`.
   `ApagarDadosLocais.apagar` limpa a chave na exclusão de conta e
-  `AuthService.logout` chama `PainelHojeApp.apagar` em toda saída de sessão.
+  `AuthService.logout` chama `PainelHojeApp.apagar` em toda saída de sessão
+  (esse `apagar` não muda).
 - O App Group ainda não existe no provisioning — sem ele,
   `UserDefaults(suiteName:)` cai no `.standard` (fallback já embutido).
   Testes em `SoftSpendTests/PainelHojeTests.swift`.
@@ -1019,14 +1314,18 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 ### Atalho da Siri "Quanto posso gastar hoje"
 
 - `Services/RespostaQuantoPosso.swift` (só Foundation, `nonisolated`) monta a
-  frase a partir do `PainelHoje` já gravado: só responde se `painel.userId`
-  for o usuário salvo; `.semViagem`, resumo ausente/ilegível ou conta
-  diferente caem na neutra "Não achei uma viagem em andamento. Abra o
-  SoftSpend." Usa `painel.vigente(em:calendario:)` — depois do último dia da
+  frase a partir do `ConteudoWidget` (`PainelHoje.conteudoDoWidget`, a única
+  leitura permitida com o bloqueio ligado): `.bloqueado` cai em
+  `RespostaQuantoPosso.bloqueado` ("Abra o SoftSpend para ver o saldo de
+  hoje."), sem cidade, dia nem valor; `.semViagem` cai na neutra "Não achei
+  uma viagem em andamento. Abra o SoftSpend." Com `.painel`, só responde se
+  `painel.userId` for o usuário salvo; resumo de conta diferente também cai
+  na neutra. Usa `painel.vigente(em:calendario:)` — depois do último dia da
   viagem atual, a `proxima` gravada — e dele tira cidade, diária e situação,
   com `nomeCidade` e `formatarBRL`.
 - `Intents/QuantoPossoGastarIntent.swift` só lê
-  `PainelHoje.ler(de: PainelHojeApp.userDefaults)` e `UsuarioSalvo.id()` e
+  `PainelHoje.conteudoDoWidget(de: PainelHojeApp.userDefaults)` e
+  `UsuarioSalvo.id()`, passa `DiaDoCalendario.calendarioDoAparelho()` e
   devolve `.result(dialog:)`; não abre o app, o banco, o cofre nem chama rede
   ou sync. `SoftSpendAtalhos` expõe esse segundo atalho ("Quanto posso gastar
   hoje", "Quanto sobra da diária", "Saldo de hoje", ícone `banknote`) e o de
@@ -1039,15 +1338,18 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - `Services/LembreteFimDoDia.swift`: só a conta (`planejar`), sem
   `UserNotifications`. Um lembrete às 20h por noite da viagem do início
   (`cicloDoInicio`, estado `.durante`), de hoje até 14 dias, só em dia sem
-  gasto vivo; `id` = `"lembrete-<cicloId>-yyyy-MM-dd"`. Testes em
+  gasto vivo; `id` = `"lembrete-<cicloId>-yyyy-MM-dd"`, sempre gregoriano.
+  O `quando` é o instante das 20h convertido para os componentes do próprio
+  `calendario` (com `era`, sem `timeZone`; no gregoriano sem `era`), para o
+  gatilho ler o ano certo no calendário budista ou japonês. Testes em
   `LembreteFimDoDiaTests.swift`.
 - `Services/CentralDeLembretes.swift`: protocolo `CentralDeLembretes`
-  (`idsPendentes`, `adicionar`, `remover(ids:)`, `permissao`,
-  `pedirPermissao`) e a real `CentralDeLembretesDoSistema`
+  (`idsPendentes`, `adicionar`, `remover(ids:)`, `removerEntregues`,
+  `permissao`, `pedirPermissao`) e a real `CentralDeLembretesDoSistema`
   (`UNCalendarNotificationTrigger` com `DateComponents` sem `timeZone`, sem
   `repeats`; mesmo `id` substitui — as 20h seguem o fuso do iPhone).
 - `Services/LembreteFimDoDiaApp.swift`: `replanejar(ciclos:userId:agora:)`
-  sai sem mexer com `BancoLocal.semEspacoNoDisco`; com a chave
+  sai sem mexer com `BancoLocal.soEmMemoria`; com a chave
   `lembreteFimDoDiaAtivo` desligada, `userId` vazio ou permissão que não é
   `.permitida`, só remove; senão tira os `lembrete-` fora do plano e agenda
   os planejados. Só mexe em ids com o prefixo `lembrete-` — os avisos de
@@ -1067,16 +1369,33 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   `BloqueioDoApp.aoMudarAtivo`.
 - Toda saída de sessão (`AuthService.encerrarSessao`: sair, login ilegível,
   sessão recusada e a exclusão de conta) chama `apagarLembretes`
-  (`removerTodos`, sem olhar chave nem espaço). `AuthService.deTeste()` o
-  deixa vazio.
+  (`removerTodos`, sem olhar chave nem espaço), `apagarAvisosDeDiaria`
+  (`AvisoDiaria.removerDaCentral(central:)`, com a central do sistema por
+  padrão: `removeAllDeliveredNotifications` tira todos os entregues do app;
+  entre os pendentes, só os ids de `AvisoDiaria.ehIdDeAviso`, prefixos
+  `80-`/`passou-`; as chaves `avisosDiariaEnviados` não mudam) e
+  `apagarRelatoriosExportados` (`relatorio_*` da pasta temporária; falha só
+  vai ao log, sem nome de arquivo) e `apagarCotacoes`
+  (`GastoEmMoeda.apagarUltimasCotacoes`). `AuthService.deTeste()` deixa as
+  quatro vazias.
 - Permissão (regra 7), só em dois momentos: ligar a chave "Lembrete de fim
   do dia" do Perfil (`pedirPermissaoAoLigar`) e salvar um gasto numa viagem
   `.durante` no `ConfirmarGastoView` (`pedirPermissaoDepoisDoGasto`, chave
   ligada); os dois só pedem com `.naoPerguntada` e replanejam depois.
+- O Perfil relê `CentralDeLembretesDoSistema.compartilhada.permissao()` no
+  `.task`, ao voltar para `.active` e depois de mexer em "Avisos de diária"
+  ou na chave do lembrete. `AvisoNotificacoesDesligadas.mostrar` só é verdade
+  com `.negada` e uma das duas ligada; então a tela mostra "As notificações
+  estão desligadas nos Ajustes do iPhone." e "Abrir Ajustes"
+  (`UIApplication.openNotificationSettingsURLString`, alvo de 44 pt).
+  `.naoPerguntada` não mostra, porque os fluxos da regra 7 ainda perguntam.
+  Testes em `SoftSpendTests/AvisoNotificacoesDesligadasTests.swift`.
 - O `CiclosViewModel` lê o usuário por `lerUsuario` (padrão
   `AuthService.shared.currentUser`), injetável nos testes.
 - Testes em `SoftSpendTests/LembreteFimDoDiaAgendaTests.swift`
-  (`CentralDeLembretesFalsa`, `TarefasDeLembrete`).
+  (`CentralDeLembretesFalsa`, `TarefasDeLembrete`) e em
+  `SoftSpendTests/AvisoDiariaLimpezaTests.swift` (limpeza dos avisos na
+  mesma central falsa).
 
 ### Bloqueio do app (Face ID, Touch ID ou código)
 
@@ -1097,6 +1416,8 @@ linha a linha).
 - A chave `bloqueioAtivo` mora no `UserDefaults` do App Group
   (`PainelHoje.chaveBloqueio`): ligada, o `PainelHojeApp.atualizar` apaga o
   resumo e o widget só pode ler `PainelHoje.conteudoDoWidget` (`.bloqueado`).
+  O atalho da Siri lê o mesmo conteúdo e responde
+  `RespostaQuantoPosso.bloqueado`.
   O atalho do Apple Pay grava mesmo assim, sem detalhes na resposta
   (`RegistrarGastoIntent.resposta`); avisos de diária sem valor nem cidade.
 - Todo `logout` desliga (`AuthService.desligarBloqueio`). iPhone sem código
@@ -1116,9 +1437,11 @@ aparelho: toda saída de sessão (`AuthService.encerrarSessao`) chama
 `apagarConsentimentosDeLeitura` → `Consentimento.apagar`, removendo só essas
 duas chaves; as demais preferências ficam. O `init` do `AuthService` recebe
 `defaultsDeConsentimento` (padrão `.standard`), para o teste usar uma suíte
-isolada. `AuthService.deTeste` e o serviço dos testes de exclusão deixam a
-costura vazia; o caminho real é coberto em
-`ConsentimentoTests.logoutApagaLeituraEAvisoSemTocarNoResto`.
+isolada; o mesmo defaults monta a costura `apagarCotacoes` da saída de
+sessão. `AuthService.deTeste` e o serviço dos testes de exclusão deixam as
+duas costuras vazias; o caminho real é coberto em
+`ConsentimentoTests.logoutApagaLeituraEAvisoSemTocarNoResto` e
+`ConsentimentoTests.logoutApagaCotacoesSemTocarNoResto`.
 
 ### Assinatura no app (I1, StoreKit 2)
 
@@ -1180,7 +1503,10 @@ viagem, sair e excluir a conta ficam livres.
   `.arquivo(URL)` = gerado. Com alteração na viagem
   (`temAlteracaoNaViagem` ou `backendId == nil`), um sync forçado com teto
   roda antes (`sincronizarAntesDeExportar` + `tetoSyncExportacao`, 20 s).
-  `ler()` da fatura bloqueada volta para `.escolhendo`.
+  A viagem entra por parâmetro (`exportarCiclo(ciclo:...)`), passada pela
+  tela, e todas as leituras são só dela — nunca do `atualCiclo`, que a
+  releitura depois de um envio pode trocar no meio da espera. `ler()` da
+  fatura bloqueada volta para `.escolhendo`.
 - `MainView` mostra a faixa (`assinatura.textoFaixa`: "Seu pagamento falhou…"
   em `grace`/`billing_retry`, "Teste grátis até DD/MM" em `trial`) sobre a
   barra de abas e apresenta `PlanosAssinaturaView` em folha ligada a

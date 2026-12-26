@@ -32,8 +32,8 @@ nonisolated enum ResultadoRegistro: Equatable {
 nonisolated enum ErroRegistro: Error, Equatable {
     /// `lancar` num dia sem viagem ligada (não há `gasto_total` a atualizar).
     case diaSemViagem
-    /// iPhone sem espaço (`BancoLocal.semEspacoNoDisco`): o banco abriu só em
-    /// memória — gravar agora perderia o gasto ao fechar o app, e a compra
+    /// Banco só em memória (`BancoLocal.soEmMemoria`: iPhone sem espaço ou
+    /// erro passageiro na abertura) — gravar agora perderia o gasto ao fechar o app, e a compra
     /// sairia da fila para sempre. A recusa vem antes de gravar e sem tirar
     /// da fila: liberado o espaço, a compra ainda está lá para lançar.
     case semEspaco
@@ -267,7 +267,8 @@ enum RegistroApplePay {
     /// é lançado. Assim a compra nunca fica lançada e ao mesmo tempo visível
     /// para um segundo toque criar o gasto de novo.
     ///
-    /// `semEspaco` espelha `BancoLocal.semEspacoNoDisco` e entra por parâmetro
+    /// `semEspaco` espelha `BancoLocal.soEmMemoria` (sem espaço ou erro
+    /// passageiro; o nome ficou do primeiro caso) e entra por parâmetro
     /// para o teste: `true` recusa com `ErroRegistro.semEspaco` **antes** de
     /// gravar e sem tirar da fila — com o banco só em memória, o gasto e a
     /// compra se perderiam ao fechar o app. `salvar` é a costura que deixa o
@@ -275,7 +276,7 @@ enum RegistroApplePay {
     static func lancar(_ compra: CompraAguardandoViagem, em dia: DiaSoftex,
                        contexto: ModelContext,
                        fila: ComprasAguardandoViagem = .shared,
-                       semEspaco: Bool = BancoLocal.semEspacoNoDisco,
+                       semEspaco: Bool = BancoLocal.soEmMemoria,
                        salvar: @MainActor (ModelContext) throws -> Void = { try $0.save() }) throws {
         guard !semEspaco else { throw ErroRegistro.semEspaco }
         guard dia.ciclo != nil else { throw ErroRegistro.diaSemViagem }
@@ -290,6 +291,7 @@ enum RegistroApplePay {
             logger.info("Lançar ignorado: a compra \(compra.id, privacy: .public) já saiu da fila")
             return
         }
+        guard dia.deletadoEm == nil, dia.ciclo?.deletadoEm == nil else { throw DiaApagado() }
         guard fila.remover(id: compra.id) else {
             throw ErroRegistro.filaIlegivel
         }
@@ -334,7 +336,8 @@ enum RegistroApplePay {
 
     /// Viagem do usuário cujo intervalo contém a data em que o instante `data`
     /// caiu no fuso do `calendario` (o de quem chama, sem padrão) — em
-    /// sobreposição, a que começou primeiro, mesma regra de `cicloDoInicio` —
+    /// sobreposição, a que vence para receber gasto (`venceParaReceberGasto`:
+    /// primeiro a que não é de convidado; no mesmo papel, a que começou antes) —
     /// e o `DiaSoftex` dessa data escolhido como no formulário (`diasValidos`:
     /// com uma duplicata antiga, o que já está no servidor; sem servidor nos
     /// dois, o que tem mais gastos). `nil` quando não há onde lançar: a
@@ -349,7 +352,7 @@ enum RegistroApplePay {
             else { return nil }
             return (ciclo, intervalo.ini)
         }
-        guard let ciclo = contendo.min(by: { comecouAntes($0.0, $0.1, que: $1.0, $1.1) })?.0 else { return nil }
+        guard let ciclo = contendo.min(by: { venceParaReceberGasto($0.0, $0.1, que: $1.0, $1.1) })?.0 else { return nil }
         guard let dia = diasValidos(ciclo).first(where: { $0.diaCivil == d }) else { return nil }
         return (ciclo, dia)
     }
@@ -415,9 +418,10 @@ enum RegistroApplePay {
         }
     }
 
-    /// Viagem aberta do usuário (intervalo contém hoje; em sobreposição, a que
-    /// começou primeiro — como `cicloDoInicio`, mas sem cair na
-    /// "próxima" ou na "última encerrada") e o `DiaSoftex` vivo de hoje nela.
+    /// Viagem aberta do usuário (intervalo contém hoje; em sobreposição,
+    /// primeiro a que não é de convidado e, no mesmo papel, a que começou
+    /// antes — sem cair na "próxima" ou na "última encerrada") e o
+    /// `DiaSoftex` vivo de hoje nela.
     private static func viagemEDiaDeHoje(userId: String, hoje: Date,
                                          calendario: Calendar,
                                          em contexto: ModelContext) -> (CicloSoftex, DiaSoftex)? {
@@ -447,6 +451,7 @@ enum RegistroApplePay {
                                     em contexto: ModelContext,
                                     salvar: @MainActor (ModelContext) throws -> Void = { try $0.save() }) throws {
         guard let ciclo = dia.ciclo else { throw ErroRegistro.diaSemViagem }
+        guard dia.deletadoEm == nil, ciclo.deletadoEm == nil else { throw DiaApagado() }
         let gasto = GastosDia(valor: valor, titulo: titulo, categoria: categoria, dia: dia)
         gasto.criadoEm = agora
         contexto.insert(gasto)

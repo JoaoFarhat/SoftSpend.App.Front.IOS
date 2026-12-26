@@ -10,9 +10,10 @@ nonisolated struct QuantoPossoGastarIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let texto = RespostaQuantoPosso.texto(
-            painel: PainelHoje.ler(de: PainelHojeApp.userDefaults),
+            conteudo: PainelHoje.conteudoDoWidget(de: PainelHojeApp.userDefaults),
             userIdAtual: UsuarioSalvo.id(),
-            agora: Date()
+            agora: Date(),
+            calendario: DiaDoCalendario.calendarioDoAparelho()
         )
         return .result(dialog: IntentDialog(stringLiteral: texto))
     }

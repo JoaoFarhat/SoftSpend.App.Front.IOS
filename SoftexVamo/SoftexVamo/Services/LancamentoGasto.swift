@@ -215,6 +215,7 @@ enum LeituraComprovante {
         guard let dadosOCR = NotaFiscal.comprimirParaOCR(imagem) else { return nil }
 
         let local = await lerLocal(imagem)
+        guard !Task.isCancelled else { return nil }
         let teveLeituraLocal = local.temAlgoUtil
         if teveLeituraLocal {
             aplicar(local.titulo, local.valor, local.categoria)
@@ -242,6 +243,11 @@ enum LeituraComprovante {
         }
     }
 }
+
+typealias LeituraDeComprovante = @MainActor (
+    _ imagem: UIImage,
+    _ aplicar: @MainActor (_ titulo: String?, _ valor: Decimal?, _ categoria: Categoria?) -> Void
+) async -> String?
 
 // MARK: - Rascunho do gasto
 
@@ -272,7 +278,16 @@ final class RascunhoGasto {
     var lendo = false
     /// Algum resultado da leitura já preencheu os campos.
     var leuComprovante = false
-    var aviso: String?
+    private var avisoGuardado: String?
+    /// Sem `didSet`: o `@Observable` não aceita observador em propriedade armazenada.
+    var aviso: String? {
+        get { avisoGuardado }
+        set {
+            avisoGuardado = newValue
+            if newValue != nil { tentativasComErro += 1 }
+        }
+    }
+    private(set) var tentativasComErro = 0
     var salvando = false
 
     private(set) var camposEditados: Set<Campo> = []
@@ -281,6 +296,7 @@ final class RascunhoGasto {
     private(set) var valorAntesDaEdicao: Decimal = 0
     private(set) var diaOriginal: DiaSoftex?
     private var tarefaLeitura: Task<Void, Never>?
+    private let lerComprovante: LeituraDeComprovante
 
     // MARK: Moeda (gasto em outra moeda)
 
@@ -393,20 +409,28 @@ final class RascunhoGasto {
     /// (a tela chama ao aparecer): o `init` pode rodar várias vezes no
     /// `State(initialValue:)` da view.
     init(dia: DiaSoftex?, moeda: String? = nil,
-         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
+             await LeituraComprovante.ler(imagem, aplicar: aplicar)
+         }) {
         self.dia = dia
         self.moeda = MoedaNaTela.codigoValido(moeda ?? dia?.ciclo?.moeda)
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.lerComprovante = lerComprovante
         divisao = GrupoDaViagem.participantes(dia?.ciclo).map { EdicaoDivisao(grupo: $0) }
     }
 
     /// Abre com a moeda, o valor original e a cotação guardados no gasto,
     /// sem buscar a cotação de novo (regra 4). Sem os três juntos, em reais.
     init(editando gasto: GastosDia, imagemComprovante: UIImage? = nil,
-         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
+             await LeituraComprovante.ler(imagem, aplicar: aplicar)
+         }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.lerComprovante = lerComprovante
         let guardado: (moeda: String, valor: Decimal, cotacao: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
            let original = gasto.valorOriginal, let cotacao = gasto.cotacao, cotacao > 0 {
@@ -465,9 +489,13 @@ final class RascunhoGasto {
     /// Os campos copiados não entram em `camposEditados`: a leitura da nota
     /// de hoje pode trocá-los, como em qualquer gasto novo.
     init(copiando gasto: GastosDia, dia: DiaSoftex?,
-         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard) {
+         cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
+             await LeituraComprovante.ler(imagem, aplicar: aplicar)
+         }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.lerComprovante = lerComprovante
         self.dia = dia
         let original: (moeda: String, valor: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
@@ -577,6 +605,7 @@ final class RascunhoGasto {
     func receberArquivo(_ url: URL, ler: Bool) {
         switch NotaFiscal.abrir(url) {
         case .pdf(let dados):
+            cancelarLeitura()
             dadosComprovante = dados
             mime = "application/pdf"
             imagem = nil
@@ -589,6 +618,7 @@ final class RascunhoGasto {
     }
 
     func removerComprovante() {
+        cancelarLeitura()
         if imagem != nil || dadosComprovante != nil {
             imagem = nil
             dadosComprovante = nil
@@ -603,8 +633,9 @@ final class RascunhoGasto {
         tarefaLeitura?.cancel()
         lendo = true
         aviso = nil
+        let lerComprovante = self.lerComprovante
         tarefaLeitura = Task { [weak self] in
-            let aviso = await LeituraComprovante.ler(foto) { titulo, valor, categoria in
+            let aviso = await lerComprovante(foto) { titulo, valor, categoria in
                 self?.aplicar(titulo: titulo, valor: valor, categoria: categoria)
             }
             guard let self, !Task.isCancelled else { return }
@@ -746,8 +777,9 @@ func diasValidos(_ ciclo: CicloSoftex) -> [DiaSoftex] {
 }
 
 /// Destino do "Lançar de novo": sempre um dia de data igual a hoje — nunca o
-/// primeiro dia da viagem por falta de hoje. Se a viagem do gasto não tem
-/// hoje, vale a mesma escolha do registro rápido (`RegistroApplePay.viagemEDia`).
+/// primeiro dia da viagem por falta de hoje. A viagem do gasto tem preferência
+/// quando contém hoje; se ela é de convidado e uma viagem própria também contém
+/// hoje, vale a escolha do registro rápido (`RegistroApplePay.viagemEDia`).
 @MainActor
 enum LancarDeNovo {
     static let avisoSemViagemHoje =
@@ -756,13 +788,19 @@ enum LancarDeNovo {
 
     static func destino(gasto: GastosDia, ciclos: [CicloSoftex], hoje: Date,
                         calendario: Calendar) -> (ciclo: CicloSoftex, dia: DiaSoftex)? {
+        guard let userId = gasto.dia?.ciclo?.userId, !userId.isEmpty else { return nil }
         let diaHoje = DiaCivil(instante: hoje, fuso: calendario.timeZone)
         if let cicloDoGasto = gasto.dia?.ciclo,
            cicloDoGasto.deletadoEm == nil,
            let dia = diasValidos(cicloDoGasto).first(where: { $0.diaCivil == diaHoje }) {
+            if !cicloDoGasto.ehConvidado { return (cicloDoGasto, dia) }
+            if let destino = RegistroApplePay.viagemEDia(para: hoje, userId: userId,
+                                                         ciclos: ciclos, calendario: calendario),
+               !destino.ciclo.ehConvidado {
+                return destino
+            }
             return (cicloDoGasto, dia)
         }
-        guard let userId = gasto.dia?.ciclo?.userId, !userId.isEmpty else { return nil }
         return RegistroApplePay.viagemEDia(para: hoje, userId: userId, ciclos: ciclos,
                                            calendario: calendario)
     }

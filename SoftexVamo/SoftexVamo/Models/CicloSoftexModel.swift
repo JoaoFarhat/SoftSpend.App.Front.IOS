@@ -32,6 +32,18 @@ nonisolated final class CicloSoftex {
     /// entende: o envio o devolve igual. Leia pelo `participantes`.
     var participantesJSON: String? = nil
 
+    /// Papel de quem está logado nesta viagem: `"dono"` ou `"convidado"`
+    /// (viagem compartilhada). Campo do `SoftSpendSchemaV6`; as viagens
+    /// antigas são todas `"dono"`. Leia pelo `papelNaViagem`.
+    var papel: String = "dono"
+
+    /// Contas da viagem compartilhada (`membros` do servidor, dono primeiro),
+    /// o JSON guardado como veio. Só leitura: o app nunca o envia. Campo do
+    /// `SoftSpendSchemaV6`; `nil` nas viagens antigas ou ainda não lidas com
+    /// a lista. **Não é** o `participantesJSON` (o grupo "Dividir com amigos"
+    /// do aparelho): um nunca mexe no outro. Leia pelo `membros`.
+    var membrosJSON: String? = nil
+
     @Relationship(deleteRule: .cascade, inverse: \DiaSoftex.ciclo) var dias: [DiaSoftex]?
 
     var syncStatusRaw: String = SyncStatus.pending.rawValue
@@ -70,6 +82,39 @@ nonisolated final class CicloSoftex {
     /// grupo que ela tem, em vez de apagá-lo (`CampoDaResposta`).
     @Transient
     var participantesAusentesNaResposta: Bool = false
+
+    /// O papel lido do `papel` (texto desconhecido vira `dono`).
+    @Transient
+    var papelNaViagem: PapelNaViagem {
+        PapelNaViagem(texto: papel)
+    }
+
+    /// Quem está logado entrou nesta viagem por convite: o app não edita nem
+    /// apaga a viagem e não cria nem apaga dia (a tela esconde e o sync
+    /// também confere).
+    @Transient
+    var ehConvidado: Bool {
+        papelNaViagem == .convidado
+    }
+
+    /// Os membros lidos do `membrosJSON`. `nil` sem a lista ou numa forma que
+    /// esta versão não entende.
+    @Transient
+    var membros: [MembroDaViagem]? {
+        JSONLivre.ler([MembroDaViagem].self, de: membrosJSON)
+    }
+
+    /// Só na viagem montada de uma resposta do servidor (nunca gravado): a
+    /// resposta veio sem `papel` (servidor antigo). Quem copia para a viagem
+    /// do aparelho mantém o papel que ela tem.
+    @Transient
+    var papelAusenteNaResposta: Bool = false
+
+    /// Só na viagem montada de uma resposta do servidor (nunca gravado): a
+    /// resposta veio sem `membros` ou com `null` — "não carregado aqui", não
+    /// "sem membros". Quem copia mantém a lista que o aparelho tem.
+    @Transient
+    var membrosAusentesNaResposta: Bool = false
 
     var criadoEm: Date = Date.now
     var atualizadoEm: Date = Date.now
@@ -114,6 +159,12 @@ nonisolated final class CicloSoftex {
         self.moeda = dto.moeda ?? "BRL"
         self.participantesJSON = dto.participantes.conteudo?.textoJSON
         self.participantesAusentesNaResposta = dto.participantes.ausente
+        // Sem `papel` (servidor antigo): a viagem é do dono, como sempre foi.
+        self.papel = PapelNaViagem(texto: dto.papel).rawValue
+        self.papelAusenteNaResposta = dto.papel == nil
+        // `membros` nulo ou ausente é "não carregado aqui".
+        self.membrosJSON = dto.membros.conteudo?.textoJSON
+        self.membrosAusentesNaResposta = dto.membros.conteudo == nil
         self.syncStatus = .synced
     }
 
@@ -128,7 +179,9 @@ nonisolated final class CicloSoftex {
             titulo: titulo,
             dias: dias?.map { $0.toDTO() },
             moeda: moeda,
-            participantes: CampoDaResposta(participantesParaEnvio)
+            participantes: CampoDaResposta(participantesParaEnvio),
+            papel: papel,
+            membros: CampoDaResposta(JSONLivre(textoJSON: membrosJSON))
         )
     }
     
@@ -185,5 +238,34 @@ nonisolated extension CicloSoftex {
     func receberParticipantesDoServidor(de resposta: CicloSoftex) {
         guard !resposta.participantesAusentesNaResposta else { return }
         participantesJSON = resposta.participantesJSON
+    }
+
+    /// Copia o papel e os membros de uma viagem montada da resposta do
+    /// servidor. São do servidor (o app nunca os envia), então entram mesmo
+    /// com alteração local. Resposta sem `papel` mantém o papel do aparelho;
+    /// sem `membros` (ou `null`, "não carregado") mantém a lista. Nunca mexe
+    /// no grupo "Dividir com amigos" (`participantesJSON`).
+    func receberCompartilhamentoDoServidor(de resposta: CicloSoftex) {
+        if !resposta.papelAusenteNaResposta, papel != resposta.papel {
+            papel = resposta.papel
+        }
+        if !resposta.membrosAusentesNaResposta, membrosJSON != resposta.membrosJSON {
+            membrosJSON = resposta.membrosJSON
+        }
+    }
+
+    /// Tira uma conta da lista de membros guardada, depois que o servidor
+    /// aceitou o `DELETE /ciclos/{id}/participantes/{user_id}` ("Remover").
+    /// Mexe só no item daquele `id`: o resto do JSON fica como veio. Não
+    /// muda o `syncStatus` (membros são só do servidor e nunca sobem); a
+    /// próxima leitura da viagem traz a lista do servidor por cima.
+    func tirarMembro(id: String) {
+        guard case .lista(let itens)? = JSONLivre(textoJSON: membrosJSON) else { return }
+        let ficam = itens.filter { item in
+            guard case .objeto(let campos) = item, case .texto(let idDoItem)? = campos["id"] else { return true }
+            return idDoItem != id
+        }
+        guard ficam.count != itens.count else { return }
+        membrosJSON = JSONLivre.lista(ficam).textoJSON
     }
 }

@@ -38,6 +38,7 @@ struct RedefinirSenhaView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Tema.fundo.ignoresSafeArea())
+            .anunciarErro(vm.erro, tentativa: vm.tentativasComErro)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {

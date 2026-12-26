@@ -55,14 +55,25 @@ struct CartoesApplePayTests {
 
     @Test func desligarEReligar() throws {
         try cartoes.registrarChegada(nome: "Nubank", userId: userId)
-        cartoes.definirLigado(nome: "Nubank", userId: userId, ligado: false)
+        #expect(cartoes.definirLigado(nome: "Nubank", userId: userId, ligado: false))
         #expect(cartoes.ler(userId: userId).first?.ligado == false)
         // Chegada com o cartão desligado avisa para ignorar.
         #expect(try cartoes.registrarChegada(nome: "Nubank", userId: userId) == false)
 
-        cartoes.definirLigado(nome: "Nubank", userId: userId, ligado: true)
+        #expect(cartoes.definirLigado(nome: "Nubank", userId: userId, ligado: true))
         #expect(cartoes.ler(userId: userId).first?.ligado == true)
         #expect(try cartoes.registrarChegada(nome: "Nubank", userId: userId) == true)
+    }
+
+    @Test func definirLigadoComNomeQueNaoExisteDevolveFalse() throws {
+        try cartoes.registrarChegada(nome: "Nubank", userId: userId)
+
+        #expect(cartoes.definirLigado(nome: "Inter", userId: userId, ligado: false) == false)
+
+        let lista = cartoes.ler(userId: userId)
+        try #require(lista.count == 1)
+        #expect(lista[0].nome == "Nubank")
+        #expect(lista[0].ligado)
     }
 
     @Test func isolamentoPorUsuario() throws {
@@ -166,6 +177,7 @@ struct CartoesApplePayTests {
         #expect(throws: (any Error).self) {
             try cartoes.registrarChegada(nome: "Inter", userId: userId)
         }
+        #expect(cartoes.definirLigado(nome: "Nubank", userId: userId, ligado: false) == false)
 
         // Voltou a permissão, a lista continua lá — nada foi sobrescrito.
         try FileManager.default.setAttributes(
@@ -236,6 +248,33 @@ struct CartoesApplePayTests {
         try #require(relida.count == 2)
         #expect(relida.first { $0.nome == "Nubank" }?.vistoEm == Date(timeIntervalSince1970: 1))
         #expect(relida.first { $0.nome == "Inter" }?.ligado == false)
+    }
+
+    @Test func definirLigadoEmPastaSoLeituraDevolveFalseEMantemCartao() throws {
+        let pasta = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pasta-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        let arquivoNaPasta = pasta.appendingPathComponent("cartoes.json")
+        let naPasta = CartoesApplePay(arquivo: arquivoNaPasta)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: pasta.path)
+            try? FileManager.default.removeItem(at: pasta)
+        }
+
+        let vistoEm = Date(timeIntervalSince1970: 1)
+        try naPasta.registrarChegada(nome: "Nubank", userId: userId, vistoEm: vistoEm)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555], ofItemAtPath: pasta.path)
+
+        #expect(naPasta.definirLigado(nome: "Nubank", userId: userId, ligado: false) == false)
+
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: pasta.path)
+        let relida = CartoesApplePay(arquivo: arquivoNaPasta).ler(userId: userId)
+        try #require(relida.count == 1)
+        #expect(relida[0].ligado)
+        #expect(relida[0].vistoEm == vistoEm)
     }
 
     /// Chegando o 21º, sai o de `vistoEm` mais antigo que esteja ligado; os

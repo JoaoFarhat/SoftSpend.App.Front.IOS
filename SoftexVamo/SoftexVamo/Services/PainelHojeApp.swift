@@ -90,9 +90,13 @@ enum PainelHojeApp {
     /// particular o `scenePhase == .background`. Leitura que falha não apaga
     /// o resumo bom que já estava gravado: nada muda, o widget não recarrega
     /// e o log leva só o tipo do erro. Lista lida e vazia continua apagando.
+    /// Com o banco só em memória (`soEmMemoria`) a lista não representa as
+    /// viagens: com o bloqueio desligado nada é lido, gravado ou apagado e o
+    /// retorno é `false`; com o bloqueio ligado o resumo sai como sempre.
     @discardableResult
     static func atualizar(contexto: ModelContext, userId: String, hoje: Date = .now,
                           defaults: UserDefaults? = nil, calendario: Calendar,
+                          soEmMemoria: Bool = BancoLocal.soEmMemoria,
                           buscarCiclos: @MainActor (String, ModelContext) throws -> [CicloSoftex] = {
                               try CiclosLocais.vivosOuErro(userId: $0, em: $1)
                           }) -> Bool {
@@ -101,8 +105,10 @@ enum PainelHojeApp {
         // não precisa ler o banco para apagar (e uma falha não o manteria).
         if PainelHoje.bloqueioAtivo(em: destino) {
             return atualizar(ciclos: [], userId: userId, hoje: hoje,
-                             defaults: destino, calendario: calendario)
+                             defaults: destino, calendario: calendario,
+                             soEmMemoria: soEmMemoria)
         }
+        guard !soEmMemoria else { return false }
         let ciclos: [CicloSoftex]
         do {
             ciclos = try buscarCiclos(userId, contexto)
@@ -111,12 +117,14 @@ enum PainelHojeApp {
             return false
         }
         return atualizar(ciclos: ciclos, userId: userId, hoje: hoje,
-                         defaults: defaults, calendario: calendario)
+                         defaults: defaults, calendario: calendario,
+                         soEmMemoria: soEmMemoria)
     }
 
     /// A chave "Bloquear o app" mudou: regrava (ligado, apaga o resumo;
-    /// desligado, monta de novo com as viagens do banco) e recarrega o widget
-    /// sempre — o conteúdo dele depende da chave mesmo sem resumo gravado.
+    /// desligado, monta de novo com as viagens do banco — com o banco só em
+    /// memória, mantém o resumo que já estava) e recarrega o widget sempre —
+    /// o conteúdo dele depende da chave mesmo sem resumo gravado.
     static func bloqueioMudou(contexto: ModelContext, userId: String,
                               defaults: UserDefaults? = nil) {
         atualizar(contexto: contexto, userId: userId, defaults: defaults,
@@ -140,9 +148,14 @@ enum PainelHojeApp {
     /// Devolve `true` quando o conteúdo mudou (e o widget foi recarregado)
     /// — é o que os testes conferem sem tocar no `recarregarWidget`,
     /// global compartilhado com as suítes que rodam em paralelo.
+    /// Com o banco só em memória (`soEmMemoria`) e o bloqueio desligado,
+    /// nada é gravado nem apagado e o retorno é `false`: uma lista vazia
+    /// desse banco não significa "sem viagem". O bloqueio ligado continua
+    /// apagando, e o `apagar` da saída/exclusão não passa por esta regra.
     @discardableResult
     static func atualizar(ciclos: [CicloSoftex], userId: String, hoje: Date = .now,
-                          defaults: UserDefaults? = nil, calendario: Calendar) -> Bool {
+                          defaults: UserDefaults? = nil, calendario: Calendar,
+                          soEmMemoria: Bool = BancoLocal.soEmMemoria) -> Bool {
         let destino = defaults ?? userDefaults
         let mudou: Bool
         // Com "Bloquear o app" ligado nenhum valor da viagem sai do app: o
@@ -150,6 +163,8 @@ enum PainelHojeApp {
         // (`PainelHoje.conteudoDoWidget`; docs/bloqueio-do-app.md).
         if PainelHoje.bloqueioAtivo(em: destino) {
             mudou = PainelHoje.apagar(em: destino)
+        } else if soEmMemoria {
+            return false
         } else if let painel = montar(ciclos: ciclos, userId: userId, hoje: hoje, calendario: calendario) {
             mudou = PainelHoje.gravar(painel, em: destino)
         } else {

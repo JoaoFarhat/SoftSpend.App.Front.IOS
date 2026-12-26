@@ -16,17 +16,33 @@ nonisolated enum LimiteTexto {
     /// (`Python/dtos/gasto/gasto_request.py`, `Python/dtos/ciclo/ciclo_request.py`).
     static let tituloMaximo = 100
 
-    /// Corta em `tituloMaximo` caracteres, sem mexer nos espaços: é o corte dos
-    /// campos de texto — aparar as pontas engoliria o espaço digitado entre
+    /// Corta sem passar de `tituloMaximo` pontos Unicode, sem mexer nos espaços: é o corte
+    /// dos campos de texto — aparar as pontas engoliria o espaço digitado entre
     /// duas palavras.
     ///
     /// Conta como o servidor conta (o `len` do Python: pontos Unicode, não
-    /// grafemas — uma bandeira 🇧🇷 vale 2). `unicodeScalars` mede igual.
+    /// grafemas — uma bandeira 🇧🇷 vale 2). `unicodeScalars` mede igual. O
+    /// corte anda por `Character` e para antes do caractere que passaria do
+    /// teto, para não partir emoji nem letra acentuada; se nem o primeiro
+    /// caractere couber, corta por pontos para nunca devolver vazio.
     static func cortarTitulo(_ texto: String) -> String {
         guard texto.unicodeScalars.count > tituloMaximo else { return texto }
-        var cortado = ""
-        cortado.unicodeScalars.append(contentsOf: texto.unicodeScalars.prefix(tituloMaximo))
-        return cortado
+
+        var pontos = 0
+        var corte = texto.startIndex
+        while corte < texto.endIndex {
+            let proximo = texto.index(after: corte)
+            let pontosDoCaractere = texto[corte].unicodeScalars.count
+            guard pontos + pontosDoCaractere <= tituloMaximo else { break }
+            pontos += pontosDoCaractere
+            corte = proximo
+        }
+        guard corte != texto.startIndex else {
+            var cortado = ""
+            cortado.unicodeScalars.append(contentsOf: texto.unicodeScalars.prefix(tituloMaximo))
+            return cortado
+        }
+        return String(texto[..<corte])
     }
 
     /// Apara espaços das pontas e corta em `tituloMaximo`: o que vai para o

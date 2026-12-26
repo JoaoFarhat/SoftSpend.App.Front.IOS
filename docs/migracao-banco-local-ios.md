@@ -184,10 +184,41 @@ Comportamento esperado:
 | Instalação nova | cria banco V1 |
 | Store de build antiga, incompatível | quarentena + banco novo (dados recuperáveis no backup) |
 | Erro inesperado | idem; nunca apaga |
+| Falta de espaço (`NSCocoaErrorDomain` 640, `NSSQLiteErrorDomain` 13, `NSPOSIXErrorDomain` 28, também como erro subjacente) | nenhum arquivo é movido; banco só em memória, faixa "Sem espaço no iPhone; libere espaço e abra de novo" |
+| Erro passageiro com o `.sqlite` existindo (`NSCocoaErrorDomain` 257/513, `NSSQLiteErrorDomain` 5/6/23, `NSPOSIXErrorDomain` 1/13/35, também como erro subjacente) | nenhum arquivo é movido; banco só em memória, faixa "Não foi possível abrir seus dados agora. Feche e abra o app de novo."; contador `aberturasPassageirasSeguidas` +1 |
+| 3ª abertura passageira seguida | quarentena como no erro inesperado; contador zera |
+| Erro passageiro sem o `.sqlite` (primeira abertura) | quarentena como hoje (não há arquivo para mover; o banco novo é criado) |
+| Abertura boa | contador `aberturasPassageirasSeguidas` zera |
 | Exclusão de conta (`ApagarDadosLocais`) | **todas** as pastas `softspend-backup-*` são apagadas (guardam dado da conta excluída); uma que não sai não impede as próximas, e a primeira falha vira erro depois de todas as tentativas (`FalhaNaLimpeza`, etapa `backupsDoBanco`) |
 
 A exclusão de conta é o único lugar que apaga backup
 (`BancoLocal.apagarBackups`, 14/12/2026). A abertura continua só movendo.
+
+### 3.1 Erro passageiro não vai para a quarentena (24/12/2026)
+
+Caso: o iPhone reinicia e, antes do primeiro desbloqueio, uma automação roda
+o "Registrar gasto". O arquivo do banco ainda está protegido, a abertura falha
+com permissão negada e, antes, o banco inteiro ia para a quarentena: os gastos
+feitos sem internet que ainda não tinham subido sumiam e nunca subiam. O mesmo
+com o banco ocupado (`SQLITE_BUSY`/`SQLITE_LOCKED`).
+
+- `BancoLocal.acaoAposFalhaDeAbertura(_:arquivoExiste:)` devolve
+  `.emMemoriaPassageiro` para os códigos da tabela acima, só com o `.sqlite`
+  existindo. Falta de espaço vale antes, na mesma cadeia de erros.
+- Nesse caso o banco abre só em memória, como na falta de espaço
+  (`BancoLocal.motivoSoEmMemoria == .erroPassageiro`, `soEmMemoria == true`),
+  com as mesmas recusas de gravação (atalho do Apple Pay, "Lançar" da fila,
+  escritas manuais sem internet, exclusão de conta local) e a frase "Não foi
+  possível abrir seus dados agora. Feche e abra o app de novo."
+- O contador `aberturasPassageirasSeguidas` (`UserDefaults.standard`) soma a
+  cada abertura assim e sai numa abertura boa e na quarentena. Na 3ª seguida
+  (`limiteAberturasPassageiras`), quarentena: um arquivo que nunca abre não
+  pode prender a pessoa num banco vazio para sempre.
+- Antes do primeiro desbloqueio o próprio `UserDefaults` pode não ler nem
+  gravar. Nesse caso o contador lê 0 e a soma pode não ficar: a conta erra
+  para o lado seguro (menos quarentena, nunca mais).
+- O fallback testável é `BancoLocal.abrirComFallback(storeURL:defaults:abrir:abrirEmMemoria:)`.
+  Testes em `SoftSpendTests/ErroPassageiroBancoTests.swift`.
 
 ## 4. Tarefa para o Devin
 
@@ -245,7 +276,30 @@ Testes em `SoftSpendTests/MigracaoV4Tests.swift` (banco gravado com o V3
 congelado abre no V4 intacto; o V3 congelado é fiel às classes vivas fora
 os dois campos). Os testes do V2 e do V3 abrem agora no V4.
 
-**O V5 repete o passo** (o texto abaixo foi escrito para o V3; troque os
+**O V5 existe (22/12/2026).** Motivo: quem pagou o gasto (`pago_por`). O
+V4 foi congelado em cópias aninhadas em `SoftSpendSchemaV4` (as do V3 mais
+`CicloSoftex.participantesJSON` e `GastosDia.divisaoJSON`); o
+`SoftSpendSchemaV5` aponta para as classes vivas e acrescenta
+`GastosDia.pagoPor: String?` (`nil` nos gastos antigos) e
+`GastosDia.pagoPorMexido: Bool = false` (stage `.lightweight` V4 → V5).
+`schemas = [V1, V2, V3, V4, V5]`, quatro stages leves. Testes em
+`SoftSpendTests/MigracaoV5Tests.swift` (banco gravado com o V4 congelado
+abre no V5 intacto; o V4 congelado é fiel às classes vivas fora os dois
+campos). Os testes do V2, do V3 e do V4 abrem agora no V5; o
+`MigracaoV4Tests` compara o V3 congelado com o V4 congelado.
+
+**O V6 existe (22/12/2026).** Motivo: a viagem compartilhada (convite). O
+V5 foi congelado em cópias aninhadas em `SoftSpendSchemaV5` (as do V4 mais
+`GastosDia.pagoPor` e `GastosDia.pagoPorMexido`); o `SoftSpendSchemaV6`
+aponta para as classes vivas e acrescenta `CicloSoftex.papel: String =
+"dono"`, `CicloSoftex.membrosJSON: String?` e `GastosDia.lancadoPor:
+String?` (stage `.lightweight` V5 → V6). `schemas = [V1 … V6]`, cinco stages
+leves. Testes em `SoftSpendTests/MigracaoV6Tests.swift` (banco gravado com
+o V5 congelado abre no V6 intacto; o V5 congelado é fiel às classes vivas
+fora os três campos). Os testes do V2 ao V5 abrem agora no V6; o
+`MigracaoV5Tests` compara o V4 congelado com o V5 congelado.
+
+**O V7 repete o passo** (o texto abaixo foi escrito para o V3; troque os
 números): congelar o V2 em cópias aninhadas dentro de
 `SoftSpendSchemaV2` (copiando as classes vivas como estão antes da mudança),
 criar `SoftSpendSchemaV3` apontando para as vivas, `schemas = [V1, V2, V3]` e

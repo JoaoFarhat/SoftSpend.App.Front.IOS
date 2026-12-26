@@ -35,9 +35,11 @@ nonisolated struct CompraAguardandoViagem: Codable, Identifiable, Equatable, Sen
 /// `remover` devolver `false`: ler como vazio deixaria a próxima gravação
 /// apagar a fila inteira.
 ///
-/// Toda leitura e gravação passa por `trava`: `adicionar`/`remover` leem e
-/// regravam o arquivo inteiro e, sem serializar, ação e folha mexendo juntas
-/// na fila perderiam itens.
+/// Essas regras de arquivo — leitura, quarentena, gravação atômica e a trava
+/// de ler+regravar — ficam no `ArquivoDeLista`, compartilhado com a lista de
+/// cartões do Apple Pay. Toda sequência de leitura e gravação passa por
+/// `comTrava`: `adicionar`/`remover` leem e regravam o arquivo inteiro e, sem
+/// serializar, ação e folha mexendo juntas na fila perderiam itens.
 final class ComprasAguardandoViagem {
     /// Teto de itens por usuário; passando, a mais antiga sai.
     static let tetoPorUsuario = 50
@@ -46,15 +48,16 @@ final class ComprasAguardandoViagem {
 
     private static let logger = Logger(subsystem: "br.com.softspend", category: "ComprasAguardandoViagem")
 
-    /// Serializa ler+regravar o arquivo inteiro.
-    private let trava = NSLock()
+    private let armazenamento: ArquivoDeLista<CompraAguardandoViagem>
 
     let arquivo: URL
 
     init(arquivo: URL? = nil) {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.arquivo = arquivo ?? dir.appendingPathComponent("compras-apple-pay.json")
+        let arquivoFinal = arquivo ?? dir.appendingPathComponent("compras-apple-pay.json")
+        self.arquivo = arquivoFinal
+        armazenamento = ArquivoDeLista<CompraAguardandoViagem>(arquivo: arquivoFinal, nomeNoLog: "Fila")
     }
 
     /// Itens do usuário. Os de outros usuários ficam no arquivo, intocados e
@@ -64,13 +67,13 @@ final class ComprasAguardandoViagem {
     }
 
     func todas() -> [CompraAguardandoViagem] {
-        trava.lock()
-        defer { trava.unlock() }
-        do {
-            return try todasTrancado()
-        } catch {
-            Self.logger.error("Não leu a fila: \(error.localizedDescription, privacy: .public)")
-            return []
+        return armazenamento.comTrava {
+            do {
+                return try armazenamento.lerTrancado()
+            } catch {
+                Self.logger.error("Não leu a fila: \(error.localizedDescription, privacy: .public)")
+                return []
+            }
         }
     }
 
@@ -80,31 +83,31 @@ final class ComprasAguardandoViagem {
     /// `false`; arquivo que existe mas não lê **lança** — `false` faria o
     /// `lancar` virar no-op calado, como se a compra já tivesse saído da fila.
     func contem(id: UUID) throws -> Bool {
-        trava.lock()
-        defer { trava.unlock() }
-        let lista = try todasTrancado()
-        return lista.contains { $0.id == id }
+        return try armazenamento.comTrava {
+            let lista = try armazenamento.lerTrancado()
+            return lista.contains { $0.id == id }
+        }
     }
 
     /// Guarda a compra e **lança** quando a gravação falha — `registrar`
     /// responde erro ("lance no app") em vez de "guardado" com a compra perdida.
     func adicionar(_ compra: CompraAguardandoViagem) throws {
-        trava.lock()
-        defer { trava.unlock() }
-        var lista = try todasTrancado()
-        lista.append(compra)
+        try armazenamento.comTrava {
+            var lista = try armazenamento.lerTrancado()
+            lista.append(compra)
 
-        let doUsuario = lista.filter { $0.userId == compra.userId }
-        let excedente = doUsuario.count - Self.tetoPorUsuario
-        if excedente > 0 {
-            let maisAntigas = Set(doUsuario
-                .sorted { $0.recebidaEm < $1.recebidaEm }
-                .prefix(excedente)
-                .map(\.id))
-            lista.removeAll { maisAntigas.contains($0.id) }
+            let doUsuario = lista.filter { $0.userId == compra.userId }
+            let excedente = doUsuario.count - Self.tetoPorUsuario
+            if excedente > 0 {
+                let maisAntigas = Set(doUsuario
+                    .sorted { $0.recebidaEm < $1.recebidaEm }
+                    .prefix(excedente)
+                    .map(\.id))
+                lista.removeAll { maisAntigas.contains($0.id) }
+            }
+
+            try armazenamento.gravar(lista)
         }
-
-        try gravar(lista)
     }
 
     /// Tira o item da fila e devolve `true` quando o arquivo foi regravado.
@@ -113,22 +116,22 @@ final class ComprasAguardandoViagem {
     /// grava uma lista "vazia" por cima de um arquivo ilegível).
     @discardableResult
     func remover(id: UUID) -> Bool {
-        trava.lock()
-        defer { trava.unlock() }
-        var lista: [CompraAguardandoViagem]
-        do {
-            lista = try todasTrancado()
-        } catch {
-            Self.logger.error("Não leu a fila para remover: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
-        lista.removeAll { $0.id == id }
-        do {
-            try gravar(lista)
-            return true
-        } catch {
-            Self.logger.error("Não gravou a fila depois de remover: \(error.localizedDescription, privacy: .public)")
-            return false
+        return armazenamento.comTrava {
+            var lista: [CompraAguardandoViagem]
+            do {
+                lista = try armazenamento.lerTrancado()
+            } catch {
+                Self.logger.error("Não leu a fila para remover: \(error.localizedDescription, privacy: .public)")
+                return false
+            }
+            lista.removeAll { $0.id == id }
+            do {
+                try armazenamento.gravar(lista)
+                return true
+            } catch {
+                Self.logger.error("Não gravou a fila depois de remover: \(error.localizedDescription, privacy: .public)")
+                return false
+            }
         }
     }
 
@@ -138,69 +141,22 @@ final class ComprasAguardandoViagem {
     /// nunca grava por cima de um arquivo ilegível, e o `AuthService` mantém
     /// o marcador da limpeza para tentar de novo na próxima abertura.
     func removerTodos(userId: String) throws {
-        trava.lock()
-        defer { trava.unlock() }
-        let lista: [CompraAguardandoViagem]
-        do {
-            lista = try todasTrancado()
-        } catch {
-            Self.logger.error("Não leu a fila para remover todos: \(error.localizedDescription, privacy: .public)")
-            throw error
-        }
-        let restantes = lista.filter { $0.userId != userId }
-        guard restantes.count != lista.count else { return }
-        do {
-            try gravar(restantes)
-        } catch {
-            Self.logger.error("Não gravou a fila depois de remover todos: \(error.localizedDescription, privacy: .public)")
-            throw error
-        }
-    }
-
-    // MARK: - Arquivo (sempre chamado sob `trava`)
-
-    /// Lê o arquivo. Ausente lê como lista vazia. Corrompido (JSON que não
-    /// decodifica) é movido para `….corrompido-<data>-<uuid>` — guarda os itens dos
-    /// outros usuários em vez de sobrescrever — e lê como lista vazia.
-    /// Arquivo que existe mas não lê (permissão, I/O) **lança**: tratar como
-    /// vazio deixaria `adicionar`/`remover` regravarem `[]` por cima e a fila
-    /// inteira se perderia.
-    private func todasTrancado() throws -> [CompraAguardandoViagem] {
-        let dados: Data
-        do {
-            dados = try Data(contentsOf: arquivo)
-        } catch {
-            guard FileManager.default.fileExists(atPath: arquivo.path) else {
-                return []
+        try armazenamento.comTrava {
+            let lista: [CompraAguardandoViagem]
+            do {
+                lista = try armazenamento.lerTrancado()
+            } catch {
+                Self.logger.error("Não leu a fila para remover todos: \(error.localizedDescription, privacy: .public)")
+                throw error
             }
-            throw error
+            let restantes = lista.filter { $0.userId != userId }
+            guard restantes.count != lista.count else { return }
+            do {
+                try armazenamento.gravar(restantes)
+            } catch {
+                Self.logger.error("Não gravou a fila depois de remover todos: \(error.localizedDescription, privacy: .public)")
+                throw error
+            }
         }
-        guard let lista = try? JSONDecoder().decode([CompraAguardandoViagem].self, from: dados) else {
-            try quarentenar()
-            return []
-        }
-        return lista
-    }
-
-    /// Move o arquivo ilegível para
-    /// `<nome>.corrompido-<yyyyMMdd-HHmmss>-<uuid>` (`QuarentenaArquivo` —
-    /// nome único mesmo no mesmo segundo) e poda as cópias além das mais
-    /// novas. Se o move falha, lança — o arquivo ruim não pode ficar para
-    /// ser sobrescrito na próxima gravação.
-    private func quarentenar() throws {
-        let copia = QuarentenaArquivo.destino(para: arquivo, em: .now)
-        do {
-            try FileManager.default.moveItem(at: arquivo, to: copia)
-            Self.logger.error("Fila corrompida movida para \(copia.lastPathComponent, privacy: .public)")
-        } catch {
-            Self.logger.error("Fila corrompida; não deu para mover: \(error.localizedDescription, privacy: .public)")
-            throw error
-        }
-        QuarentenaArquivo.podar(de: arquivo)
-    }
-
-    private func gravar(_ lista: [CompraAguardandoViagem]) throws {
-        let dados = try JSONEncoder().encode(lista)
-        try dados.write(to: arquivo, options: .atomic)
     }
 }

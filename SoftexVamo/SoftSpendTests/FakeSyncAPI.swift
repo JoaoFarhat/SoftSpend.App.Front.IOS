@@ -16,7 +16,7 @@ import Foundation
 nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
 
     nonisolated enum Endpoint: Hashable, Sendable {
-        case postCiclo, putCiclo, deleteCiclo
+        case postCiclo, putCiclo, deleteCiclo, getCiclo
         case postDiasLote, deleteDia
         case postGasto, putGasto, deleteGasto
         case uploadComprovante, deleteComprovante
@@ -32,6 +32,12 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var moeda: String = "BRL"
         /// `ciclos.participantes`; `nil` sem grupo.
         var participantes: JSONLivre? = nil
+        /// Papel de quem chama (viagem compartilhada): a viagem semeada como
+        /// `"convidado"` responde 403 no `PUT`/`DELETE` dela e no `POST` de
+        /// dia, como o servidor.
+        var papel: String = "dono"
+        /// `membros` da resposta; `nil` = "não carregado" (`null`).
+        var membros: JSONLivre? = nil
     }
 
     nonisolated struct DiaRemoto: Sendable {
@@ -60,6 +66,10 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var cotacao: Decimal? = nil
         /// `gastos.divisao`; `nil` no gasto só do dono.
         var divisao: JSONLivre? = nil
+        /// `gastos.pago_por` (texto cru); `nil` = "não informado".
+        var pagoPor: String? = nil
+        /// `lancado_por`: quem fez o `POST` (`contaLogada`).
+        var lancadoPor: String? = nil
     }
 
     /// Pedido de gasto recebido (POST ou PUT), na ordem das chamadas.
@@ -75,6 +85,16 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     /// `request_id`, e o `NetworkManager.execute` monta `serverError` com
     /// `requestId "-"` — não pode descartar item nenhum no aparelho.
     static let rotaInexistente = APIError.serverError(message: "Erro no servidor", requestId: "-", statusCode: 404)
+    /// O 403 do servidor quando o convidado tenta o que só o dono pode.
+    static let soODono = APIError.serverError(
+        message: "Só quem criou a viagem pode fazer isso", requestId: "req-403", statusCode: 403)
+
+    /// Id da conta que "faz" os pedidos: vai no `lancado_por` do gasto criado.
+    var contaLogada: String? {
+        get { lock.withLock { _contaLogada } }
+        set { lock.withLock { _contaLogada = newValue } }
+    }
+    private var _contaLogada: String? = nil
 
     private let lock = NSLock()
     private var _chamadas: [Endpoint] = []
@@ -91,6 +111,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private var omitidosDaResposta: Set<String> = []
     private var _comoServidorAntigo = false
     private var _semDivisaoNemGrupo = false
+    private var _semPagoPor = false
     private var participantesForcados: CampoDaResposta<JSONLivre>?
 
     /// Erro devolvido quando a resposta "se perde" (ver `perderResposta`).
@@ -181,6 +202,66 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         lock.withLock { participantesForcados = campo }
     }
 
+    /// Age como um servidor que não conhece o `pago_por`: ignora a chave
+    /// recebida e responde sem ela (`CampoDaResposta.ausente`).
+    func responderSemPagoPor() {
+        lock.withLock { _semPagoPor = true }
+    }
+
+    /// Troca a marca guardada no servidor, como se outro aparelho a tivesse
+    /// posto (texto cru: dá para gravar um valor desconhecido).
+    func definirPagoPorNoServidor(gastoId: Int, _ texto: String?) {
+        lock.withLock {
+            guard let i = _gastos.firstIndex(where: { $0.id == gastoId }) else { return }
+            _gastos[i].pagoPor = texto
+        }
+    }
+
+    /// Põe no servidor uma viagem que não nasceu neste aparelho (por exemplo,
+    /// a de outra conta em que esta entrou por convite), com um dia por data
+    /// (`"yyyy-MM-dd"`). Devolve os ids do servidor.
+    @discardableResult
+    func semearViagem(
+        titulo: String = "Viagem semeada", valorTotal: Decimal = 300, diaria: Decimal = 100,
+        periodo: String = "01/07 - 03/07", papel: String = "dono", membros: JSONLivre? = nil,
+        datas: [String] = []
+    ) -> (cicloId: Int, diaIds: [Int]) {
+        lock.withLock {
+            let ciclo = CicloRemoto(
+                id: novoId(), clientId: UUID().uuidString, titulo: titulo, valorTotal: valorTotal,
+                diaria: diaria, periodo: periodo, papel: papel, membros: membros
+            )
+            _ciclos.append(ciclo)
+            var diaIds: [Int] = []
+            for data in datas {
+                let dia = DiaRemoto(id: novoId(), clientId: UUID().uuidString, cicloId: ciclo.id,
+                                    data: DiaCivil.de(data).meiaNoiteUTC, dataLocal: data, saldo: diaria)
+                _dias.append(dia)
+                diaIds.append(dia.id)
+            }
+            return (cicloId: ciclo.id, diaIds: diaIds)
+        }
+    }
+
+    /// Tira a viagem do servidor para esta conta (saiu ou foi removida):
+    /// tudo dela passa a responder 404.
+    func removerViagem(_ cicloId: Int) {
+        lock.withLock {
+            removerDias(Set(_dias.filter { $0.cicloId == cicloId }.map(\.id)))
+            _ciclos.removeAll { $0.id == cicloId }
+        }
+    }
+
+    /// O `pago_por` que a resposta de `g` traz.
+    func campoPagoPor(de g: GastoRemoto) -> CampoDaResposta<String> {
+        lock.withLock { campoPagoPorSemLock(g) }
+    }
+
+    /// Chamar com o lock.
+    private func campoPagoPorSemLock(_ g: GastoRemoto) -> CampoDaResposta<String> {
+        _semPagoPor ? .ausente : CampoDaResposta(g.pagoPor)
+    }
+
     /// A `divisao` que a resposta de `g` traz (para os testes montarem a
     /// leitura dos dias no mesmo formato).
     func campoDivisao(de g: GastoRemoto) -> CampoDaResposta<JSONLivre> {
@@ -248,8 +329,17 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         return CicloSoftex(from: CicloResponse(
             id: c.id, clientId: c.clientId, valor_total: c.valorTotal, gasto_total: gastoTotal,
             periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil, moeda: c.moeda,
-            participantes: campoParticipantesSemLock(c)
+            participantes: campoParticipantesSemLock(c),
+            papel: c.papel,
+            membros: CampoDaResposta(c.membros)
         ))
+    }
+
+    /// Chamar com o lock: o convidado não pode mexer na viagem nem nos dias.
+    private func exigirDono(_ cicloId: Int) throws {
+        if let ciclo = _ciclos.first(where: { $0.id == cicloId }), ciclo.papel == "convidado" {
+            throw Self.soODono
+        }
     }
 
     private func respostaDia(_ d: DiaRemoto) -> DiaSoftex {
@@ -266,7 +356,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             id: g.id, clientId: g.clientId, dia_id: g.diaId, valor: g.valor, titulo: g.titulo,
             categoria: g.categoria, comprovante_url: g.comprovanteUrl, openFinanceStatus: nil, openFinanceMatch: nil,
             moeda_original: g.moedaOriginal, valor_original: g.valorOriginal, cotacao: g.cotacao,
-            divisao: campoDivisaoSemLock(g)
+            divisao: campoDivisaoSemLock(g), pago_por: campoPagoPorSemLock(g),
+            lancado_por: CampoDaResposta(g.lancadoPor)
         ))
     }
 
@@ -305,10 +396,19 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         return try entregar(resposta, .postCiclo)
     }
 
+    func fetchCicloById(cicloId: Int) async throws -> CicloSoftex {
+        try await entrar(.getCiclo)
+        return try lock.withLock {
+            guard let ciclo = _ciclos.first(where: { $0.id == cicloId }) else { throw Self.naoEncontrado }
+            return respostaCiclo(ciclo)
+        }
+    }
+
     func putCiclo(cicloId: Int, request: CicloUpdateRequest) async throws -> CicloSoftex {
         try await entrar(.putCiclo)
         return try lock.withLock {
             guard let i = _ciclos.firstIndex(where: { $0.id == cicloId }) else { throw Self.naoEncontrado }
+            try exigirDono(cicloId)
             _ciclos[i].titulo = request.titulo
             _ciclos[i].valorTotal = request.valor_total
             _ciclos[i].diaria = request.diaria
@@ -326,6 +426,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         try await entrar(.deleteCiclo)
         try lock.withLock {
             guard _ciclos.contains(where: { $0.id == cicloId }) else { throw Self.naoEncontrado }
+            try exigirDono(cicloId)
             removerDias(Set(_dias.filter { $0.cicloId == cicloId }.map(\.id)))
             _ciclos.removeAll { $0.id == cicloId }
         }
@@ -338,6 +439,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         try await entrar(.postDiasLote)
         let resposta: [DiaSoftex] = try lock.withLock {
             guard let ciclo = _ciclos.first(where: { $0.id == cicloId }) else { throw Self.naoEncontrado }
+            try exigirDono(cicloId)
             return dias.map { respostaDia(criarOuAcharDia($0, ciclo: ciclo)) }
                 .filter { !omitidosDaResposta.contains($0.clientId) }
         }
@@ -347,7 +449,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     func deleteDia(diaId: Int) async throws {
         try await entrar(.deleteDia)
         try lock.withLock {
-            guard _dias.contains(where: { $0.id == diaId }) else { throw Self.naoEncontrado }
+            guard let dia = _dias.first(where: { $0.id == diaId }) else { throw Self.naoEncontrado }
+            try exigirDono(dia.cicloId)
             removerDias([diaId])
         }
     }
@@ -368,7 +471,9 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
                 titulo: request.titulo, valor: request.valor, categoria: request.categoria, comprovanteUrl: nil,
                 moedaOriginal: request.moeda_original, valorOriginal: request.valor_original,
                 cotacao: request.cotacao,
-                divisao: request.omitirDivisao || _semDivisaoNemGrupo ? nil : request.divisao
+                divisao: request.omitirDivisao || _semDivisaoNemGrupo ? nil : request.divisao,
+                pagoPor: _semPagoPor ? nil : request.pago_por?.rawValue,
+                lancadoPor: _contaLogada
             )
             _gastos.append(gasto)
             return respostaGasto(gasto)
@@ -392,6 +497,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             // Como o servidor: `null` apaga a divisão; sem a chave
             // ("divisão a refazer"), fica a que está, sem validar.
             if !request.omitirDivisao && !_semDivisaoNemGrupo { _gastos[i].divisao = request.divisao }
+            // Como o servidor: sem a chave `pago_por`, a marca fica; `null` tira.
+            if request.enviarPagoPor && !_semPagoPor { _gastos[i].pagoPor = request.pago_por?.rawValue }
             if let diaId = request.dia_id { _gastos[i].diaId = diaId }
             return respostaGasto(_gastos[i])
         }

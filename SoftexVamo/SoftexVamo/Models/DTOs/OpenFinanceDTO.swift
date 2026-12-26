@@ -5,28 +5,6 @@
 
 import Foundation
 
-nonisolated struct OpenFinanceConnectionResponse: Codable, Sendable {
-    let id: Int
-    let itemId: String
-    let provider: String
-    let institutionName: String?
-    let status: String?
-    let errorCode: String?
-    let errorMessage: String?
-    let lastSyncAt: Date?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case itemId = "item_id"
-        case provider
-        case institutionName = "institution_name"
-        case status
-        case errorCode = "error_code"
-        case errorMessage = "error_message"
-        case lastSyncAt = "last_sync_at"
-    }
-}
-
 nonisolated struct CreditCardAccountResponse: Codable, Sendable {
     let id: Int
     let conexaoId: Int
@@ -186,22 +164,6 @@ nonisolated struct CreditCardBillDetailResponse: Codable, Sendable {
         case minimumPaymentAmount = "minimum_payment_amount"
         case allowsInstallments = "allows_installments"
         case transacoes
-    }
-}
-
-nonisolated struct ImportacaoOpenFinanceResponse: Codable, Sendable {
-    let itemId: String
-    let cartoes: Int
-    let faturas: Int
-    let transacoes: Int
-    let conciliacoes: Int
-
-    enum CodingKeys: String, CodingKey {
-        case itemId = "item_id"
-        case cartoes
-        case faturas
-        case transacoes
-        case conciliacoes
     }
 }
 

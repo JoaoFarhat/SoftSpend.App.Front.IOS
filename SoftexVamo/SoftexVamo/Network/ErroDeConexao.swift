@@ -10,24 +10,42 @@
 
 import Foundation
 
+nonisolated enum TipoDeFalhaDeConexao: Equatable, Sendable {
+    case semRede
+    case servidorNaoRespondeu
+}
+
 nonisolated enum ErroDeConexao {
     static let mensagem = "Sem conexão com a internet. O que você fizer fica salvo no iPhone e é enviado quando a conexão voltar."
 
     /// Códigos do `URLError` que querem dizer "não deu para falar com o
-    /// servidor" (sem rede, rede caiu, servidor fora do alcance, tempo
-    /// esgotado) — não um erro do pedido.
-    private static let codigos: Set<URLError.Code> = [
-        .notConnectedToInternet, .networkConnectionLost, .timedOut,
-        .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed,
-        .dataNotAllowed, .internationalRoamingOff, .callIsActive,
-        .secureConnectionFailed,
+    /// servidor", separados pelo tipo de falha — não um erro do pedido.
+    private static let codigosSemRede: Set<URLError.Code> = [
+        .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
+        .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff,
+        .callIsActive,
     ]
 
+    private static let codigosServidorNaoRespondeu: Set<URLError.Code> = [
+        .timedOut, .networkConnectionLost, .secureConnectionFailed,
+    ]
+
+    static func tipo(_ error: Error) -> TipoDeFalhaDeConexao? {
+        guard let codigo = codigoDoErro(error) else { return nil }
+        if codigosSemRede.contains(codigo) { return .semRede }
+        if codigosServidorNaoRespondeu.contains(codigo) { return .servidorNaoRespondeu }
+        return nil
+    }
+
     static func eh(_ error: Error) -> Bool {
-        if let urlError = error as? URLError { return codigos.contains(urlError.code) }
+        tipo(error) != nil
+    }
+
+    private static func codigoDoErro(_ error: Error) -> URLError.Code? {
+        if let urlError = error as? URLError { return urlError.code }
         let nsError = error as NSError
-        guard nsError.domain == NSURLErrorDomain else { return false }
-        return codigos.contains(URLError.Code(rawValue: nsError.code))
+        guard nsError.domain == NSURLErrorDomain else { return nil }
+        return URLError.Code(rawValue: nsError.code)
     }
 }
 
