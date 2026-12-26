@@ -711,7 +711,10 @@ conta é a do `Services/GastoEmMoeda.swift` (lista de moedas, `converter` em
 `Decimal`, texto "€ 12,50 a 6,21", última cotação por moeda no
 `UserDefaults`); os textos de tela ficam em `Services/MoedaNaTela.swift`
 (`lerCotacao` com até 6 casas, `textoCotacao`, `textoApoioCotacao`,
-`textoConversao`).
+`textoConversao`). A cotação lembrada é da pessoa logada, não do aparelho:
+toda saída de sessão chama `apagarCotacoes` →
+`GastoEmMoeda.apagarUltimasCotacoes`, que remove todas as chaves
+`gastoEmMoeda.ultimaCotacao.` e nada mais.
 
 - Viagem: "Moeda da viagem" no `NewCicloView` (padrão Real,
   `FormularioViagem.moeda`), enviada no `createNewCiclo`/`editCiclo`. Só
@@ -1368,8 +1371,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   entre os pendentes, só os ids de `AvisoDiaria.ehIdDeAviso`, prefixos
   `80-`/`passou-`; as chaves `avisosDiariaEnviados` não mudam) e
   `apagarRelatoriosExportados` (`relatorio_*` da pasta temporária; falha só
-  vai ao log, sem nome de arquivo). `AuthService.deTeste()` deixa as três
-  vazias.
+  vai ao log, sem nome de arquivo) e `apagarCotacoes`
+  (`GastoEmMoeda.apagarUltimasCotacoes`). `AuthService.deTeste()` deixa as
+  quatro vazias.
 - Permissão (regra 7), só em dois momentos: ligar a chave "Lembrete de fim
   do dia" do Perfil (`pedirPermissaoAoLigar`) e salvar um gasto numa viagem
   `.durante` no `ConfirmarGastoView` (`pedirPermissaoDepoisDoGasto`, chave
@@ -1429,9 +1433,11 @@ aparelho: toda saída de sessão (`AuthService.encerrarSessao`) chama
 `apagarConsentimentosDeLeitura` → `Consentimento.apagar`, removendo só essas
 duas chaves; as demais preferências ficam. O `init` do `AuthService` recebe
 `defaultsDeConsentimento` (padrão `.standard`), para o teste usar uma suíte
-isolada. `AuthService.deTeste` e o serviço dos testes de exclusão deixam a
-costura vazia; o caminho real é coberto em
-`ConsentimentoTests.logoutApagaLeituraEAvisoSemTocarNoResto`.
+isolada; o mesmo defaults monta a costura `apagarCotacoes` da saída de
+sessão. `AuthService.deTeste` e o serviço dos testes de exclusão deixam as
+duas costuras vazias; o caminho real é coberto em
+`ConsentimentoTests.logoutApagaLeituraEAvisoSemTocarNoResto` e
+`ConsentimentoTests.logoutApagaCotacoesSemTocarNoResto`.
 
 ### Assinatura no app (I1, StoreKit 2)
 

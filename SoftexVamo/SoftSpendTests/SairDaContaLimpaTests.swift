@@ -3,13 +3,15 @@ import Foundation
 @testable import SoftSpend
 
 /// Limpeza de privacidade em toda saída de sessão: os avisos de diária
-/// não ficam na Central e os relatórios exportados não ficam no aparelho.
+/// não ficam na Central, os relatórios exportados não ficam no aparelho e
+/// as últimas cotações não passam para a próxima conta.
 @Suite(.serialized)
 @MainActor
 struct SairDaContaLimpaTests {
     private final class Contagem {
         var avisos = 0
         var relatorios = 0
+        var cotacoes = 0
     }
 
     private func servicoContando() -> (auth: AuthService, contagem: Contagem) {
@@ -21,12 +23,14 @@ struct SairDaContaLimpaTests {
         auth.desligarBloqueio = {}
         auth.apagarAvisosDeDiaria = { contagem.avisos += 1 }
         auth.apagarRelatoriosExportados = { contagem.relatorios += 1 }
+        auth.apagarCotacoes = { contagem.cotacoes += 1 }
         return (auth, contagem)
     }
 
     private func esperarUmaChamadaDeCada(em contagem: Contagem) {
         #expect(contagem.avisos == 1)
         #expect(contagem.relatorios == 1)
+        #expect(contagem.cotacoes == 1)
     }
 
     @Test func logoutChamaCadaCosturaUmaVez() {
