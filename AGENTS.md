@@ -1337,8 +1337,8 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
   gatilho ler o ano certo no calendário budista ou japonês. Testes em
   `LembreteFimDoDiaTests.swift`.
 - `Services/CentralDeLembretes.swift`: protocolo `CentralDeLembretes`
-  (`idsPendentes`, `adicionar`, `remover(ids:)`, `permissao`,
-  `pedirPermissao`) e a real `CentralDeLembretesDoSistema`
+  (`idsPendentes`, `adicionar`, `remover(ids:)`, `removerEntregues`,
+  `permissao`, `pedirPermissao`) e a real `CentralDeLembretesDoSistema`
   (`UNCalendarNotificationTrigger` com `DateComponents` sem `timeZone`, sem
   `repeats`; mesmo `id` substitui — as 20h seguem o fuso do iPhone).
 - `Services/LembreteFimDoDiaApp.swift`: `replanejar(ciclos:userId:agora:)`
@@ -1363,12 +1363,13 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - Toda saída de sessão (`AuthService.encerrarSessao`: sair, login ilegível,
   sessão recusada e a exclusão de conta) chama `apagarLembretes`
   (`removerTodos`, sem olhar chave nem espaço), `apagarAvisosDeDiaria`
-  (`AvisoDiaria.removerDaCentral`: `removeAllDeliveredNotifications` tira
-  todos os entregues do app; entre os pendentes, só os ids de
-  `AvisoDiaria.ehIdDeAviso`, prefixos `80-`/`passou-`; as chaves
-  `avisosDiariaEnviados` não mudam) e `apagarRelatoriosExportados`
-  (`relatorio_*` da pasta temporária; falha só vai ao log, sem nome de
-  arquivo). `AuthService.deTeste()` deixa as três vazias.
+  (`AvisoDiaria.removerDaCentral(central:)`, com a central do sistema por
+  padrão: `removeAllDeliveredNotifications` tira todos os entregues do app;
+  entre os pendentes, só os ids de `AvisoDiaria.ehIdDeAviso`, prefixos
+  `80-`/`passou-`; as chaves `avisosDiariaEnviados` não mudam) e
+  `apagarRelatoriosExportados` (`relatorio_*` da pasta temporária; falha só
+  vai ao log, sem nome de arquivo). `AuthService.deTeste()` deixa as três
+  vazias.
 - Permissão (regra 7), só em dois momentos: ligar a chave "Lembrete de fim
   do dia" do Perfil (`pedirPermissaoAoLigar`) e salvar um gasto numa viagem
   `.durante` no `ConfirmarGastoView` (`pedirPermissaoDepoisDoGasto`, chave
@@ -1384,7 +1385,9 @@ Spec: `docs/cartao-sem-open-finance.md` §1 (partes A e B implementadas).
 - O `CiclosViewModel` lê o usuário por `lerUsuario` (padrão
   `AuthService.shared.currentUser`), injetável nos testes.
 - Testes em `SoftSpendTests/LembreteFimDoDiaAgendaTests.swift`
-  (`CentralDeLembretesFalsa`, `TarefasDeLembrete`).
+  (`CentralDeLembretesFalsa`, `TarefasDeLembrete`) e em
+  `SoftSpendTests/AvisoDiariaLimpezaTests.swift` (limpeza dos avisos na
+  mesma central falsa).
 
 ### Bloqueio do app (Face ID, Touch ID ou código)
 

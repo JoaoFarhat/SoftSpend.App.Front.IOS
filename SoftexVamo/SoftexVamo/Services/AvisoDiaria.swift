@@ -291,19 +291,19 @@ enum AvisoDiaria: Equatable {
     /// remove pela fila dele. As chaves de avisos já dados no `UserDefaults`
     /// ficam como estão.
     @discardableResult
-    static func removerDaCentral() -> Task<Void, Never> {
-        let central = UNUserNotificationCenter.current()
-        central.removeAllDeliveredNotifications()
+    static func removerDaCentral(
+        central: CentralDeLembretes = CentralDeLembretesDoSistema.compartilhada
+    ) -> Task<Void, Never> {
+        central.removerEntregues()
         return Task { @MainActor in
-            let ids = await central.pendingNotificationRequests()
-                .map(\.identifier)
+            let ids = await central.idsPendentes()
                 .filter { ehIdDeAviso($0) }
             if !ids.isEmpty {
-                central.removePendingNotificationRequests(withIdentifiers: ids)
+                await central.remover(ids: ids)
             }
             // Um aviso que era pendente na leitura pode ter sido entregue
             // durante o `await`: a segunda limpeza cobre essa janela.
-            central.removeAllDeliveredNotifications()
+            central.removerEntregues()
         }
     }
 }

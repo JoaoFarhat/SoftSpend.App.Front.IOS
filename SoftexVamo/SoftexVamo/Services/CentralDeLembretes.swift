@@ -2,8 +2,9 @@
 //  CentralDeLembretes.swift
 //  SoftSpend
 //
-//  Porta das notificações agendadas do lembrete de fim do dia
-//  (`LembreteFimDoDiaApp`). O app usa a central do sistema
+//  Porta das notificações locais: os lembretes agendados de fim do dia
+//  (`LembreteFimDoDiaApp`) e a limpeza dos avisos de diária na saída da
+//  conta (`AvisoDiaria`). O app usa a central do sistema
 //  (`UNUserNotificationCenter`); os testes, uma central em memória.
 //
 
@@ -38,9 +39,9 @@ nonisolated struct PedidoDeLembrete: Equatable, Sendable {
     let corpo: String
 }
 
-/// O que o lembrete usa da central de notificações. Só lida com pedidos
-/// agendados; os avisos de diária (`AvisoDiaria`, `80-`/`passou-`) não
-/// passam por aqui.
+/// O que o app usa da central de notificações: agenda os lembretes de fim
+/// do dia e, na saída da conta, tira os avisos de diária pendentes e todas
+/// as notificações entregues.
 protocol CentralDeLembretes: AnyObject {
     /// Identificadores de todos os pedidos pendentes (de qualquer tipo).
     func idsPendentes() async -> [String]
@@ -48,6 +49,8 @@ protocol CentralDeLembretes: AnyObject {
     func adicionar(_ pedido: PedidoDeLembrete) async throws
     /// Tira os pendentes com esses `id`s (os outros ficam).
     func remover(ids: [String]) async
+    /// Tira todas as notificações entregues do app.
+    func removerEntregues()
     func permissao() async -> PermissaoDeLembrete
     /// Abre o pedido do sistema. Devolve `true` se a pessoa permitiu.
     func pedirPermissao() async -> Bool
@@ -77,6 +80,10 @@ final class CentralDeLembretesDoSistema: CentralDeLembretes {
     func remover(ids: [String]) async {
         guard !ids.isEmpty else { return }
         centro.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    func removerEntregues() {
+        centro.removeAllDeliveredNotifications()
     }
 
     func permissao() async -> PermissaoDeLembrete {

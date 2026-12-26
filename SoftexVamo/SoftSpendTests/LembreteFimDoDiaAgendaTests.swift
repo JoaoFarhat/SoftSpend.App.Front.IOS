@@ -9,11 +9,14 @@ import SwiftData
 final class CentralDeLembretesFalsa: CentralDeLembretes {
     var lembretes: [String: PedidoDeLembrete] = [:]
     var outros: Set<String> = []
+    /// Notificações já entregues, de qualquer tipo.
+    var entregues: Set<String> = []
     var estado: PermissaoDeLembrete
     /// Resposta da pessoa ao pedido do sistema.
     var permitirAoPedir = true
     private(set) var pedidosDePermissao = 0
     private(set) var remocoes = 0
+    private(set) var limpezasDeEntregues = 0
     private(set) var adicoes: [String: Int] = [:]
 
     init(permissao: PermissaoDeLembrete = .permitida) {
@@ -37,6 +40,11 @@ final class CentralDeLembretesFalsa: CentralDeLembretes {
             lembretes[id] = nil
             outros.remove(id)
         }
+    }
+
+    func removerEntregues() {
+        limpezasDeEntregues += 1
+        entregues.removeAll()
     }
 
     func permissao() async -> PermissaoDeLembrete { estado }
