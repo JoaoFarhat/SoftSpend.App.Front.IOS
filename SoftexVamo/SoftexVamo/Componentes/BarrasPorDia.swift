@@ -28,20 +28,49 @@ struct BarrasPorDia: View {
     let dias: [DiaResumo]
     let aoTocar: (DiaResumo) -> Void
 
+    private nonisolated static let larguraBarra: CGFloat = 44
+    private nonisolated static let espacoEntreBarras: CGFloat = 6
+
     /// Altura que representa 100% da diária.
     @ScaledMetric(relativeTo: .body) private var alturaDiaria: CGFloat = 50
 
+    nonisolated static func cabemSemRolar(largura: CGFloat, quantidade: Int) -> Bool {
+        guard quantidade > 0 else { return true }
+        return largura >= larguraMinima(quantidade: quantidade)
+    }
+
+    private nonisolated static func larguraMinima(quantidade: Int) -> CGFloat {
+        guard quantidade > 0 else { return 0 }
+        return larguraBarra * CGFloat(quantidade) + espacoEntreBarras * CGFloat(quantidade - 1)
+    }
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 6) {
-            ForEach(dias) { dia in
-                Button { aoTocar(dia) } label: { coluna(dia) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(textoAcessivelBarra(dia))
+        ViewThatFits(in: .horizontal) {
+            fileira(larguraFixa: false)
+                .frame(
+                    minWidth: Self.larguraMinima(quantidade: dias.count),
+                    idealWidth: Self.larguraMinima(quantidade: dias.count),
+                    maxWidth: .infinity,
+                    alignment: .leading
+                )
+            ScrollView(.horizontal, showsIndicators: false) {
+                fileira(larguraFixa: true)
             }
         }
     }
 
-    private func coluna(_ dia: DiaResumo) -> some View {
+    private func fileira(larguraFixa: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: Self.espacoEntreBarras) {
+            ForEach(dias) { dia in
+                Button { aoTocar(dia) } label: { coluna(dia, larguraFixa: larguraFixa) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(textoAcessivelBarra(dia))
+                    .accessibilityHint("Ver o total do dia")
+            }
+        }
+    }
+
+    private func coluna(_ dia: DiaResumo, larguraFixa: Bool) -> some View {
         VStack(spacing: 6) {
             barra(dia)
                 .frame(height: alturaDiaria * 1.25, alignment: .bottom)
@@ -52,7 +81,11 @@ struct BarrasPorDia: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }
-        .frame(maxWidth: .infinity)
+        .frame(
+            minWidth: larguraFixa ? Self.larguraBarra : nil,
+            idealWidth: larguraFixa ? Self.larguraBarra : nil,
+            maxWidth: larguraFixa ? Self.larguraBarra : .infinity
+        )
         .contentShape(Rectangle())
     }
 
