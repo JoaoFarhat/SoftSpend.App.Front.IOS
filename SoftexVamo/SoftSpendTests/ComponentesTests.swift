@@ -48,6 +48,18 @@ struct ComponentesTests {
         #expect(textoAcessivelBarra(hoje) == "Hoje, 23 de julho, gastou R$ 147,70")
     }
 
+    @Test func cabemSemRolar() {
+        #expect(BarrasPorDia.cabemSemRolar(largura: 320, quantidade: 6))
+        #expect(!BarrasPorDia.cabemSemRolar(largura: 320, quantidade: 7))
+        #expect(BarrasPorDia.cabemSemRolar(largura: 344, quantidade: 7))
+        #expect(!BarrasPorDia.cabemSemRolar(largura: 343.9, quantidade: 7))
+        #expect(!BarrasPorDia.cabemSemRolar(largura: 320, quantidade: 30))
+        #expect(BarrasPorDia.cabemSemRolar(largura: 44, quantidade: 1))
+        #expect(!BarrasPorDia.cabemSemRolar(largura: 43.9, quantidade: 1))
+        #expect(BarrasPorDia.cabemSemRolar(largura: 494, quantidade: 10))
+        #expect(BarrasPorDia.cabemSemRolar(largura: 0, quantidade: 0))
+    }
+
     @Test func periodo() {
         #expect(periodoPorExtenso(de: dia(20), ate: dia(25)) == "20 a 25 de julho")
         #expect(periodoPorExtenso(de: dia(28), ate: dia(2, 8)) == "28 de julho a 2 de agosto")
