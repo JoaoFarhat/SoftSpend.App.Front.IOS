@@ -332,8 +332,8 @@ struct LancamentoGastoTests {
         #expect(await portaoChegou(leitura.portao))
 
         rascunho.receberArquivo(url, ler: true)
-        if let preparacao = rascunho.tarefaPreparacaoComprovante {
-            _ = await preparacao.value
+        if let aberturaEmAndamento = rascunho.tarefaAberturaArquivo {
+            _ = await aberturaEmAndamento.value
         }
         #expect(rascunho.comprovanteEhPdf)
         #expect(rascunho.lendo == false)
@@ -355,10 +355,10 @@ struct LancamentoGastoTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("nota-injetada.pdf")
 
         rascunho.receberArquivo(url, ler: false)
-        let preparacao = try #require(rascunho.tarefaPreparacaoComprovante)
+        let aberturaEmAndamento = try #require(rascunho.tarefaAberturaArquivo)
         #expect(await abertura.aguardarChegada(naChamada: 0))
         abertura.liberar(chamada: 0)
-        _ = await preparacao.value
+        _ = await aberturaEmAndamento.value
 
         #expect(abertura.executouForaDoMainActor)
     }
@@ -371,11 +371,11 @@ struct LancamentoGastoTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("nota-injetada.png")
 
         rascunho.receberArquivo(url, ler: false)
-        let preparacao = try #require(rascunho.tarefaPreparacaoComprovante)
+        let aberturaEmAndamento = try #require(rascunho.tarefaAberturaArquivo)
         #expect(await abertura.aguardarChegada(naChamada: 0))
         rascunho.removerComprovante()
         abertura.liberar(chamada: 0)
-        _ = await preparacao.value
+        _ = await aberturaEmAndamento.value
 
         #expect(rascunho.imagem == nil)
         #expect(rascunho.dadosComprovante == nil)
@@ -392,17 +392,17 @@ struct LancamentoGastoTests {
         let segundo = FileManager.default.temporaryDirectory.appendingPathComponent("segundo.pdf")
 
         rascunho.receberArquivo(primeiro, ler: false)
-        let preparacaoPrimeiro = try #require(rascunho.tarefaPreparacaoComprovante)
+        let aberturaPrimeiro = try #require(rascunho.tarefaAberturaArquivo)
         #expect(await abertura.aguardarChegada(naChamada: 0))
 
         rascunho.receberArquivo(segundo, ler: false)
-        let preparacaoSegundo = try #require(rascunho.tarefaPreparacaoComprovante)
+        let aberturaSegundo = try #require(rascunho.tarefaAberturaArquivo)
         #expect(await abertura.aguardarChegada(naChamada: 1))
-        _ = await preparacaoSegundo.value
+        _ = await aberturaSegundo.value
         #expect(rascunho.dadosComprovante == pdfSegundo)
 
         abertura.liberar(chamada: 0)
-        _ = await preparacaoPrimeiro.value
+        _ = await aberturaPrimeiro.value
 
         #expect(abertura.chamadasFeitas == 2)
         #expect(rascunho.dadosComprovante == pdfSegundo)
@@ -417,8 +417,8 @@ struct LancamentoGastoTests {
         let rascunho = RascunhoGasto(dia: nil)
 
         rascunho.receberArquivo(url, ler: false)
-        if let preparacao = rascunho.tarefaPreparacaoComprovante {
-            _ = await preparacao.value
+        if let aberturaEmAndamento = rascunho.tarefaAberturaArquivo {
+            _ = await aberturaEmAndamento.value
         }
 
         #expect(rascunho.comprovanteEhPdf)
@@ -437,7 +437,7 @@ struct LancamentoGastoTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("nota-injetada.pdf")
 
         rascunho.receberArquivo(url, ler: false)
-        let preparacao = try #require(rascunho.tarefaPreparacaoComprovante)
+        let aberturaEmAndamento = try #require(rascunho.tarefaAberturaArquivo)
         #expect(await abertura.aguardarChegada(naChamada: 0))
         let vm = cenario.vm
         let salvamento = Task { try await rascunho.salvar(em: vm) }
@@ -446,7 +446,7 @@ struct LancamentoGastoTests {
 
         abertura.liberar(chamada: 0)
         try await salvamento.value
-        _ = await preparacao.value
+        _ = await aberturaEmAndamento.value
 
         let gastos = try cenario.ctx.fetch(FetchDescriptor<GastosDia>())
         let gasto = try #require(gastos.first)
@@ -454,6 +454,57 @@ struct LancamentoGastoTests {
         #expect(gasto.comprovanteMime == "application/pdf")
         let notaGravada = try #require(try gasto.lerComprovante(crypto: cenario.crypto))
         #expect(notaGravada == pdf)
+    }
+
+    @Test func erroDeArquivoNaoPerdeFotoEmCodificacaoAoSalvar() async throws {
+        let cenario = try cenarioDeLancamento()
+        let foto = imagemTeste()
+        let dadosEsperados = try #require(NotaFiscal.codificar(foto))
+        let portaoCodificacao = Portao()
+        let abertura = AberturaDeArquivoFalsa(
+            respostas: [.erro("arquivo inválido")], segurarChamadas: [0]
+        )
+        let rascunho = RascunhoGasto(
+            dia: cenario.dia,
+            abrirArquivo: { url in abertura.abrir(url) },
+            codificarComprovante: { _ in
+                await portaoCodificacao.esperar()
+                return dadosEsperados
+            }
+        )
+        rascunho.titulo = "Almoço"
+        rascunho.valorTexto = "25,00"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("arquivo-invalido.pdf")
+
+        rascunho.receberImagem(foto, ler: false)
+        let codificacao = try #require(rascunho.tarefaPreparacaoComprovante)
+        #expect(await portaoChegou(portaoCodificacao))
+
+        rascunho.receberArquivo(url, ler: false)
+        let aberturaEmAndamento = try #require(rascunho.tarefaAberturaArquivo)
+        #expect(await abertura.aguardarChegada(naChamada: 0))
+        abertura.liberar(chamada: 0)
+        _ = await aberturaEmAndamento.value
+        #expect(rascunho.aviso == "arquivo inválido")
+        #expect(rascunho.imagem === foto)
+        #expect(rascunho.dadosComprovante == nil)
+        #expect(rascunho.tarefaPreparacaoComprovante != nil)
+
+        let vm = cenario.vm
+        let salvamento = Task { try await rascunho.salvar(em: vm) }
+        #expect(await esperarAte { rascunho.salvando })
+        #expect(try cenario.ctx.fetch(FetchDescriptor<GastosDia>()).isEmpty)
+
+        await portaoCodificacao.liberar()
+        try await salvamento.value
+        _ = await codificacao.value
+
+        let gastos = try cenario.ctx.fetch(FetchDescriptor<GastosDia>())
+        let gasto = try #require(gastos.first)
+        #expect(gastos.count == 1)
+        #expect(gasto.comprovanteMime == "image/jpeg")
+        let notaGravada = try #require(try gasto.lerComprovante(crypto: cenario.crypto))
+        #expect(notaGravada == dadosEsperados)
     }
 
     @Test func trocarFotoNaoAplicaLeituraCanceladaDaAnterior() async {

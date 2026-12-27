@@ -299,6 +299,10 @@ typealias LeituraDeComprovante = @MainActor (
 
 typealias AberturaDeArquivo = @Sendable (_ url: URL) -> NotaFiscal.Arquivo
 
+typealias CodificacaoDeComprovante = @Sendable (
+    _ imagem: NotaFiscal.ImagemParaProcessamento
+) async -> Data?
+
 // MARK: - Rascunho do gasto
 
 /// Estado e ações do gasto sendo lançado ou editado (tela 10), sem visual.
@@ -346,15 +350,23 @@ final class RascunhoGasto {
     private(set) var valorAntesDaEdicao: Decimal = 0
     private(set) var diaOriginal: DiaSoftex?
     private var tarefaLeitura: Task<Void, Never>?
-    /// Preparação da nota nova (abrir um arquivo ou codificar uma foto). O
-    /// trabalho pesado roda fora do MainActor; o Salvar espera por ela para um
-    /// toque rápido não gravar o gasto sem o comprovante.
+    /// Codificação da foto nova. O trabalho pesado roda fora do MainActor; o
+    /// Salvar espera por ela para um toque rápido não gravar o gasto sem o
+    /// comprovante.
     private(set) var tarefaPreparacaoComprovante: Task<Data?, Never>?
-    /// Cada troca/remoção do anexo invalida a preparação anterior: ela pode
+    /// Abertura do arquivo escolhido, antes de ele substituir o anexo
+    /// atual. Fica separada da codificação para um arquivo inválido não
+    /// derrubar uma foto que ainda estava sendo preparada.
+    private(set) var tarefaAberturaArquivo: Task<Void, Never>?
+    /// Cada troca efetiva/remoção do anexo invalida a preparação anterior: ela pode
     /// terminar no filho detached, mas não volta a escrever no rascunho.
     private var geracaoComprovante: UInt64 = 0
+    /// Só ordena as aberturas de Arquivos entre si: escolher um arquivo
+    /// não invalida o comprovante atual antes de saber se ele abre.
+    private var geracaoArquivo: UInt64 = 0
     private let lerComprovante: LeituraDeComprovante
     private let abrirArquivo: AberturaDeArquivo
+    private let codificarComprovante: CodificacaoDeComprovante
 
     // MARK: Moeda (gasto em outra moeda)
 
@@ -485,13 +497,17 @@ final class RascunhoGasto {
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
          },
-         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) }) {
+         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) },
+         codificarComprovante: @escaping CodificacaoDeComprovante = { imagem in
+             await NotaFiscal.codificarEmSegundoPlano(imagem)
+         }) {
         self.dia = dia
         self.moeda = MoedaNaTela.codigoValido(moeda ?? dia?.ciclo?.moeda)
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
         self.lerComprovante = lerComprovante
         self.abrirArquivo = abrirArquivo
+        self.codificarComprovante = codificarComprovante
         divisao = GrupoDaViagem.participantes(dia?.ciclo).map { EdicaoDivisao(grupo: $0) }
     }
 
@@ -502,11 +518,15 @@ final class RascunhoGasto {
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
          },
-         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) }) {
+         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) },
+         codificarComprovante: @escaping CodificacaoDeComprovante = { imagem in
+             await NotaFiscal.codificarEmSegundoPlano(imagem)
+         }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
         self.lerComprovante = lerComprovante
         self.abrirArquivo = abrirArquivo
+        self.codificarComprovante = codificarComprovante
         let guardado: (moeda: String, valor: Decimal, cotacao: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
            let original = gasto.valorOriginal, let cotacao = gasto.cotacao, cotacao > 0 {
@@ -571,11 +591,15 @@ final class RascunhoGasto {
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
          },
-         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) }) {
+         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) },
+         codificarComprovante: @escaping CodificacaoDeComprovante = { imagem in
+             await NotaFiscal.codificarEmSegundoPlano(imagem)
+         }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
         self.lerComprovante = lerComprovante
         self.abrirArquivo = abrirArquivo
+        self.codificarComprovante = codificarComprovante
         self.dia = dia
         let original: (moeda: String, valor: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
@@ -678,8 +702,9 @@ final class RascunhoGasto {
         aplicarImagemEscolhida(nova, ler: ler)
 
         let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: nova)
+        let codificarComprovante = self.codificarComprovante
         let tarefa = Task<Data?, Never> { [weak self] in
-            let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar)
+            let dados = await codificarComprovante(imagemParaCodificar)
             guard let self else { return dados }
             return self.guardarComprovantePreparado(dados, geracao: geracao)
         }
@@ -704,33 +729,39 @@ final class RascunhoGasto {
     }
 
     /// Imagem ou PDF escolhido em Arquivos (PDF não passa pela leitura).
+    /// Escolher o arquivo ainda não substitui o anexo atual: a geração do
+    /// comprovante só é invalidada depois que ele abre, para um arquivo com
+    /// erro não derrubar uma foto que ainda estava sendo codificada.
     func receberArquivo(_ url: URL, ler: Bool) {
-        cancelarLeitura()
-        let geracao = invalidarPreparacaoComprovante()
+        tarefaAberturaArquivo?.cancel()
+        geracaoArquivo += 1
+        let geracaoArquivo = self.geracaoArquivo
+        let geracaoComprovanteInicial = geracaoComprovante
         let abrirArquivo = self.abrirArquivo
-        let tarefa = Task<Data?, Never> { [weak self] in
+        let tarefa = Task<Void, Never> { [weak self] in
             let arquivo = await NotaFiscal.abrirEmSegundoPlano(url, abrir: abrirArquivo)
-            guard let self, self.geracaoComprovante == geracao else { return nil }
+            guard let self,
+                  self.geracaoArquivo == geracaoArquivo,
+                  self.geracaoComprovante == geracaoComprovanteInicial else { return }
             switch arquivo {
             case .pdf(let dados):
+                self.cancelarLeitura()
+                self.tarefaAberturaArquivo = nil
+                _ = self.invalidarPreparacaoComprovante()
                 self.dadosComprovante = dados
                 self.mime = "application/pdf"
                 self.imagem = nil
                 self.removerSalvo = false
-                self.tarefaPreparacaoComprovante = nil
-                return dados
             case .imagem(let nova):
-                self.aplicarImagemEscolhida(nova, ler: ler)
-                let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: nova)
-                let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar)
-                return self.guardarComprovantePreparado(dados, geracao: geracao)
+                self.cancelarLeitura()
+                self.tarefaAberturaArquivo = nil
+                self.receberImagem(nova, ler: ler)
             case .erro(let mensagem):
                 self.aviso = mensagem
-                self.tarefaPreparacaoComprovante = nil
-                return nil
+                self.tarefaAberturaArquivo = nil
             }
         }
-        tarefaPreparacaoComprovante = tarefa
+        tarefaAberturaArquivo = tarefa
     }
 
     func removerComprovante() {
@@ -750,6 +781,8 @@ final class RascunhoGasto {
         geracaoComprovante += 1
         tarefaPreparacaoComprovante?.cancel()
         tarefaPreparacaoComprovante = nil
+        tarefaAberturaArquivo?.cancel()
+        tarefaAberturaArquivo = nil
         return geracaoComprovante
     }
 
@@ -757,8 +790,12 @@ final class RascunhoGasto {
     /// terminar mantém o comportamento de sempre (o gasto sobe com a nota)
     /// sem bloquear a thread principal enquanto isso.
     private func aguardarPreparacaoComprovante() async {
-        guard let tarefa = tarefaPreparacaoComprovante else { return }
-        _ = await tarefa.value
+        if let abertura = tarefaAberturaArquivo {
+            _ = await abertura.value
+        }
+        if let preparacao = tarefaPreparacaoComprovante {
+            _ = await preparacao.value
+        }
     }
 
     private func iniciarLeitura(_ foto: UIImage) {
