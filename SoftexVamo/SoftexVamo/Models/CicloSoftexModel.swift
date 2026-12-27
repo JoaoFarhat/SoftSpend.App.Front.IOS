@@ -116,6 +116,12 @@ nonisolated final class CicloSoftex {
     @Transient
     var membrosAusentesNaResposta: Bool = false
 
+    /// Só na viagem montada de uma resposta do servidor (nunca gravado): o
+    /// `criado_em` que veio, `nil` quando a chave faltou, veio nula ou
+    /// ilegível.
+    @Transient
+    var criadoEmDoServidor: Date? = nil
+
     var criadoEm: Date = Date.now
     var atualizadoEm: Date = Date.now
     var deletadoEm: Date?
@@ -165,6 +171,9 @@ nonisolated final class CicloSoftex {
         // `membros` nulo ou ausente é "não carregado aqui".
         self.membrosJSON = dto.membros.conteudo?.textoJSON
         self.membrosAusentesNaResposta = dto.membros.conteudo == nil
+        // Só troca a hora quando o servidor a mandou (senão fica a da leitura).
+        self.criadoEmDoServidor = dto.criado_em
+        if let criado = dto.criado_em { self.criadoEm = criado }
         self.syncStatus = .synced
     }
 
@@ -252,6 +261,14 @@ nonisolated extension CicloSoftex {
         if !resposta.membrosAusentesNaResposta, membrosJSON != resposta.membrosJSON {
             membrosJSON = resposta.membrosJSON
         }
+    }
+
+    /// Copia a hora de criação de uma viagem montada da resposta: fica a mais
+    /// antiga (`HoraDoServidor.menor`). Vale mesmo com alteração local (a hora
+    /// não é editável nem vai no `PUT`) e não mexe em `syncStatus`.
+    func receberCriadoEmDoServidor(de resposta: CicloSoftex) {
+        let hora = HoraDoServidor.menor(criadoEm, resposta.criadoEmDoServidor)
+        if hora != criadoEm { criadoEm = hora }
     }
 
     /// Tira uma conta da lista de membros guardada, depois que o servidor
