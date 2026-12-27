@@ -204,6 +204,65 @@ struct ConviteDaViagemTests {
         #expect(api.chamadas.isEmpty)
     }
 
+    /// O envio terminou com a tela aberta: o próximo "Gerar código" relê a
+    /// viagem e usa o id que chegou, sem a pessoa sair e voltar.
+    @Test func gerarReleAViagemQuandoOEnvioTermina() async throws {
+        let api = FakeConviteAPI(codigos: ["AAAA1111"])
+        let viagem = try guardarViagemConvite(backendId: nil)
+        let vm = convidar(api)
+        abrir(vm, viagem: viagem)
+
+        await vm.gerar()
+
+        #expect(vm.erro == ConviteDaViagem.fraseViagemNaoEnviada)
+        #expect(api.chamadas.isEmpty)
+
+        viagem.backendId = 7
+        try ctx.save()
+        await vm.gerar()
+
+        #expect(api.chamadas == [.gerar(cicloId: 7)])
+        #expect(vm.codigo == "AAAA1111")
+        #expect(vm.erro == nil)
+    }
+
+    /// A releitura confere o papel de novo: se a viagem virou de convidado,
+    /// o POST não sai.
+    @Test func viagemQueViraDeConvidadoAntesDoGerarNaoChamaServidor() async throws {
+        let api = FakeConviteAPI()
+        let viagem = try guardarViagemConvite(backendId: nil)
+        let vm = convidar(api)
+        abrir(vm, viagem: viagem)
+
+        viagem.backendId = 7
+        viagem.papel = PapelNaViagem.convidado.rawValue
+        try ctx.save()
+        await vm.gerar()
+
+        #expect(api.chamadas.isEmpty)
+        #expect(vm.codigo == nil)
+        #expect(vm.erro == AvisoDaViagem.fraseSoODono)
+    }
+
+    @Test func falhaNaReleituraMostraErroDeLeituraSemChamarServidor() async throws {
+        let api = FakeConviteAPI()
+        let viagem = try guardarViagemConvite(backendId: nil)
+        let vm = convidar(api)
+        var falhar = false
+        vm.abrir {
+            if falhar { throw ErroLeituraConvite.falhou }
+            return try CiclosLocais.comIdOuErro(id: viagem.id, em: ctx)
+        }
+
+        #expect(vm.erro == ConviteDaViagem.fraseViagemNaoEnviada)
+
+        falhar = true
+        await vm.gerar()
+
+        #expect(vm.erro == FrasesDeErroLocal.leitura)
+        #expect(api.chamadas.isEmpty)
+    }
+
     @Test func viagemDeConvidadoNaoChamaServidor() async throws {
         let api = FakeConviteAPI()
         let vm = try convidarAberto(api, papel: .convidado)

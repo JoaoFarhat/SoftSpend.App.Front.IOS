@@ -133,14 +133,17 @@ final class ConvidarViewModel: ObservableObject {
 
     /// `POST /ciclos/{id}/convites`, chamado pelo "Gerar código" (ou pelo
     /// "Gerar novo código" com código na tela). O servidor cancela os códigos
-    /// abertos ao gerar outro. Usa o `backendId` lido na abertura.
+    /// abertos ao gerar outro. Usa o `backendId` lido na abertura; sem ele,
+    /// relê a viagem antes de desistir — o envio pode ter terminado com a
+    /// tela aberta.
     func gerar() async {
         guard !ocupado, jaAbriu else { return }
-        guard let cicloId = backendId else {
-            // Convidado, falha de leitura e viagem ainda não enviada já têm a
-            // frase da abertura; sem ela, a viagem não subiu ao servidor.
-            if erro == nil { erro = ConviteDaViagem.fraseViagemNaoEnviada }
-            return
+        let cicloId: Int
+        if let backendId {
+            cicloId = backendId
+        } else {
+            guard let relido = lerBackendIdDaViagem() else { return }
+            cicloId = relido
         }
         erro = nil
         guard estaConectado() else {
@@ -182,30 +185,48 @@ final class ConvidarViewModel: ObservableObject {
     /// Abertura da tela: só lê a viagem e guarda o id dela no servidor. Não
     /// chama a API — gerar um código aqui cancelaria sem aviso um código já
     /// enviado. A busca é síncrona porque o `ModelContext` pertence ao
-    /// MainActor; a tela a passa dentro do `.task`, nunca lê no `body`.
-    func abrir(buscarCiclo: () throws -> CicloSoftex?) {
+    /// MainActor; a tela a passa dentro do `.task`, nunca lê no `body`. Ela
+    /// fica guardada para o `gerar` reler a viagem que ainda não tinha
+    /// `backendId` na abertura.
+    func abrir(buscarCiclo: @escaping @MainActor () throws -> CicloSoftex?) {
         guard !jaAbriu else { return }
         jaAbriu = true
+        self.buscarCiclo = buscarCiclo
+        lerBackendIdDaViagem()
+    }
+
+    /// Lê a viagem e devolve o id dela no servidor quando ela pode ser
+    /// convidada. Cada motivo de não poder já deixa a frase em `erro`.
+    @discardableResult
+    private func lerBackendIdDaViagem() -> Int? {
         do {
             guard let viagem = try buscarCiclo() else {
                 erro = ConviteDaViagem.fraseInesperada
-                return
+                return nil
             }
             guard viagem.papelNaViagem == .dono else {
                 erro = AvisoDaViagem.fraseSoODono
-                return
+                return nil
             }
-            backendId = viagem.backendId
-            if backendId == nil {
+            guard viagem.deletadoEm == nil else {
+                erro = ConviteDaViagem.fraseInesperada
+                return nil
+            }
+            guard let id = viagem.backendId else {
                 erro = ConviteDaViagem.fraseViagemNaoEnviada
+                return nil
             }
+            backendId = id
+            return id
         } catch {
             erro = FrasesDeErroLocal.leitura
+            return nil
         }
     }
 
     private var backendId: Int?
     private var jaAbriu = false
+    private var buscarCiclo: @MainActor () throws -> CicloSoftex? = { nil }
 
     private func tratar(_ error: Error) {
         switch ConviteDaViagem.classificar(error) {
