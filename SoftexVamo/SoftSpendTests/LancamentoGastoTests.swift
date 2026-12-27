@@ -70,6 +70,13 @@ struct LancamentoGastoTests {
         #expect(valor("abc") == 0)
     }
 
+    @Test func valorColadoEmFormatoAmericanoViraMilhares() {
+        let r = RascunhoGasto(dia: nil)
+        r.valorTexto = "1,234.56"
+
+        #expect(r.valorDigitado == dec("1234.56"))
+    }
+
     /// Título só com espaços ou quebra de linha (colado da notificação, por
     /// exemplo) não libera o Salvar: antes `podeSalvar` aparava só
     /// `.whitespaces`, o envio aparava com `.whitespacesAndNewlines` e o

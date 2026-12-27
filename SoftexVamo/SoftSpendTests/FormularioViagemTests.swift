@@ -345,6 +345,14 @@ struct FormularioViagemTests {
         #expect(lerValorDigitado("1,2,3") == nil)
     }
 
+    @Test func leValorColadoEmFormatoAmericano() {
+        #expect(lerValorDigitado("1,234.56") == dec("1234.56"))
+        #expect(lerValorDigitado("R$ 1,234.56") == dec("1234.56"))
+        #expect(lerValorDigitado("1,234,567.89") == dec("1234567.89"))
+        #expect(lerValorDigitado("12,345.6") == dec("12345.60"))
+        #expect(lerValorDigitado("1.234,56") == dec("1234.56"))
+    }
+
     // MARK: Salvar
 
     @Test func criarViagemDeSeisDiasDigitandoSoADiariaSalvaTotal2700() async throws {
