@@ -1964,20 +1964,38 @@ final class CiclosViewModel: ObservableObject {
         novoGasto.divisaoJSON = JSONLivre.texto(de: divisao)
         quemPagou.aplicar(em: novoGasto)
 
-        if let comprovante {
-            // A chave indisponível falha o lançamento inteiro: a tela avisa e o
-            // rascunho fica para tentar de novo, sem gasto salvo sem a nota.
-            try novoGasto.gravarComprovante(comprovante, crypto: crypto)
+        // Sem `await` daqui até o save: a viagem que recebe o valor é a mesma
+        // que o desfazer corrige.
+        let ciclo = self.atualCiclo
+        var somouNoTotal = false
+        do {
+            if let comprovante {
+                // A chave indisponível falha o lançamento inteiro: a tela avisa e o
+                // rascunho fica para tentar de novo, sem gasto salvo sem a nota.
+                try novoGasto.gravarComprovante(comprovante, crypto: crypto)
+            }
+
+            modelContext.insert(novoGasto)
+
+            ciclo.gasto_total += novoGasto.valor
+            somouNoTotal = true
+            if self.index < self.allCiclos.count {
+                self.allCiclos[self.index] = ciclo
+            }
+
+            try salvarContexto(modelContext)
+        } catch {
+            // Desfaz só este lançamento (molde do `RegistroApplePay.gravarGasto`):
+            // o `GastosDia(dia:)` já pode estar no contexto pela relação com o
+            // dia, e um save que falha deixa tudo pendente. Sem isto, o próximo
+            // save de qualquer coisa gravaria o gasto que a tela disse não ter
+            // salvo (e um segundo toque em Salvar o duplicaria, somando o valor
+            // duas vezes). Nunca `rollback`: apagaria alterações de outras telas.
+            if somouNoTotal { ciclo.gasto_total -= novoGasto.valor }
+            novoGasto.dia = nil
+            if novoGasto.modelContext != nil { modelContext.delete(novoGasto) }
+            throw error
         }
-
-        modelContext.insert(novoGasto)
-
-        self.atualCiclo.gasto_total += novoGasto.valor
-        if self.index < self.allCiclos.count {
-            self.allCiclos[self.index] = self.atualCiclo
-        }
-
-        try salvarContexto(modelContext)
         // Dia com gasto não recebe o lembrete daquela noite.
         atualizarDepoisDeGravar()
 
@@ -2072,10 +2090,19 @@ final class CiclosViewModel: ObservableObject {
             return
         }
 
-        self.atualCiclo.gasto_total -= gasto.valor
+        // Estado de antes, para desfazer se o save falhar (o `recomecar` mexe
+        // em quatro deles). Sem `await` daqui até o save.
+        let ciclo = self.atualCiclo
+        let deletadoEmAntes = gasto.deletadoEm
+        let syncStatusAntes = gasto.syncStatus
+        let syncErrorAntes = gasto.syncError
+        let tentativasAntes = gasto.tentativas
+        let proximaTentativaEmAntes = gasto.proximaTentativaEm
+
+        ciclo.gasto_total -= gasto.valor
 
         if self.index < self.allCiclos.count {
-            self.allCiclos[self.index] = self.atualCiclo
+            self.allCiclos[self.index] = ciclo
         }
 
         // Sempre marca (com ou sem backendId): o syncDeletions decide. Com envio
@@ -2088,7 +2115,21 @@ final class CiclosViewModel: ObservableObject {
         if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.deletadoEm = Date()
         gasto.syncStatus = .pending
-        try salvarContexto(modelContext)
+        do {
+            try salvarContexto(modelContext)
+        } catch {
+            // A tela diz "não foi possível apagar": o gasto volta vivo e o
+            // total volta, senão o segundo toque sairia calado (idempotente) e
+            // a exclusão só gravaria no próximo save de outra coisa. Só esta
+            // operação é desfeita, nunca `rollback`.
+            gasto.deletadoEm = deletadoEmAntes
+            gasto.syncStatus = syncStatusAntes
+            gasto.syncError = syncErrorAntes
+            gasto.tentativas = tentativasAntes
+            gasto.proximaTentativaEm = proximaTentativaEmAntes
+            ciclo.gasto_total += gasto.valor
+            throw error
+        }
         // Era o único gasto do dia: o lembrete daquela noite volta.
         atualizarDepoisDeGravar()
 

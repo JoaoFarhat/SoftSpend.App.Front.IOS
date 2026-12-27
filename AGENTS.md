@@ -688,6 +688,19 @@ fechar a tela. Testes em
 `SoftSpendTests/ApagarGastoDuasVezesTests.swift`, `CiclosViewModelTests.swift`,
 `LancamentoGastoTests.swift` e `DiaApagadoTests.swift`.
 
+**Falha ao gravar gasto novo ou apagado (só iOS; no Android o Room desfaz)**:
+um save que falha deixa as alterações pendentes no `ModelContext`, e o
+próximo save de qualquer coisa as gravaria. Por isso o `createNewGasto`, em
+qualquer falha depois de criar o `GastosDia` (cifra da nota ou save), tira o
+valor do `gasto_total` (só se já somou), faz `novoGasto.dia = nil`, o
+`delete` quando ele está no contexto (a relação com o dia já o põe lá) e
+relança o mesmo erro — molde do `RegistroApplePay.gravarGasto`. O
+`deleteGasto` guarda `deletadoEm`, `syncStatus`, `syncError`, `tentativas` e
+`proximaTentativaEm` antes (o `recomecar` mexe neles) e, se o save falha,
+volta os cinco e o total e relança. Nunca `modelContext.rollback()`
+(apagaria alterações de outras telas). `editGasto`, viagem e nota ficam
+como estão. Testes em `SoftSpendTests/FalhaAoGravarGastoTests.swift`.
+
 **Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
 (do `GastosDia` do V2) e `CicloCreateRequest`/`CicloUpdateRequest` levam
