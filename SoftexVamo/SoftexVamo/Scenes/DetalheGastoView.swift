@@ -92,6 +92,13 @@ struct DetalheGastoView: View {
                             .monospacedDigit()
                             .foregroundStyle(Tema.textoFraco)
                     }
+                    // Quem pagou ("Pago: Do próprio bolso"); sem marca, nada.
+                    if let pago = QuemPagouNaTela.textoDetalhe(gasto.quemPagou) {
+                        Text(pago)
+                            .font(.subheadline)
+                            .foregroundStyle(Tema.textoFraco)
+                            .padding(.top, 2)
+                    }
                     // Viagem compartilhada: quem lançou ("Lançado por Ana" ou
                     // "por você"). Sem quem lançou, ou viagem só do dono, nada.
                     if let lancadoPor = MembrosNaTela.textoLancadoPor(

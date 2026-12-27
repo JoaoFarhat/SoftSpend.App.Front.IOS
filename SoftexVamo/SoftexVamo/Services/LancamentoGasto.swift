@@ -379,6 +379,20 @@ final class RascunhoGasto {
         return .definir(nova)
     }
 
+    // MARK: Quem pagou
+
+    /// A marca escolhida no campo "Quem pagou" (`nil` = "Não informado").
+    var quemPagou: QuemPagou? = nil
+    /// A marca gravada no gasto em edição. `nil` no gasto novo e no "Lançar
+    /// de novo", que não copia a marca.
+    private(set) var quemPagouInicial: QuemPagou? = nil
+
+    /// Escolher a mesma marca que já estava não manda `pago_por`: só a troca
+    /// liga o `pagoPorMexido` (e o `PUT` leva a chave, `null` em "Não informado").
+    var mudancaNoQuemPagou: MudancaNoQuemPagou {
+        quemPagou == quemPagouInicial ? .manter : .definir(quemPagou)
+    }
+
     var temComprovante: Bool {
         dadosComprovante != nil || imagem != nil || (comprovanteSalvo && !removerSalvo)
     }
@@ -456,6 +470,8 @@ final class RascunhoGasto {
         diaOriginal = gasto.dia
         criadoEm = gasto.criadoEm
         mime = gasto.comprovanteMime
+        quemPagou = gasto.quemPagou
+        quemPagouInicial = gasto.quemPagou
         if let grupo = GrupoDaViagem.participantes(gasto.dia?.ciclo) {
             let guardada = gasto.divisao
             if gasto.divisaoJSON != nil && guardada == nil {
@@ -707,7 +723,7 @@ final class RascunhoGasto {
         if let gastoId {
             try await viewModel.editGasto(gastoId: gastoId, novoDia: dia, titulo: titulo,
                                           value: valor, categoria: categoria, moeda: moedaDoGasto,
-                                          divisao: mudancaNaDivisao)
+                                          divisao: mudancaNaDivisao, quemPagou: mudancaNoQuemPagou)
             lembrarCotacao(moedaDoGasto)
             do {
                 if let dadosComprovante {
@@ -734,7 +750,8 @@ final class RascunhoGasto {
                                                comprovante: dadosComprovante, comprovanteMime: mime,
                                                moedaOriginal: moedaOriginal, valorOriginal: valorOriginal,
                                                cotacao: cotacaoUsada,
-                                               divisao: divisao?.divisao(valor: valor))
+                                               divisao: divisao?.divisao(valor: valor),
+                                               quemPagou: mudancaNoQuemPagou)
             lembrarCotacao(moedaDoGasto)
         }
     }
