@@ -38,6 +38,9 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var papel: String = "dono"
         /// `membros` da resposta; `nil` = "não carregado" (`null`).
         var membros: JSONLivre? = nil
+        /// `criado_em` recebido no `POST` (o servidor o guarda e devolve);
+        /// `nil` = o pedido veio sem a hora (a resposta também vem sem).
+        var criadoEm: Date? = nil
     }
 
     nonisolated struct DiaRemoto: Sendable {
@@ -70,12 +73,20 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
         var pagoPor: String? = nil
         /// `lancado_por`: quem fez o `POST` (`contaLogada`).
         var lancadoPor: String? = nil
+        /// `criado_em` recebido no `POST` (o `PUT` nunca o muda).
+        var criadoEm: Date? = nil
     }
 
     /// Pedido de gasto recebido (POST ou PUT), na ordem das chamadas.
     nonisolated enum PedidoGasto: Sendable {
         case criar(GastoCreateRequest)
         case editar(gastoId: Int, GastoUpdateRequest)
+    }
+
+    /// Pedido de viagem recebido (POST ou PUT), na ordem das chamadas.
+    nonisolated enum PedidoCiclo: Sendable {
+        case criar(CicloCreateRequest)
+        case editar(cicloId: Int, CicloUpdateRequest)
     }
 
     static let erroSimulado = APIError.serverError(message: "Falha simulada", requestId: "-", statusCode: 500)
@@ -100,6 +111,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     private var _chamadas: [Endpoint] = []
     private var _lotesDias: [[DiaLoteRequest]] = []
     private var _pedidosGasto: [PedidoGasto] = []
+    private var _pedidosCiclo: [PedidoCiclo] = []
     private var _ciclos: [CicloRemoto] = []
     private var _dias: [DiaRemoto] = []
     private var _gastos: [GastoRemoto] = []
@@ -128,6 +140,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     /// O que cada `postGasto`/`putGasto` recebeu, na ordem das chamadas
     /// (inclusive as que falham ou ficam seguradas no `Portao`).
     var pedidosGasto: [PedidoGasto] { lock.withLock { _pedidosGasto } }
+    /// O que cada `postCiclo`/`putCiclo` recebeu, na ordem das chamadas.
+    var pedidosCiclo: [PedidoCiclo] { lock.withLock { _pedidosCiclo } }
     var ciclos: [CicloRemoto] { lock.withLock { _ciclos } }
     var dias: [DiaRemoto] { lock.withLock { _dias } }
     var gastos: [GastoRemoto] { lock.withLock { _gastos } }
@@ -172,6 +186,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             _chamadas.removeAll()
             _lotesDias.removeAll()
             _pedidosGasto.removeAll()
+            _pedidosCiclo.removeAll()
         }
     }
 
@@ -331,7 +346,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             periodo: c.periodo, diaria: c.diaria, titulo: c.titulo, dias: nil, moeda: c.moeda,
             participantes: campoParticipantesSemLock(c),
             papel: c.papel,
-            membros: CampoDaResposta(c.membros)
+            membros: CampoDaResposta(c.membros),
+            criado_em: c.criadoEm
         ))
     }
 
@@ -357,7 +373,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             categoria: g.categoria, comprovante_url: g.comprovanteUrl, openFinanceStatus: nil, openFinanceMatch: nil,
             moeda_original: g.moedaOriginal, valor_original: g.valorOriginal, cotacao: g.cotacao,
             divisao: campoDivisaoSemLock(g), pago_por: campoPagoPorSemLock(g),
-            lancado_por: CampoDaResposta(g.lancadoPor)
+            lancado_por: CampoDaResposta(g.lancadoPor),
+            criado_em: g.criadoEm
         ))
     }
 
@@ -380,6 +397,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     // MARK: SyncAPI — ciclos
 
     func postCiclo(request: CicloCreateRequest) async throws -> CicloSoftex {
+        lock.withLock { _pedidosCiclo.append(.criar(request)) }
         try await entrar(.postCiclo)
         let resposta: CicloSoftex = lock.withLock {
             if let clientId = request.client_id, let existente = _ciclos.first(where: { $0.clientId == clientId }) {
@@ -388,7 +406,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
             let ciclo = CicloRemoto(
                 id: novoId(), clientId: request.client_id, titulo: request.titulo,
                 valorTotal: request.valor_total, diaria: request.diaria, periodo: request.periodo,
-                moeda: request.moeda, participantes: _semDivisaoNemGrupo ? nil : request.participantes
+                moeda: request.moeda, participantes: _semDivisaoNemGrupo ? nil : request.participantes,
+                criadoEm: request.criado_em
             )
             _ciclos.append(ciclo)
             return respostaCiclo(ciclo)
@@ -405,6 +424,7 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
     }
 
     func putCiclo(cicloId: Int, request: CicloUpdateRequest) async throws -> CicloSoftex {
+        lock.withLock { _pedidosCiclo.append(.editar(cicloId: cicloId, request)) }
         try await entrar(.putCiclo)
         return try lock.withLock {
             guard let i = _ciclos.firstIndex(where: { $0.id == cicloId }) else { throw Self.naoEncontrado }
@@ -473,7 +493,8 @@ nonisolated final class FakeSyncAPI: SyncAPI, @unchecked Sendable {
                 cotacao: request.cotacao,
                 divisao: request.omitirDivisao || _semDivisaoNemGrupo ? nil : request.divisao,
                 pagoPor: _semPagoPor ? nil : request.pago_por?.rawValue,
-                lancadoPor: _contaLogada
+                lancadoPor: _contaLogada,
+                criadoEm: request.criado_em
             )
             _gastos.append(gasto)
             return respostaGasto(gasto)

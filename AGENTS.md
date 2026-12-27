@@ -1074,6 +1074,34 @@ carregado) não ganha nenhuma linha nem item de menu.
   que o aparelho tem, de quem quer que tenha lançado.
 - Testes em `SoftSpendTests/ParticipantesDaViagemTests.swift`.
 
+### Hora do gasto vinda do servidor
+
+Spec: `docs/hora-do-gasto.md` do `SoftSpend.App.Backend` (§2 e §5, decisões
+3 e 6). O `criadoEm` do `GastosDia` e do `CicloSoftex` já era persistido:
+**não há `@Model` novo nem V7** (só um `@Transient`, nunca gravado).
+
+- Envio: `GastoCreateRequest.criado_em` e `CicloCreateRequest.criado_em`
+  (`Date?`, ISO 8601 UTC sem fração pelo `DatasDaAPI.encoder()`) levam o
+  `criadoEm` do aparelho em todo `POST` (inclusive o `recuperarBackendId`).
+  No Apple Pay é o `recebidaEm` da compra. O `PUT` nunca leva a hora (os
+  `UpdateRequest` não têm o campo).
+- Leitura: `GastosDiaResponse.criado_em` e `CicloResponse.criado_em` lidos
+  de texto por `KeyedDecodingContainer.dataFlexivel` (`DatasDaAPI.ler`):
+  ausente, `null`, outro tipo ou ilegível viram `nil`, sem derrubar a lista.
+  O modelo montado da resposta só troca o `criadoEm` quando a hora veio e a
+  guarda em `criadoEmDoServidor` (`@Transient`).
+- Upsert: `salvarOuAtualizarGastoLocal` e `aplicarUpsertCicloLocal` chamam
+  `receberCriadoEmDoServidor(de:)` junto do `lancadoPor`/compartilhamento,
+  **antes** da regra da alteração local: vale com `.pending`, sem mexer em
+  `syncStatus`, título ou valor. Fica a mais antiga das duas horas
+  (`HoraDoServidor.menor`, `Services/HoraDoServidor.swift`); sem hora do
+  servidor fica a do aparelho. `FotoGasto`/`FotoCiclo` não olham a hora.
+- A hora corrige o ano da viagem sem dias (`intervaloViagem` lê o
+  `criadoEm`). Nenhum log leva hora, título ou valor.
+- Testes em `SoftSpendTests/HoraDoServidorTests.swift`; o `FakeSyncAPI`
+  guarda o `criado_em` do `POST` (`CicloRemoto`/`GastoRemoto.criadoEm`),
+  devolve na resposta e registra os pedidos de viagem (`pedidosCiclo`).
+
 ### Comparar viagens e sugestão de diária
 
 `Services/ComparacaoViagens.swift` resume só viagens encerradas, não apagadas,

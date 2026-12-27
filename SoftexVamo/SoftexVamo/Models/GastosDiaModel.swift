@@ -131,6 +131,28 @@ nonisolated final class GastosDia {
         lancadoPor = resposta.lancadoPor
     }
 
+    /// Só no gasto montado de uma resposta do servidor (nunca gravado): o
+    /// `criado_em` que veio, `nil` quando a chave faltou, veio nula ou
+    /// ilegível. Separa "o servidor mandou a hora" do `criadoEm` padrão (a
+    /// hora da leitura).
+    @Transient
+    var criadoEmDoServidor: Date? = nil
+
+    /// Monta a hora de uma resposta: só troca o `criadoEm` quando o servidor
+    /// a mandou.
+    func aplicarCriadoEmDaResposta(_ criado: Date?) {
+        criadoEmDoServidor = criado
+        if let criado { criadoEm = criado }
+    }
+
+    /// Copia a hora de um gasto montado da resposta: fica a mais antiga
+    /// (`HoraDoServidor.menor`). Vale mesmo com alteração local — a hora não
+    /// é editável nem enviada no `PUT` — e não mexe em `syncStatus`.
+    func receberCriadoEmDoServidor(de resposta: GastosDia) {
+        let hora = HoraDoServidor.menor(criadoEm, resposta.criadoEmDoServidor)
+        if hora != criadoEm { criadoEm = hora }
+    }
+
     var titulo: String
     var categoria: Categoria
     var comprovanteUrl: String?
@@ -282,6 +304,7 @@ nonisolated final class GastosDia {
         self.pagoPorAusenteNaResposta = dto.pago_por.ausente
         self.lancadoPor = dto.lancado_por.conteudo
         self.lancadoPorAusenteNaResposta = dto.lancado_por.ausente
+        aplicarCriadoEmDaResposta(dto.criado_em)
         self.syncStatus = .synced
         aplicarOpenFinanceStatus(dto.openFinanceStatus, match: dto.openFinanceMatch)
     }
