@@ -692,10 +692,10 @@ struct LancamentoGastoTests {
         #expect(decodificada.size == original.size)
     }
 
-    // MARK: - Cenário de gravação local
+    // MARK: - Cenário de gravação local e foto que não vira JPEG
 
     private func cenarioDeLancamento() throws -> (
-        container: ModelContainer, ctx: ModelContext, dia: DiaSoftex,
+        container: ModelContainer, ctx: ModelContext, ciclo: CicloSoftex, dia: DiaSoftex,
         vm: CiclosViewModel, crypto: ComprovanteCrypto
     ) {
         let container = try ModelContainer(
@@ -728,7 +728,122 @@ struct LancamentoGastoTests {
         vm.replanejarLembretes = { _, _ in }
         vm.allCiclos = [ciclo]
         vm.atualCiclo = ciclo
-        return (container, ctx, dia, vm, crypto)
+        return (container, ctx, ciclo, dia, vm, crypto)
+    }
+
+    /// Foto com miniatura na tela cujo JPEG não sai (`jpegData` devolveu `nil`,
+    /// aqui pelo codificador falso): o gasto novo não grava sem a nota.
+    @Test func fotoQueNaoViraJPEGImpedeGastoNovoSemNota() async throws {
+        let cenario = try cenarioDeLancamento()
+        let rascunho = RascunhoGasto(dia: cenario.dia, codificarComprovante: { _ in nil })
+        rascunho.titulo = "Táxi"
+        rascunho.valorTexto = "32,00"
+        rascunho.receberImagem(imagemTeste(), ler: false)
+
+        #expect(rascunho.iniciarSalvamento())
+        do {
+            try await rascunho.salvar(em: cenario.vm)
+            Issue.record("esperava FotoNaoCodificou")
+        } catch let erro as FotoNaoCodificou {
+            #expect(erro.localizedDescription == "Não foi possível ler a imagem do comprovante.")
+        } catch {
+            Issue.record("salvar lançou outro erro")
+        }
+
+        #expect(rascunho.salvando == false)
+        #expect(try cenario.ctx.fetch(FetchDescriptor<GastosDia>()).isEmpty)
+        #expect(cenario.ciclo.gasto_total == 0)
+        #expect(cenario.dia.saldo == 100)
+    }
+
+    /// Mesma falha na edição: o erro sai antes do `editGasto`, então título,
+    /// valor, saldos e estado de envio ficam como estavam.
+    @Test func fotoQueNaoViraJPEGNaEdicaoNaoMudaGasto() async throws {
+        let cenario = try cenarioDeEdicao()
+        var escritas = 0
+        cenario.vm.replanejarLembretes = { _, _ in escritas += 1 }
+        let rascunho = RascunhoGasto(editando: cenario.gasto, codificarComprovante: { _ in nil })
+        rascunho.titulo = "Jantar"
+        rascunho.valorTexto = "40,00"
+        rascunho.receberImagem(imagemTeste(), ler: false)
+
+        #expect(rascunho.iniciarSalvamento())
+        await #expect(throws: FotoNaoCodificou.self) {
+            try await rascunho.salvar(em: cenario.vm)
+        }
+
+        #expect(rascunho.salvando == false)
+        #expect(cenario.gasto.titulo == "Almoço")
+        #expect(cenario.gasto.valor == 25)
+        #expect(cenario.gasto.syncStatus == .synced)
+        #expect(cenario.gasto.comprovanteDataCriptografado == nil)
+        #expect(cenario.vm.atualCiclo.gasto_total == 25)
+        #expect(cenario.dia.saldo == 75)
+        #expect(escritas == 0)
+    }
+
+    /// A miniatura que já era da nota salva não é uma foto nova: editar outro
+    /// campo não recodifica nem esbarra na recusa, mesmo com o codificador falso.
+    @Test func edicaoComMiniaturaDaNotaSalvaSemTrocarFotoSalvaNormalmente() async throws {
+        let cenario = try cenarioDeEdicao()
+        cenario.vm.replanejarLembretes = { _, _ in }
+        cenario.gasto.comprovanteUrl = "https://example.com/nota.jpg"
+        try cenario.ctx.save()
+        let rascunho = RascunhoGasto(
+            editando: cenario.gasto, imagemComprovante: imagemTeste(),
+            codificarComprovante: { _ in nil }
+        )
+        rascunho.titulo = "Jantar"
+
+        #expect(rascunho.iniciarSalvamento())
+        try await rascunho.salvar(em: cenario.vm)
+
+        #expect(cenario.gasto.titulo == "Jantar")
+        #expect(cenario.gasto.comprovanteUrl == "https://example.com/nota.jpg")
+    }
+
+    /// O formulário continua aberto depois do erro; sem a foto, o mesmo gasto
+    /// pode ser gravado sem comprovante (a pessoa escolheu ficar sem a nota).
+    @Test func depoisDeRemoverFotoQueNaoViraJPEGSalvarGravaSemNota() async throws {
+        let cenario = try cenarioDeLancamento()
+        let rascunho = RascunhoGasto(dia: cenario.dia, codificarComprovante: { _ in nil })
+        rascunho.titulo = "Táxi"
+        rascunho.valorTexto = "32,00"
+        rascunho.receberImagem(imagemTeste(), ler: false)
+
+        #expect(rascunho.iniciarSalvamento())
+        await #expect(throws: FotoNaoCodificou.self) {
+            try await rascunho.salvar(em: cenario.vm)
+        }
+        #expect(try cenario.ctx.fetch(FetchDescriptor<GastosDia>()).isEmpty)
+
+        rascunho.removerComprovante()
+        #expect(rascunho.iniciarSalvamento())
+        try await rascunho.salvar(em: cenario.vm)
+
+        let gasto = try #require(try cenario.ctx.fetch(FetchDescriptor<GastosDia>()).first)
+        #expect(gasto.titulo == "Táxi")
+        #expect(gasto.valor == 32)
+        #expect(gasto.comprovanteDataCriptografado == nil)
+        #expect(cenario.ciclo.gasto_total == 32)
+    }
+
+    /// Com o codificador de produção, a espera do Salvar termina com o JPEG no
+    /// rascunho e o gasto grava a nota cifrada, como antes.
+    @Test func fotoQueViraJPEGGravaGastoComNota() async throws {
+        let cenario = try cenarioDeLancamento()
+        let rascunho = RascunhoGasto(dia: cenario.dia)
+        rascunho.titulo = "Táxi"
+        rascunho.valorTexto = "32,00"
+        rascunho.receberImagem(imagemTeste(), ler: false)
+
+        #expect(rascunho.iniciarSalvamento())
+        try await rascunho.salvar(em: cenario.vm)
+
+        let gasto = try #require(try cenario.ctx.fetch(FetchDescriptor<GastosDia>()).first)
+        #expect(gasto.comprovanteMime == "image/jpeg")
+        let dados = try #require(try gasto.lerComprovante(crypto: cenario.crypto))
+        #expect(UIImage(data: dados) != nil)
     }
 
     // MARK: - Gasto apagado no meio da edição

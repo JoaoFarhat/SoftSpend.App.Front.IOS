@@ -299,6 +299,8 @@ typealias LeituraDeComprovante = @MainActor (
 
 typealias AberturaDeArquivo = @Sendable (_ url: URL) -> NotaFiscal.Arquivo
 
+/// JPEG da foto do comprovante; `nil` quando a imagem não pode ser codificada.
+/// Costura de teste do `RascunhoGasto` — produção usa `NotaFiscal.codificarEmSegundoPlano`.
 typealias CodificacaoDeComprovante = @Sendable (
     _ imagem: NotaFiscal.ImagemParaProcessamento
 ) async -> Data?
@@ -364,6 +366,9 @@ final class RascunhoGasto {
     /// Só ordena as aberturas de Arquivos entre si: escolher um arquivo
     /// não invalida o comprovante atual antes de saber se ele abre.
     private var geracaoArquivo: UInt64 = 0
+    /// A miniatura é de uma foto anexada agora — não do comprovante que o
+    /// gasto em edição já tinha. Se ela não virar JPEG, o gasto não grava sem a nota.
+    private var imagemNova = false
     private let lerComprovante: LeituraDeComprovante
     private let abrirArquivo: AberturaDeArquivo
     private let codificarComprovante: CodificacaoDeComprovante
@@ -713,6 +718,7 @@ final class RascunhoGasto {
 
     private func aplicarImagemEscolhida(_ nova: UIImage, ler: Bool) {
         imagem = nova
+        imagemNova = true
         dadosComprovante = nil
         mime = "image/jpeg"
         removerSalvo = false
@@ -751,6 +757,7 @@ final class RascunhoGasto {
                 self.dadosComprovante = dados
                 self.mime = "application/pdf"
                 self.imagem = nil
+                self.imagemNova = false
                 self.removerSalvo = false
             case .imagem(let nova):
                 self.cancelarLeitura()
@@ -767,6 +774,7 @@ final class RascunhoGasto {
     func removerComprovante() {
         cancelarLeitura()
         _ = invalidarPreparacaoComprovante()
+        imagemNova = false
         if imagem != nil || dadosComprovante != nil {
             imagem = nil
             dadosComprovante = nil
@@ -873,6 +881,9 @@ final class RascunhoGasto {
         // `CiclosViewModel` também recusa, isto só evita a ida até lá.
         guard divisaoConfere else { throw ErroDivisaoNaoFecha() }
         await aguardarPreparacaoComprovante()
+        if imagemNova, imagem != nil, dadosComprovante == nil {
+            throw FotoNaoCodificou()
+        }
         let dadosDoComprovante = dadosComprovante
         let mimeDoComprovante = mime
         let removerComprovanteSalvo = removerSalvo
@@ -919,6 +930,12 @@ final class RascunhoGasto {
         guard case let .definir(codigo, _, taxa) = moedaDoGasto else { return }
         GastoEmMoeda.gravarUltimaCotacao(taxa, moeda: codigo, em: defaults)
     }
+}
+
+/// A foto anexada apareceu no formulário, mas não virou JPEG: o gasto não
+/// grava sem a nota. Mesma frase do anexo pelo detalhe.
+struct FotoNaoCodificou: LocalizedError {
+    var errorDescription: String? { "Não foi possível ler a imagem do comprovante." }
 }
 
 /// A edição do gasto foi salva, mas anexar ou remover o comprovante falhou.
