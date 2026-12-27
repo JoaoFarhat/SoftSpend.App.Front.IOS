@@ -35,6 +35,10 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
     /// antigo ou de conta apagada (vale como do dono); `ausente` = servidor
     /// que não conhece o campo (o aparelho mantém o que tem).
     var lancado_por: CampoDaResposta<String> = .ausente
+    /// Hora em que o gasto foi criado (`docs/hora-do-gasto.md` do servidor).
+    /// Ausente, nula ou ilegível vira `nil`: o aparelho fica com a hora que
+    /// tem, e a lista nunca deixa de ser lida por causa dela.
+    var criado_em: Date? = nil
 
     /// A marca da resposta; valor que esta versão não conhece vira `nil`
     /// ("não informado").
@@ -58,6 +62,7 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         case divisao
         case pago_por
         case lancado_por
+        case criado_em
     }
 
     // Cria um GastosDia a partir do DTO.
@@ -80,6 +85,7 @@ nonisolated struct GastosDiaResponse: Codable, Sendable {
         gasto.pagoPorAusenteNaResposta = pago_por.ausente
         gasto.lancadoPor = lancado_por.conteudo
         gasto.lancadoPorAusenteNaResposta = lancado_por.ausente
+        gasto.aplicarCriadoEmDaResposta(criado_em)
         gasto.syncStatus = .synced
         return gasto
     }
@@ -108,6 +114,7 @@ nonisolated extension GastosDiaResponse {
         divisao = c.campoDaResposta(forKey: .divisao)
         pago_por = c.campoDeTexto(forKey: .pago_por)
         lancado_por = c.campoDeTexto(forKey: .lancado_por)
+        criado_em = c.dataFlexivel(forKey: .criado_em)
     }
 
     /// Escreve como veio: `divisao` ausente fica sem a chave.
@@ -128,6 +135,7 @@ nonisolated extension GastosDiaResponse {
         try c.codificarCampo(divisao, forKey: .divisao)
         try c.codificarCampo(pago_por, forKey: .pago_por)
         try c.codificarCampo(lancado_por, forKey: .lancado_por)
+        try c.encodeIfPresent(criado_em, forKey: .criado_em)
     }
 }
 
@@ -142,6 +150,14 @@ nonisolated extension KeyedDecodingContainer {
             return Decimal(string: texto, locale: Locale(identifier: "en_US_POSIX"))
         }
         return nil
+    }
+
+    /// Instante lido de texto pelo `DatasDaAPI.ler` (os três formatos do
+    /// fio). Ausente, nulo, de outro tipo ou ilegível: `nil`, sem lançar —
+    /// uma hora estranha não derruba a leitura da lista.
+    func dataFlexivel(forKey chave: Key) -> Date? {
+        guard let texto = (try? decodeIfPresent(String.self, forKey: chave)) ?? nil else { return nil }
+        return DatasDaAPI.ler(texto)
     }
 }
 
@@ -173,19 +189,24 @@ nonisolated struct GastoCreateRequest: Codable, Sendable {
     /// Quem pagou. Só vai no corpo quando há marca: gasto novo "não
     /// informado" sobe sem a chave.
     var pago_por: QuemPagou? = nil
+    /// Hora em que o gasto foi lançado no aparelho (`GastosDia.criadoEm`; no
+    /// Apple Pay, a hora da compra). Vai só no `POST`, nunca no `PUT`: o
+    /// `encoder()` do `DatasDaAPI` a manda em ISO 8601 UTC sem fração.
+    var criado_em: Date? = nil
 
     enum CodingKeys: String, CodingKey {
         case client_id, titulo, valor, categoria, dia_id
         case moeda_original, valor_original, cotacao
         case divisao
         case pago_por
+        case criado_em
     }
 }
 
 nonisolated extension GastoCreateRequest {
     /// As três chaves de moeda e a `divisao` sempre vão, com `null` no gasto
     /// em reais e no gasto sem divisão (a `divisao` só fica de fora com
-    /// `omitirDivisao`). O `pago_por` só vai com marca.
+    /// `omitirDivisao`). O `pago_por` e o `criado_em` só vão com valor.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(client_id, forKey: .client_id)
@@ -200,6 +221,7 @@ nonisolated extension GastoCreateRequest {
             try codificarComNulo(divisao, .divisao, em: &c)
         }
         try c.encodeIfPresent(pago_por, forKey: .pago_por)
+        try c.encodeIfPresent(criado_em, forKey: .criado_em)
     }
 }
 

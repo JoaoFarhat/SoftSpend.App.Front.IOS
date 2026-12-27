@@ -870,7 +870,7 @@ e nada de `participantes` no envio.
   `DividirViagemTelaTests.swift` (banco em memória, `RascunhoGasto` e
   `editCiclo`).
 
-**Quem pagou (envio e leitura, V5; sem tela ainda)**: a marca de pagamento
+**Quem pagou (envio e leitura, V5; telas logo abaixo)**: a marca de pagamento
 do gasto, chave `pago_por` do servidor (desde 21/12; contrato em
 `docs/quem-pagou.md` do servidor). Não confundir com o `pago_por` de dentro
 da `divisao`.
@@ -909,6 +909,29 @@ da `divisao`.
   guarda o `pago_por`: `definirPagoPorNoServidor` põe a marca "de outro
   aparelho", `responderSemPagoPor` responde sem a chave),
   `ReembolsoDaViagemTests.swift` e `MigracaoV5Tests.swift`.
+
+**Quem pagou nas telas** (textos iguais aos do Android, em
+`Services/QuemPagouNaTela.swift`, sem log).
+
+- `RascunhoGasto.quemPagou` (`nil` = "Não informado") e `quemPagouInicial`
+  (a marca gravada na edição; `nil` no gasto novo e no "Lançar de novo", que
+  não copia a marca). `mudancaNoQuemPagou` é `.manter` quando as duas são
+  iguais (escolher a mesma opção não manda `pago_por`), senão
+  `.definir(quemPagou)`; o `salvar` passa ao `createNewGasto`/`editGasto`.
+- `ConfirmarGastoView.campoQuemPagou`: menu "Quem pagou" com "Não
+  informado", "Do próprio bolso", "Cartão da empresa", "Adiantamento"
+  (`QuemPagouNaTela.opcoes`), ajuda embaixo, VoiceOver "Quem pagou, OPÇÃO",
+  alvo de 44 pt. Em todo gasto, com ou sem grupo. Apple Pay, "Lançar em …"
+  da fila e "Importar fatura" seguem sem marca.
+- `DetalheGastoView`: "Pago: RÓTULO" abaixo do valor; sem marca, nada. A
+  linha do gasto nas listas não muda.
+- Detalhe da viagem (`TodosGastosView(mostrarReembolso: true)`, só pelo
+  `DetalheViagemView`): "A reembolsar: R$ X" no topo
+  (`QuemPagouNaTela.textoReembolso`), só quando `ReembolsoDaViagem.temMarca`
+  (algum gasto vivo de dia vivo com marca); com marca e nenhum "próprio
+  bolso", R$ 0,00. Lê só as relações da viagem aberta, como as seções.
+  Saldo, diária, teto e Início não mudam.
+- Testes em `SoftSpendTests/QuemPagouTelaTests.swift`.
 
 **Viagem compartilhada (dados, rede e sync; telas em outra tarefa)**.
 Contrato do servidor: `docs/viagem-compartilhada.md` do
@@ -1073,6 +1096,34 @@ carregado) não ganha nenhuma linha nem item de menu.
 - "A reembolsar" e "quem pagou" não mudam: somam todos os gastos da viagem
   que o aparelho tem, de quem quer que tenha lançado.
 - Testes em `SoftSpendTests/ParticipantesDaViagemTests.swift`.
+
+### Hora do gasto vinda do servidor
+
+Spec: `docs/hora-do-gasto.md` do `SoftSpend.App.Backend` (§2 e §5, decisões
+3 e 6). O `criadoEm` do `GastosDia` e do `CicloSoftex` já era persistido:
+**não há `@Model` novo nem V7** (só um `@Transient`, nunca gravado).
+
+- Envio: `GastoCreateRequest.criado_em` e `CicloCreateRequest.criado_em`
+  (`Date?`, ISO 8601 UTC sem fração pelo `DatasDaAPI.encoder()`) levam o
+  `criadoEm` do aparelho em todo `POST` (inclusive o `recuperarBackendId`).
+  No Apple Pay é o `recebidaEm` da compra. O `PUT` nunca leva a hora (os
+  `UpdateRequest` não têm o campo).
+- Leitura: `GastosDiaResponse.criado_em` e `CicloResponse.criado_em` lidos
+  de texto por `KeyedDecodingContainer.dataFlexivel` (`DatasDaAPI.ler`):
+  ausente, `null`, outro tipo ou ilegível viram `nil`, sem derrubar a lista.
+  O modelo montado da resposta só troca o `criadoEm` quando a hora veio e a
+  guarda em `criadoEmDoServidor` (`@Transient`).
+- Upsert: `salvarOuAtualizarGastoLocal` e `aplicarUpsertCicloLocal` chamam
+  `receberCriadoEmDoServidor(de:)` junto do `lancadoPor`/compartilhamento,
+  **antes** da regra da alteração local: vale com `.pending`, sem mexer em
+  `syncStatus`, título ou valor. Fica a mais antiga das duas horas
+  (`HoraDoServidor.menor`, `Services/HoraDoServidor.swift`); sem hora do
+  servidor fica a do aparelho. `FotoGasto`/`FotoCiclo` não olham a hora.
+- A hora corrige o ano da viagem sem dias (`intervaloViagem` lê o
+  `criadoEm`). Nenhum log leva hora, título ou valor.
+- Testes em `SoftSpendTests/HoraDoServidorTests.swift`; o `FakeSyncAPI`
+  guarda o `criado_em` do `POST` (`CicloRemoto`/`GastoRemoto.criadoEm`),
+  devolve na resposta e registra os pedidos de viagem (`pedidosCiclo`).
 
 ### Comparar viagens e sugestão de diária
 

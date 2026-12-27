@@ -227,7 +227,10 @@ struct GastoParadoSyncTests {
         ErroQueNaoPara(nome: "500", erro: APIError.serverError(message: "Falha", requestId: "r1", statusCode: 500)),
         ErroQueNaoPara(nome: "503", erro: APIError.serverError(message: "Indisponível", requestId: "r1", statusCode: 503)),
         ErroQueNaoPara(nome: "rede", erro: URLError(.timedOut)),
-        ErroQueNaoPara(nome: "403", erro: APIError.serverError(message: "forbidden", requestId: "r1", statusCode: 403)),
+        // Só o 403 de proxy ou firewall (sem `request_id`): o da API é `.semPermissao`,
+        // que desfaz a alteração em vez de falhar (viagem compartilhada).
+        ErroQueNaoPara(nome: "403 sem request_id",
+                       erro: APIError.serverError(message: "forbidden", requestId: "-", statusCode: 403)),
         ErroQueNaoPara(nome: "404 sem request_id", erro: FakeSyncAPI.rotaInexistente),
         ErroQueNaoPara(nome: "429 daily_ai_limit",
                        erro: APIError.serverError(message: APIError.codigoLimiteDiarioIA, requestId: "r1", statusCode: 429)),

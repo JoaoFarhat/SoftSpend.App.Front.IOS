@@ -805,7 +805,8 @@ actor SyncActor: ModelActor {
                 diaria: ciclo.diaria,
                 periodo: ciclo.periodo,
                 moeda: ciclo.moeda,
-                participantes: ciclo.participantesParaEnvio
+                participantes: ciclo.participantesParaEnvio,
+                criado_em: ciclo.criadoEm
             )
             guard await mesmoUsuario() else { break }
             do {
@@ -1110,7 +1111,8 @@ actor SyncActor: ModelActor {
                         cotacao: gasto.cotacao,
                         divisao: gasto.divisaoParaEnvio,
                         omitirDivisao: gasto.divisaoARefazer,
-                        pago_por: gasto.quemPagou
+                        pago_por: gasto.quemPagou,
+                        criado_em: gasto.criadoEm
                     )
                     response = try await chamarAPI(para: .item(gastoUUID)) {
                         try await api.postGasto(request: createRequest)
@@ -1374,7 +1376,8 @@ actor SyncActor: ModelActor {
             cotacao: gasto.cotacao,
             divisao: gasto.divisaoParaEnvio,
             omitirDivisao: gasto.divisaoARefazer,
-            pago_por: gasto.quemPagou
+            pago_por: gasto.quemPagou,
+            criado_em: gasto.criadoEm
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {
@@ -1417,7 +1420,8 @@ actor SyncActor: ModelActor {
             diaria: ciclo.diaria,
             periodo: ciclo.periodo,
             moeda: ciclo.moeda,
-            participantes: ciclo.participantesParaEnvio
+            participantes: ciclo.participantesParaEnvio,
+            criado_em: ciclo.criadoEm
         )
         guard await mesmoUsuario() else { return .usuarioTrocou }
         do {

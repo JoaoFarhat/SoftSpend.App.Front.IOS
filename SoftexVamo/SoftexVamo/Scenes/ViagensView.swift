@@ -384,7 +384,7 @@ struct DetalheViagemView: View {
     private var ciclo: CicloSoftex? { viewModel.ciclo(id: cicloId) }
 
     var body: some View {
-        TodosGastosView(cicloId: cicloId)
+        TodosGastosView(cicloId: cicloId, mostrarReembolso: true)
             .toolbar {
                 // Viagem compartilhada: só o dono convida.
                 if let ciclo, ConviteDaViagem.podeConvidar(ciclo) {

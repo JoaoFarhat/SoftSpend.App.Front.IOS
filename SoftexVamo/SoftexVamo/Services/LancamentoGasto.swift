@@ -73,11 +73,45 @@ func textoValorBRL(_ valor: Decimal) -> String {
 /// Codificação da foto do comprovante: a nota guardada mantém a resolução
 /// original quando ela cabe no teto; só a cópia enviada para leitura é
 /// sempre reduzida.
-enum NotaFiscal {
+///
+/// O enum inteiro é `nonisolated`: codificar JPEG e redesenhar uma foto de
+/// dezenas de megapixels são trabalho de segundo plano, nunca do MainActor.
+nonisolated enum NotaFiscal {
     /// Teto de upload da nota: 9 MB, um passo abaixo dos 10 MB que o
     /// servidor aceita na rota do comprovante (o mesmo teto do PDF).
     static let tamanhoMaximo = 9 * 1024 * 1024
     static let limiteLeituraImagem = 48 * 1024 * 1024
+
+    /// `UIImage` é imutável; a caixa deixa a referência cruzar uma vez para o
+    /// filho detached sem declarar toda `UIImage` do app como `Sendable`.
+    nonisolated struct ImagemParaProcessamento: @unchecked Sendable {
+        let imagem: UIImage
+    }
+
+    /// Codifica em um filho detached, como o `CarregadorComprovante`: o
+    /// MainActor espera suspenso e segue desenhando a tela. `processar` é a
+    /// costura que o teste usa para registrar a thread em que `codificar` rodou.
+    static func codificarEmSegundoPlano(
+        _ imagem: ImagemParaProcessamento,
+        processar: @escaping @Sendable (UIImage) -> Data? = { Self.codificar($0) }
+    ) async -> Data? {
+        await emSegundoPlano(imagem, processar: processar)
+    }
+
+    /// Reduz para OCR no mesmo tipo de filho detached; o redesenho de uma
+    /// foto grande também não pode acontecer na thread principal.
+    static func comprimirParaOCREmSegundoPlano(_ imagem: ImagemParaProcessamento) async -> Data? {
+        await emSegundoPlano(imagem) { Self.comprimirParaOCR($0) }
+    }
+
+    private static func emSegundoPlano<T: Sendable>(
+        _ imagem: ImagemParaProcessamento,
+        processar: @escaping @Sendable (UIImage) -> T
+    ) async -> T {
+        await Task.detached(priority: .userInitiated) {
+            processar(imagem.imagem)
+        }.value
+    }
 
     /// Codifica a nota garantindo o `tamanhoMaximo`.
     ///
@@ -212,7 +246,9 @@ enum LeituraComprovante {
         guard Consentimento.leituraAutomatica == true else { return nil }
         // §3.5: sem acesso conhecido a leitura por IA não roda — abre os planos.
         guard acesso.exigirAcesso() else { return avisoAssinatura }
-        guard let dadosOCR = NotaFiscal.comprimirParaOCR(imagem) else { return nil }
+        let imagemParaOCR = NotaFiscal.ImagemParaProcessamento(imagem: imagem)
+        guard let dadosOCR = await NotaFiscal.comprimirParaOCREmSegundoPlano(imagemParaOCR) else { return nil }
+        guard !Task.isCancelled else { return nil }
 
         let local = await lerLocal(imagem)
         guard !Task.isCancelled else { return nil }
@@ -296,6 +332,12 @@ final class RascunhoGasto {
     private(set) var valorAntesDaEdicao: Decimal = 0
     private(set) var diaOriginal: DiaSoftex?
     private var tarefaLeitura: Task<Void, Never>?
+    /// Codificação da foto nova. Ela roda fora do MainActor; o Salvar espera
+    /// por ela para um toque rápido não gravar o gasto sem o comprovante.
+    private var tarefaCodificacaoComprovante: Task<Data?, Never>?
+    /// Cada troca/remoção do anexo invalida a codificação anterior: ela pode
+    /// terminar no filho detached, mas não volta a escrever no rascunho.
+    private var geracaoComprovante: UInt64 = 0
     private let lerComprovante: LeituraDeComprovante
 
     // MARK: Moeda (gasto em outra moeda)
@@ -379,6 +421,20 @@ final class RascunhoGasto {
         return .definir(nova)
     }
 
+    // MARK: Quem pagou
+
+    /// A marca escolhida no campo "Quem pagou" (`nil` = "Não informado").
+    var quemPagou: QuemPagou? = nil
+    /// A marca gravada no gasto em edição. `nil` no gasto novo e no "Lançar
+    /// de novo", que não copia a marca.
+    private(set) var quemPagouInicial: QuemPagou? = nil
+
+    /// Escolher a mesma marca que já estava não manda `pago_por`: só a troca
+    /// liga o `pagoPorMexido` (e o `PUT` leva a chave, `null` em "Não informado").
+    var mudancaNoQuemPagou: MudancaNoQuemPagou {
+        quemPagou == quemPagouInicial ? .manter : .definir(quemPagou)
+    }
+
     var temComprovante: Bool {
         dadosComprovante != nil || imagem != nil || (comprovanteSalvo && !removerSalvo)
     }
@@ -456,6 +512,8 @@ final class RascunhoGasto {
         diaOriginal = gasto.dia
         criadoEm = gasto.criadoEm
         mime = gasto.comprovanteMime
+        quemPagou = gasto.quemPagou
+        quemPagouInicial = gasto.quemPagou
         if let grupo = GrupoDaViagem.participantes(gasto.dia?.ciclo) {
             let guardada = gasto.divisao
             if gasto.divisaoJSON != nil && guardada == nil {
@@ -591,12 +649,25 @@ final class RascunhoGasto {
     // MARK: Comprovante
 
     /// Anexa a foto (resolução original) e, se `ler` e houver consentimento,
-    /// preenche os campos com a leitura.
+    /// preenche os campos com a leitura. A imagem aparece na hora; a
+    /// codificação pesada termina em segundo plano e o Salvar a aguarda.
     func receberImagem(_ nova: UIImage, ler: Bool) {
+        let geracao = invalidarCodificacaoComprovante()
         imagem = nova
-        dadosComprovante = NotaFiscal.codificar(nova)
+        dadosComprovante = nil
         mime = "image/jpeg"
         removerSalvo = false
+
+        let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: nova)
+        let tarefa = Task<Data?, Never> { [weak self] in
+            let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar)
+            guard let self, self.geracaoComprovante == geracao else { return dados }
+            self.dadosComprovante = dados
+            self.tarefaCodificacaoComprovante = nil
+            return dados
+        }
+        tarefaCodificacaoComprovante = tarefa
+
         guard ler, Consentimento.leituraAutomatica == true else { return }
         iniciarLeitura(nova)
     }
@@ -606,6 +677,7 @@ final class RascunhoGasto {
         switch NotaFiscal.abrir(url) {
         case .pdf(let dados):
             cancelarLeitura()
+            _ = invalidarCodificacaoComprovante()
             dadosComprovante = dados
             mime = "application/pdf"
             imagem = nil
@@ -619,6 +691,7 @@ final class RascunhoGasto {
 
     func removerComprovante() {
         cancelarLeitura()
+        _ = invalidarCodificacaoComprovante()
         if imagem != nil || dadosComprovante != nil {
             imagem = nil
             dadosComprovante = nil
@@ -627,6 +700,21 @@ final class RascunhoGasto {
         if comprovanteSalvo {
             removerSalvo = true
         }
+    }
+
+    private func invalidarCodificacaoComprovante() -> UInt64 {
+        geracaoComprovante += 1
+        tarefaCodificacaoComprovante?.cancel()
+        tarefaCodificacaoComprovante = nil
+        return geracaoComprovante
+    }
+
+    /// O Salvar pode chegar antes da codificação da foto nova: esperar o
+    /// filho terminar mantém o comportamento de sempre (o gasto sobe com a
+    /// nota) sem bloquear a thread principal enquanto isso.
+    private func aguardarCodificacaoComprovante() async {
+        guard let tarefa = tarefaCodificacaoComprovante else { return }
+        _ = await tarefa.value
     }
 
     private func iniciarLeitura(_ foto: UIImage) {
@@ -703,16 +791,20 @@ final class RascunhoGasto {
         // `valores` que não somam o valor nunca gravam (regra 4); o
         // `CiclosViewModel` também recusa, isto só evita a ida até lá.
         guard divisaoConfere else { throw ErroDivisaoNaoFecha() }
+        await aguardarCodificacaoComprovante()
+        let dadosDoComprovante = dadosComprovante
+        let mimeDoComprovante = mime
+        let removerComprovanteSalvo = removerSalvo
 
         if let gastoId {
             try await viewModel.editGasto(gastoId: gastoId, novoDia: dia, titulo: titulo,
                                           value: valor, categoria: categoria, moeda: moedaDoGasto,
-                                          divisao: mudancaNaDivisao)
+                                          divisao: mudancaNaDivisao, quemPagou: mudancaNoQuemPagou)
             lembrarCotacao(moedaDoGasto)
             do {
-                if let dadosComprovante {
-                    try await viewModel.anexarComprovante(gastoId: gastoId, imageData: dadosComprovante, mime: mime)
-                } else if removerSalvo {
+                if let dadosDoComprovante {
+                    try await viewModel.anexarComprovante(gastoId: gastoId, imageData: dadosDoComprovante, mime: mimeDoComprovante)
+                } else if removerComprovanteSalvo {
                     try await viewModel.removerComprovante(gastoId: gastoId)
                 }
             } catch let erro as GastoApagado {
@@ -731,10 +823,11 @@ final class RascunhoGasto {
                 cotacaoUsada = taxa
             }
             try await viewModel.createNewGasto(title: titulo, value: valor, dia: dia, categoria: categoria,
-                                               comprovante: dadosComprovante, comprovanteMime: mime,
+                                               comprovante: dadosDoComprovante, comprovanteMime: mimeDoComprovante,
                                                moedaOriginal: moedaOriginal, valorOriginal: valorOriginal,
                                                cotacao: cotacaoUsada,
-                                               divisao: divisao?.divisao(valor: valor))
+                                               divisao: divisao?.divisao(valor: valor),
+                                               quemPagou: mudancaNoQuemPagou)
             lembrarCotacao(moedaDoGasto)
         }
     }

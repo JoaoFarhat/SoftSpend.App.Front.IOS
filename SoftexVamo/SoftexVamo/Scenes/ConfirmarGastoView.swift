@@ -180,6 +180,8 @@ struct ConfirmarGastoView: View {
                     // em que o lançamento abriu (decisão do usuário de 10/11).
                     campoData
                     categorias
+                    // Em todo gasto (novo, edição, "Lançar de novo"), com ou sem grupo.
+                    campoQuemPagou
                     // Só em viagem com grupo: sem grupo a tela fica como antes.
                     secaoDivisao
                     faixaSobra
@@ -552,6 +554,54 @@ struct ConfirmarGastoView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selecionada ? .isSelected : [])
+    }
+
+    // MARK: Quem pagou
+
+    /// "Quem pagou" com as 4 opções (padrão "Não informado") e a ajuda embaixo.
+    private var campoQuemPagou: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                ForEach(QuemPagouNaTela.opcoes, id: \.self) { opcao in
+                    Button {
+                        rascunho.quemPagou = opcao
+                    } label: {
+                        if opcao == rascunho.quemPagou {
+                            Label(QuemPagouNaTela.rotulo(opcao), systemImage: "checkmark")
+                        } else {
+                            Text(QuemPagouNaTela.rotulo(opcao))
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: Espaco.p) {
+                    Text(QuemPagouNaTela.tituloCampo)
+                        .foregroundStyle(Tema.textoFraco)
+                    Spacer(minLength: Espaco.p)
+                    Text(QuemPagouNaTela.rotulo(rascunho.quemPagou))
+                        .foregroundStyle(Tema.texto)
+                        .multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Tema.textoFraco)
+                        .accessibilityHidden(true)
+                }
+                .font(.body)
+                .frame(minHeight: QuemPagouNaTela.alvoToque)
+                .padding(.horizontal, Espaco.g)
+                .padding(.vertical, Espaco.p)
+                .background(Tema.superficie, in: RoundedRectangle(cornerRadius: Raio.lista, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(QuemPagouNaTela.rotuloAcessivel(rascunho.quemPagou))
+            .accessibilityHint("Toque para escolher quem pagou")
+            Text(QuemPagouNaTela.ajuda)
+                .font(.footnote)
+                .foregroundStyle(Tema.textoFraco)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, Espaco.p)
     }
 
     // MARK: Divisão (viagem com grupo)

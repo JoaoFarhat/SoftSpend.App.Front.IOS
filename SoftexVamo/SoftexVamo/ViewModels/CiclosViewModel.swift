@@ -1560,6 +1560,9 @@ final class CiclosViewModel: ObservableObject {
             // Quem lançou é só do servidor (o app nunca o envia): entra mesmo
             // com alteração local.
             existente.receberLancadoPorDoServidor(de: gasto)
+            // A hora de criação também (`HoraDoServidor`): fica a mais antiga,
+            // mesmo com alteração local; não mexe em título, valor nem status.
+            existente.receberCriadoEmDoServidor(de: gasto)
             // T1: edição ou exclusão pendente vence a versão do servidor; só completa
             // o `backendId` para o próximo sync fazer PUT/DELETE em vez de POST.
             // Gasto que mudou desde a largada da leitura também fica, mesmo já
@@ -1640,6 +1643,8 @@ final class CiclosViewModel: ObservableObject {
             // mesmo com alteração local. Nunca mexem no grupo "Dividir com
             // amigos" (`participantesJSON`).
             existente.receberCompartilhamentoDoServidor(de: ciclo)
+            // A hora de criação idem (`HoraDoServidor`: fica a mais antiga).
+            existente.receberCriadoEmDoServidor(de: ciclo)
             if CicloSoftex.temAlteracaoLocal(existente.syncStatus, deletadoEm: existente.deletadoEm)
                 || fotos?.mudou(existente) == true {
                 if existente.backendId == nil { existente.backendId = ciclo.backendId }

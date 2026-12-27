@@ -390,7 +390,9 @@ enum RegistroApplePay {
     }
 
     /// Já existe gasto vivo **ou item na fila** do mesmo usuário com o mesmo
-    /// valor e estabelecimento, criado há menos de 60 s.
+    /// valor e estabelecimento, criado há menos de 60 s. Gasto lançado por
+    /// outra conta da viagem compartilhada não conta: duas pessoas podem
+    /// pagar compras iguais no mesmo lugar.
     private static func ehDuplicata(titulo: String, valor: Decimal, userId: String,
                                     em contexto: ModelContext,
                                     fila: ComprasAguardandoViagem,
@@ -404,10 +406,13 @@ enum RegistroApplePay {
             predicate: #Predicate { $0.deletadoEm == nil && $0.criadoEm >= limite }
         )
         let recentes = (try? contexto.fetch(desc)) ?? []
-        let bateGasto = recentes.contains {
-            $0.dia?.ciclo?.userId == userId
-                && $0.valor == valor
-                && normalizarTitulo($0.titulo) == alvo
+        let bateGasto = recentes.contains { gasto in
+            let autor = gasto.lancadoPor ?? ""
+            let lancadoPorOutraConta = !autor.isEmpty && autor != userId
+            return gasto.dia?.ciclo?.userId == userId
+                && !lancadoPorOutraConta
+                && gasto.valor == valor
+                && normalizarTitulo(gasto.titulo) == alvo
         }
         if bateGasto { return true }
 

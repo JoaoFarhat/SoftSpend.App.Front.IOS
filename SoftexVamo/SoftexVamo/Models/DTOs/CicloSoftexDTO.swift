@@ -19,6 +19,10 @@ nonisolated struct CicloCreateRequest: Codable, Sendable {
     /// guardou. `nil` não manda a chave (o `Codable` sintetizado só a escreve
     /// quando há valor): no `POST` a viagem nasce sem grupo.
     var participantes: JSONLivre? = nil
+    /// Hora em que a viagem foi criada no aparelho (`CicloSoftex.criadoEm`).
+    /// Só no `POST` (o `CicloUpdateRequest` não tem o campo); `nil` não
+    /// manda a chave. O `encoder()` do `DatasDaAPI` manda ISO 8601 UTC.
+    var criado_em: Date? = nil
 }
 
 nonisolated struct CicloUpdateRequest: Codable, Sendable {
@@ -59,6 +63,9 @@ nonisolated struct CicloResponse: Codable, Sendable {
     /// `compartilhadas=true`, servidor antigo): o aparelho mantém o que tem.
     /// Nunca se mistura com `participantes` (o grupo "Dividir com amigos").
     var membros: CampoDaResposta<JSONLivre> = .ausente
+    /// Hora em que a viagem foi criada (`docs/hora-do-gasto.md` do servidor).
+    /// Ausente, nula ou ilegível vira `nil` (o aparelho fica com a que tem).
+    var criado_em: Date? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -73,6 +80,7 @@ nonisolated struct CicloResponse: Codable, Sendable {
         case participantes
         case papel
         case membros
+        case criado_em
     }
 }
 
@@ -95,6 +103,7 @@ nonisolated extension CicloResponse {
         // Valor que não é texto não derruba a leitura: vira "sem papel" (dono).
         papel = (try? c.decodeIfPresent(String.self, forKey: .papel)) ?? nil
         membros = c.campoDaResposta(forKey: .membros)
+        criado_em = c.dataFlexivel(forKey: .criado_em)
     }
 
     /// Escreve como veio: `participantes` ausente fica sem a chave.
@@ -112,5 +121,6 @@ nonisolated extension CicloResponse {
         try c.codificarCampo(participantes, forKey: .participantes)
         try c.encodeIfPresent(papel, forKey: .papel)
         try c.codificarCampo(membros, forKey: .membros)
+        try c.encodeIfPresent(criado_em, forKey: .criado_em)
     }
 }

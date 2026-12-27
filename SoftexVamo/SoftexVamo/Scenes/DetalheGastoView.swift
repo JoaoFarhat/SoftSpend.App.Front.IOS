@@ -27,6 +27,9 @@ struct DetalheGastoView: View {
     /// Leitura da nota feita uma vez em segundo plano; `nil` enquanto não chegou.
     @State private var leituraDaNota: LeituraComprovanteLocal?
     @State private var carregadorDaNota = CarregadorComprovante()
+    /// Troca de comprovante com a codificação em segundo plano: uma preparação
+    /// antiga não pode gravar por cima do anexo escolhido depois.
+    @State private var geracaoAnexo: UInt64 = 0
 
     init(gastoId: UUID, hoje: Date = .now) {
         self.gastoId = gastoId
@@ -91,6 +94,13 @@ struct DetalheGastoView: View {
                             .font(.subheadline)
                             .monospacedDigit()
                             .foregroundStyle(Tema.textoFraco)
+                    }
+                    // Quem pagou ("Pago: Do próprio bolso"); sem marca, nada.
+                    if let pago = QuemPagouNaTela.textoDetalhe(gasto.quemPagou) {
+                        Text(pago)
+                            .font(.subheadline)
+                            .foregroundStyle(Tema.textoFraco)
+                            .padding(.top, 2)
                     }
                     // Viagem compartilhada: quem lançou ("Lançado por Ana" ou
                     // "por você"). Sem quem lançou, ou viagem só do dono, nada.
@@ -498,50 +508,65 @@ struct DetalheGastoView: View {
     }
 
     private func anexar(_ resultado: ResultadoComprovante, gasto: GastosDia) {
-        let dados: Data?
-        let mime: String
-        let imagemAnexada: UIImage?
         switch resultado {
         case .foto(let imagem):
-            dados = NotaFiscal.codificar(imagem)
-            mime = "image/jpeg"
-            imagemAnexada = imagem
+            codificarEAnexar(imagem, gastoId: gasto.id, geracao: novaGeracaoDeAnexo())
         case .arquivo(let url):
             switch NotaFiscal.abrir(url) {
             case .imagem(let imagem):
-                dados = NotaFiscal.codificar(imagem)
-                mime = "image/jpeg"
-                imagemAnexada = imagem
+                codificarEAnexar(imagem, gastoId: gasto.id, geracao: novaGeracaoDeAnexo())
             case .pdf(let pdf):
-                dados = pdf
-                mime = "application/pdf"
-                imagemAnexada = nil
+                let id = gasto.id
+                let geracao = novaGeracaoDeAnexo()
+                Task {
+                    await anexarDados(pdf, mime: "application/pdf", imagemAnexada: nil,
+                                      gastoId: id, geracao: geracao)
+                }
             case .erro(let mensagem):
                 erro = mensagem
-                return
             }
         case .semFoto:
             return
         }
-        guard let dados else {
-            erro = "Não foi possível ler a imagem do comprovante."
-            return
-        }
-        let id = gasto.id
+    }
+
+    private func novaGeracaoDeAnexo() -> UInt64 {
+        geracaoAnexo += 1
+        return geracaoAnexo
+    }
+
+    /// A foto chega na thread principal, mas o JPEG de uma imagem grande é
+    /// codificado em um filho detached; só o resultado (os bytes) volta para
+    /// esta tela chamar o ViewModel.
+    private func codificarEAnexar(_ imagem: UIImage, gastoId: UUID, geracao: UInt64) {
+        let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: imagem)
         Task {
-            do {
-                try await viewModel.anexarComprovante(gastoId: id, imageData: dados, mime: mime)
-                await guardarLeituraDaNota(
-                    LeituraComprovanteLocal(situacao: .legivel, imagem: imagemAnexada),
-                    gastoId: id
-                )
-            } catch {
-                // ErroSemEspaco (sem espaço + sem internet) já traz a frase
-                // exata do motivo; os outros erros seguem com o texto de hoje.
-                erro = error is ErroSemEspaco
-                    ? error.localizedDescription
-                    : "Não foi possível anexar o comprovante. Tente novamente."
+            guard let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar) else {
+                if geracaoAnexo == geracao {
+                    erro = "Não foi possível ler a imagem do comprovante."
+                }
+                return
             }
+            await anexarDados(dados, mime: "image/jpeg", imagemAnexada: imagem,
+                              gastoId: gastoId, geracao: geracao)
+        }
+    }
+
+    private func anexarDados(_ dados: Data, mime: String, imagemAnexada: UIImage?,
+                             gastoId: UUID, geracao: UInt64) async {
+        guard geracaoAnexo == geracao else { return }
+        do {
+            try await viewModel.anexarComprovante(gastoId: gastoId, imageData: dados, mime: mime)
+            await guardarLeituraDaNota(
+                LeituraComprovanteLocal(situacao: .legivel, imagem: imagemAnexada),
+                gastoId: gastoId
+            )
+        } catch {
+            // ErroSemEspaco (sem espaço + sem internet) já traz a frase
+            // exata do motivo; os outros erros seguem com o texto de hoje.
+            erro = error is ErroSemEspaco
+                ? error.localizedDescription
+                : "Não foi possível anexar o comprovante. Tente novamente."
         }
     }
 }
