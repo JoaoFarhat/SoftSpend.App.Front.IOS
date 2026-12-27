@@ -104,6 +104,18 @@ nonisolated enum NotaFiscal {
         await emSegundoPlano(imagem) { Self.comprimirParaOCR($0) }
     }
 
+    /// Abre o arquivo no mesmo tipo de filho detached: baixar do iCloud e
+    /// decodificar a imagem também não podem acontecer na thread principal.
+    /// `abrir` é a costura que o teste usa para registrar a thread da leitura.
+    static func abrirEmSegundoPlano(
+        _ url: URL,
+        abrir: @escaping @Sendable (URL) -> Arquivo = { Self.abrir($0) }
+    ) async -> Arquivo {
+        await Task.detached(priority: .userInitiated) {
+            abrir(url)
+        }.value
+    }
+
     private static func emSegundoPlano<T: Sendable>(
         _ imagem: ImagemParaProcessamento,
         processar: @escaping @Sendable (UIImage) -> T
@@ -170,7 +182,7 @@ nonisolated enum NotaFiscal {
         return redimensionada.jpegData(compressionQuality: 0.8)
     }
 
-    enum Arquivo {
+    nonisolated enum Arquivo: @unchecked Sendable {
         case imagem(UIImage)
         case pdf(Data)
         case erro(String)
@@ -285,6 +297,8 @@ typealias LeituraDeComprovante = @MainActor (
     _ aplicar: @MainActor (_ titulo: String?, _ valor: Decimal?, _ categoria: Categoria?) -> Void
 ) async -> String?
 
+typealias AberturaDeArquivo = @Sendable (_ url: URL) -> NotaFiscal.Arquivo
+
 // MARK: - Rascunho do gasto
 
 /// Estado e ações do gasto sendo lançado ou editado (tela 10), sem visual.
@@ -332,13 +346,15 @@ final class RascunhoGasto {
     private(set) var valorAntesDaEdicao: Decimal = 0
     private(set) var diaOriginal: DiaSoftex?
     private var tarefaLeitura: Task<Void, Never>?
-    /// Codificação da foto nova. Ela roda fora do MainActor; o Salvar espera
-    /// por ela para um toque rápido não gravar o gasto sem o comprovante.
-    private var tarefaCodificacaoComprovante: Task<Data?, Never>?
-    /// Cada troca/remoção do anexo invalida a codificação anterior: ela pode
+    /// Preparação da nota nova (abrir um arquivo ou codificar uma foto). O
+    /// trabalho pesado roda fora do MainActor; o Salvar espera por ela para um
+    /// toque rápido não gravar o gasto sem o comprovante.
+    private(set) var tarefaPreparacaoComprovante: Task<Data?, Never>?
+    /// Cada troca/remoção do anexo invalida a preparação anterior: ela pode
     /// terminar no filho detached, mas não volta a escrever no rascunho.
     private var geracaoComprovante: UInt64 = 0
     private let lerComprovante: LeituraDeComprovante
+    private let abrirArquivo: AberturaDeArquivo
 
     // MARK: Moeda (gasto em outra moeda)
 
@@ -468,12 +484,14 @@ final class RascunhoGasto {
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
-         }) {
+         },
+         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) }) {
         self.dia = dia
         self.moeda = MoedaNaTela.codigoValido(moeda ?? dia?.ciclo?.moeda)
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
         self.lerComprovante = lerComprovante
+        self.abrirArquivo = abrirArquivo
         divisao = GrupoDaViagem.participantes(dia?.ciclo).map { EdicaoDivisao(grupo: $0) }
     }
 
@@ -483,10 +501,12 @@ final class RascunhoGasto {
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
-         }) {
+         },
+         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
         self.lerComprovante = lerComprovante
+        self.abrirArquivo = abrirArquivo
         let guardado: (moeda: String, valor: Decimal, cotacao: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
            let original = gasto.valorOriginal, let cotacao = gasto.cotacao, cotacao > 0 {
@@ -550,10 +570,12 @@ final class RascunhoGasto {
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
-         }) {
+         },
+         abrirArquivo: @escaping AberturaDeArquivo = { NotaFiscal.abrir($0) }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
         self.lerComprovante = lerComprovante
+        self.abrirArquivo = abrirArquivo
         self.dia = dia
         let original: (moeda: String, valor: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
@@ -652,46 +674,68 @@ final class RascunhoGasto {
     /// preenche os campos com a leitura. A imagem aparece na hora; a
     /// codificação pesada termina em segundo plano e o Salvar a aguarda.
     func receberImagem(_ nova: UIImage, ler: Bool) {
-        let geracao = invalidarCodificacaoComprovante()
+        let geracao = invalidarPreparacaoComprovante()
+        aplicarImagemEscolhida(nova, ler: ler)
+
+        let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: nova)
+        let tarefa = Task<Data?, Never> { [weak self] in
+            let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar)
+            guard let self else { return dados }
+            return self.guardarComprovantePreparado(dados, geracao: geracao)
+        }
+        tarefaPreparacaoComprovante = tarefa
+    }
+
+    private func aplicarImagemEscolhida(_ nova: UIImage, ler: Bool) {
         imagem = nova
         dadosComprovante = nil
         mime = "image/jpeg"
         removerSalvo = false
 
-        let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: nova)
-        let tarefa = Task<Data?, Never> { [weak self] in
-            let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar)
-            guard let self, self.geracaoComprovante == geracao else { return dados }
-            self.dadosComprovante = dados
-            self.tarefaCodificacaoComprovante = nil
-            return dados
-        }
-        tarefaCodificacaoComprovante = tarefa
-
         guard ler, Consentimento.leituraAutomatica == true else { return }
         iniciarLeitura(nova)
     }
 
+    private func guardarComprovantePreparado(_ dados: Data?, geracao: UInt64) -> Data? {
+        guard geracaoComprovante == geracao else { return dados }
+        dadosComprovante = dados
+        tarefaPreparacaoComprovante = nil
+        return dados
+    }
+
     /// Imagem ou PDF escolhido em Arquivos (PDF não passa pela leitura).
     func receberArquivo(_ url: URL, ler: Bool) {
-        switch NotaFiscal.abrir(url) {
-        case .pdf(let dados):
-            cancelarLeitura()
-            _ = invalidarCodificacaoComprovante()
-            dadosComprovante = dados
-            mime = "application/pdf"
-            imagem = nil
-            removerSalvo = false
-        case .imagem(let nova):
-            receberImagem(nova, ler: ler)
-        case .erro(let mensagem):
-            aviso = mensagem
+        cancelarLeitura()
+        let geracao = invalidarPreparacaoComprovante()
+        let abrirArquivo = self.abrirArquivo
+        let tarefa = Task<Data?, Never> { [weak self] in
+            let arquivo = await NotaFiscal.abrirEmSegundoPlano(url, abrir: abrirArquivo)
+            guard let self, self.geracaoComprovante == geracao else { return nil }
+            switch arquivo {
+            case .pdf(let dados):
+                self.dadosComprovante = dados
+                self.mime = "application/pdf"
+                self.imagem = nil
+                self.removerSalvo = false
+                self.tarefaPreparacaoComprovante = nil
+                return dados
+            case .imagem(let nova):
+                self.aplicarImagemEscolhida(nova, ler: ler)
+                let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: nova)
+                let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar)
+                return self.guardarComprovantePreparado(dados, geracao: geracao)
+            case .erro(let mensagem):
+                self.aviso = mensagem
+                self.tarefaPreparacaoComprovante = nil
+                return nil
+            }
         }
+        tarefaPreparacaoComprovante = tarefa
     }
 
     func removerComprovante() {
         cancelarLeitura()
-        _ = invalidarCodificacaoComprovante()
+        _ = invalidarPreparacaoComprovante()
         if imagem != nil || dadosComprovante != nil {
             imagem = nil
             dadosComprovante = nil
@@ -702,18 +746,18 @@ final class RascunhoGasto {
         }
     }
 
-    private func invalidarCodificacaoComprovante() -> UInt64 {
+    private func invalidarPreparacaoComprovante() -> UInt64 {
         geracaoComprovante += 1
-        tarefaCodificacaoComprovante?.cancel()
-        tarefaCodificacaoComprovante = nil
+        tarefaPreparacaoComprovante?.cancel()
+        tarefaPreparacaoComprovante = nil
         return geracaoComprovante
     }
 
-    /// O Salvar pode chegar antes da codificação da foto nova: esperar o
-    /// filho terminar mantém o comportamento de sempre (o gasto sobe com a
-    /// nota) sem bloquear a thread principal enquanto isso.
-    private func aguardarCodificacaoComprovante() async {
-        guard let tarefa = tarefaCodificacaoComprovante else { return }
+    /// O Salvar pode chegar antes da preparação da nota nova: esperar o filho
+    /// terminar mantém o comportamento de sempre (o gasto sobe com a nota)
+    /// sem bloquear a thread principal enquanto isso.
+    private func aguardarPreparacaoComprovante() async {
+        guard let tarefa = tarefaPreparacaoComprovante else { return }
         _ = await tarefa.value
     }
 
@@ -791,7 +835,7 @@ final class RascunhoGasto {
         // `valores` que não somam o valor nunca gravam (regra 4); o
         // `CiclosViewModel` também recusa, isto só evita a ida até lá.
         guard divisaoConfere else { throw ErroDivisaoNaoFecha() }
-        await aguardarCodificacaoComprovante()
+        await aguardarPreparacaoComprovante()
         let dadosDoComprovante = dadosComprovante
         let mimeDoComprovante = mime
         let removerComprovanteSalvo = removerSalvo

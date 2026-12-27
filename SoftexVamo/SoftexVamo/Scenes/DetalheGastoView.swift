@@ -512,18 +512,21 @@ struct DetalheGastoView: View {
         case .foto(let imagem):
             codificarEAnexar(imagem, gastoId: gasto.id, geracao: novaGeracaoDeAnexo())
         case .arquivo(let url):
-            switch NotaFiscal.abrir(url) {
-            case .imagem(let imagem):
-                codificarEAnexar(imagem, gastoId: gasto.id, geracao: novaGeracaoDeAnexo())
-            case .pdf(let pdf):
-                let id = gasto.id
-                let geracao = novaGeracaoDeAnexo()
-                Task {
+            let id = gasto.id
+            let geracao = novaGeracaoDeAnexo()
+            Task {
+                switch await NotaFiscal.abrirEmSegundoPlano(url) {
+                case .imagem(let imagem):
+                    guard geracaoAnexo == geracao else { return }
+                    codificarEAnexar(imagem, gastoId: id, geracao: geracao)
+                case .pdf(let pdf):
                     await anexarDados(pdf, mime: "application/pdf", imagemAnexada: nil,
                                       gastoId: id, geracao: geracao)
+                case .erro(let mensagem):
+                    if geracaoAnexo == geracao {
+                        erro = mensagem
+                    }
                 }
-            case .erro(let mensagem):
-                erro = mensagem
             }
         case .semFoto:
             return

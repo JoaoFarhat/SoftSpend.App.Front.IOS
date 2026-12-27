@@ -16,6 +16,100 @@ private func portaoChegou(_ portao: Portao, tentativas: Int = 200) async -> Bool
     return await portao.jaChegou
 }
 
+private func esperarAte(_ condicao: @escaping @MainActor () -> Bool, tentativas: Int = 200) async -> Bool {
+    for _ in 0..<tentativas {
+        if condicao() { return true }
+        do {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        } catch {
+            return false
+        }
+    }
+    return condicao()
+}
+
+/// Trava síncrona da abertura injetada: ela roda na task destacada, então
+/// bloquear esta trava não congela o MainActor do teste. A espera da chegada
+/// vai para uma fila do Dispatch para não ocupar uma thread do Swift
+/// Concurrency, e o prazo é folgado porque no Mac do CI uma task paralela
+/// pode levar dezenas de segundos para começar.
+nonisolated private final class TravaDeAberturaDeArquivo: @unchecked Sendable {
+    private static let prazo = DispatchTimeInterval.seconds(120)
+    private let chegou = DispatchSemaphore(value: 0)
+    private let liberado = DispatchSemaphore(value: 0)
+
+    func marcarChegada() {
+        chegou.signal()
+    }
+
+    func segurar() {
+        marcarChegada()
+        _ = liberado.wait(timeout: .now() + Self.prazo)
+    }
+
+    func aguardarChegada() async -> Bool {
+        await withCheckedContinuation { continuacao in
+            DispatchQueue.global().async {
+                continuacao.resume(returning: self.chegou.wait(timeout: .now() + Self.prazo) == .success)
+            }
+        }
+    }
+
+    func liberar() {
+        liberado.signal()
+    }
+}
+
+/// Abertura falsa com respostas prontas e travas por chamada, para testar as
+/// corridas sem depender do tempo real de leitura do arquivo.
+nonisolated private final class AberturaDeArquivoFalsa: @unchecked Sendable {
+    private let lock = NSLock()
+    private let respostas: [NotaFiscal.Arquivo]
+    private let segurarChamadas: Set<Int>
+    private let travas: [TravaDeAberturaDeArquivo]
+    private var chamadas = 0
+    private var foraDoMainActor = false
+
+    init(respostas: [NotaFiscal.Arquivo], segurarChamadas: Set<Int> = []) {
+        precondition(!respostas.isEmpty)
+        self.respostas = respostas
+        self.segurarChamadas = segurarChamadas
+        self.travas = respostas.map { _ in TravaDeAberturaDeArquivo() }
+    }
+
+    func abrir(_: URL) -> NotaFiscal.Arquivo {
+        let indice = lock.withLock {
+            let indice = min(chamadas, respostas.count - 1)
+            chamadas += 1
+            foraDoMainActor = foraDoMainActor || !Thread.isMainThread
+            return indice
+        }
+        if segurarChamadas.contains(indice) {
+            travas[indice].segurar()
+        } else {
+            travas[indice].marcarChegada()
+        }
+        return respostas[indice]
+    }
+
+    func aguardarChegada(naChamada indice: Int) async -> Bool {
+        guard respostas.indices.contains(indice) else { return false }
+        return await travas[indice].aguardarChegada()
+    }
+
+    func liberar(chamada indice: Int) {
+        travas[indice].liberar()
+    }
+
+    var chamadasFeitas: Int {
+        lock.withLock { chamadas }
+    }
+
+    var executouForaDoMainActor: Bool {
+        lock.withLock { foraDoMainActor }
+    }
+}
+
 /// Registro thread-safe da thread em que a codificação injetada rodou: o
 /// closure `@Sendable` não pode escrever num `var` do teste diretamente.
 nonisolated private final class RegistroDeThreadDaCodificacao: @unchecked Sendable {
@@ -238,6 +332,9 @@ struct LancamentoGastoTests {
         #expect(await portaoChegou(leitura.portao))
 
         rascunho.receberArquivo(url, ler: true)
+        if let preparacao = rascunho.tarefaPreparacaoComprovante {
+            _ = await preparacao.value
+        }
         #expect(rascunho.comprovanteEhPdf)
         #expect(rascunho.lendo == false)
 
@@ -248,6 +345,115 @@ struct LancamentoGastoTests {
         #expect(rascunho.titulo == "")
         #expect(rascunho.valorTexto == "")
         #expect(rascunho.lendo == false)
+    }
+
+    @Test func abrirArquivoEscolhidoRodaForaDoMainActor() async throws {
+        let abertura = AberturaDeArquivoFalsa(
+            respostas: [.pdf(Data([1, 2, 3]))], segurarChamadas: [0]
+        )
+        let rascunho = RascunhoGasto(dia: nil, abrirArquivo: { url in abertura.abrir(url) })
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nota-injetada.pdf")
+
+        rascunho.receberArquivo(url, ler: false)
+        let preparacao = try #require(rascunho.tarefaPreparacaoComprovante)
+        #expect(await abertura.aguardarChegada(naChamada: 0))
+        abertura.liberar(chamada: 0)
+        _ = await preparacao.value
+
+        #expect(abertura.executouForaDoMainActor)
+    }
+
+    @Test func arquivoRemovidoDuranteAberturaNaoEntra() async throws {
+        let abertura = AberturaDeArquivoFalsa(
+            respostas: [.imagem(imagemTeste())], segurarChamadas: [0]
+        )
+        let rascunho = RascunhoGasto(dia: nil, abrirArquivo: { url in abertura.abrir(url) })
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nota-injetada.png")
+
+        rascunho.receberArquivo(url, ler: false)
+        let preparacao = try #require(rascunho.tarefaPreparacaoComprovante)
+        #expect(await abertura.aguardarChegada(naChamada: 0))
+        rascunho.removerComprovante()
+        abertura.liberar(chamada: 0)
+        _ = await preparacao.value
+
+        #expect(rascunho.imagem == nil)
+        #expect(rascunho.dadosComprovante == nil)
+        #expect(rascunho.temComprovante == false)
+    }
+
+    @Test func doisArquivosSeguidosFicaOSegundo() async throws {
+        let pdfSegundo = Data([4, 5, 6])
+        let abertura = AberturaDeArquivoFalsa(
+            respostas: [.imagem(imagemTeste()), .pdf(pdfSegundo)], segurarChamadas: [0]
+        )
+        let rascunho = RascunhoGasto(dia: nil, abrirArquivo: { url in abertura.abrir(url) })
+        let primeiro = FileManager.default.temporaryDirectory.appendingPathComponent("primeira.png")
+        let segundo = FileManager.default.temporaryDirectory.appendingPathComponent("segundo.pdf")
+
+        rascunho.receberArquivo(primeiro, ler: false)
+        let preparacaoPrimeiro = try #require(rascunho.tarefaPreparacaoComprovante)
+        #expect(await abertura.aguardarChegada(naChamada: 0))
+
+        rascunho.receberArquivo(segundo, ler: false)
+        let preparacaoSegundo = try #require(rascunho.tarefaPreparacaoComprovante)
+        #expect(await abertura.aguardarChegada(naChamada: 1))
+        _ = await preparacaoSegundo.value
+        #expect(rascunho.dadosComprovante == pdfSegundo)
+
+        abertura.liberar(chamada: 0)
+        _ = await preparacaoPrimeiro.value
+
+        #expect(abertura.chamadasFeitas == 2)
+        #expect(rascunho.dadosComprovante == pdfSegundo)
+        #expect(rascunho.mime == "application/pdf")
+        #expect(rascunho.imagem == nil)
+    }
+
+    @Test func pdfEscolhidoChegaComMimeApplicationPdf() async throws {
+        let url = try arquivoPdfTemporario()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let dadosEsperados = try Data(contentsOf: url)
+        let rascunho = RascunhoGasto(dia: nil)
+
+        rascunho.receberArquivo(url, ler: false)
+        if let preparacao = rascunho.tarefaPreparacaoComprovante {
+            _ = await preparacao.value
+        }
+
+        #expect(rascunho.comprovanteEhPdf)
+        #expect(rascunho.mime == "application/pdf")
+        #expect(rascunho.dadosComprovante == dadosEsperados)
+        #expect(rascunho.imagem == nil)
+    }
+
+    @Test func salvarLogoDepoisDeEscolherPdfGravaComANota() async throws {
+        let cenario = try cenarioDeLancamento()
+        let pdf = Data([7, 8, 9])
+        let abertura = AberturaDeArquivoFalsa(respostas: [.pdf(pdf)], segurarChamadas: [0])
+        let rascunho = RascunhoGasto(dia: cenario.dia, abrirArquivo: { url in abertura.abrir(url) })
+        rascunho.titulo = "Almoço"
+        rascunho.valorTexto = "25,00"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nota-injetada.pdf")
+
+        rascunho.receberArquivo(url, ler: false)
+        let preparacao = try #require(rascunho.tarefaPreparacaoComprovante)
+        #expect(await abertura.aguardarChegada(naChamada: 0))
+        let vm = cenario.vm
+        let salvamento = Task { try await rascunho.salvar(em: vm) }
+        #expect(await esperarAte { rascunho.salvando })
+        #expect(try cenario.ctx.fetch(FetchDescriptor<GastosDia>()).isEmpty)
+
+        abertura.liberar(chamada: 0)
+        try await salvamento.value
+        _ = await preparacao.value
+
+        let gastos = try cenario.ctx.fetch(FetchDescriptor<GastosDia>())
+        let gasto = try #require(gastos.first)
+        #expect(gastos.count == 1)
+        #expect(gasto.comprovanteMime == "application/pdf")
+        let notaGravada = try #require(try gasto.lerComprovante(crypto: cenario.crypto))
+        #expect(notaGravada == pdf)
     }
 
     @Test func trocarFotoNaoAplicaLeituraCanceladaDaAnterior() async {
@@ -433,6 +639,45 @@ struct LancamentoGastoTests {
         let decodificada = try #require(UIImage(data: dados))
 
         #expect(decodificada.size == original.size)
+    }
+
+    // MARK: - Cenário de gravação local
+
+    private func cenarioDeLancamento() throws -> (
+        container: ModelContainer, ctx: ModelContext, dia: DiaSoftex,
+        vm: CiclosViewModel, crypto: ComprovanteCrypto
+    ) {
+        let container = try ModelContainer(
+            for: CicloSoftex.self, DiaSoftex.self, GastosDia.self,
+            configurations: ModelConfiguration(UUID().uuidString, isStoredInMemoryOnly: true)
+        )
+        let ctx = ModelContext(container)
+        let ciclo = CicloSoftex(
+            valor_total: 200, gasto_total: 0,
+            periodo: "01/09 - 02/09", diaria: 100, titulo: "Cuiabá, MT", dias: []
+        )
+        ciclo.backendId = 7
+        ciclo.syncStatus = .synced
+        ctx.insert(ciclo)
+        let dia = DiaSoftex(dia: DiaCivil.de("2026-09-01"), saldo: 100)
+        dia.backendId = 50
+        dia.syncStatus = .synced
+        ctx.insert(dia)
+        dia.ciclo = ciclo
+        try ctx.save()
+
+        let crypto = ComprovanteCrypto(armazem: ArmazemDeChaveFalso())
+        let vm = CiclosViewModel(
+            estaConectado: { false },
+            observarRede: false,
+            crypto: crypto
+        )
+        vm.modelContext = ctx
+        vm.pedirEnvio = {}
+        vm.replanejarLembretes = { _, _ in }
+        vm.allCiclos = [ciclo]
+        vm.atualCiclo = ciclo
+        return (container, ctx, dia, vm, crypto)
     }
 
     // MARK: - Gasto apagado no meio da edição
