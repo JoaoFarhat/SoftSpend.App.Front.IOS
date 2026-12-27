@@ -72,9 +72,10 @@ struct RegistroApplePayTests {
 
     @discardableResult
     func gasto(valor: Decimal, titulo: String, em dia: DiaSoftex,
-               criadoEm: Date) -> GastosDia {
+               criadoEm: Date, lancadoPor: String? = nil) -> GastosDia {
         let g = GastosDia(valor: valor, titulo: titulo, categoria: .OUTROS, dia: dia)
         g.criadoEm = criadoEm
+        g.lancadoPor = lancadoPor
         ctx.insert(g)
         try? ctx.save()
         return g
@@ -485,6 +486,43 @@ struct RegistroApplePayTests {
         let diaHoje = try #require(diaDeHoje(ciclo))
         gasto(valor: Decimal(string: "12.34")!, titulo: "Padaria", em: diaHoje,
               criadoEm: agora.addingTimeInterval(-30))
+
+        #expect(try registrar() == .duplicado)
+        #expect(try gastosNoBanco().count == 1)
+        #expect(ciclo.gasto_total == 0)
+    }
+
+    @Test func gastoIgualLancadoPorOutraContaGrava() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        gasto(valor: Decimal(string: "12.34")!, titulo: "Padaria", em: diaHoje,
+              criadoEm: agora.addingTimeInterval(-10), lancadoPor: "u2")
+
+        let r = try registrar()
+
+        guard case .gravado = r else {
+            Issue.record("esperava .gravado, veio \(r)")
+            return
+        }
+        #expect(try gastosNoBanco().count == 2)
+    }
+
+    @Test func gastoIgualLancadoPelaPropriaContaEhDuplicata() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        gasto(valor: Decimal(string: "12.34")!, titulo: "Padaria", em: diaHoje,
+              criadoEm: agora.addingTimeInterval(-10), lancadoPor: userId)
+
+        #expect(try registrar() == .duplicado)
+        #expect(try gastosNoBanco().count == 1)
+        #expect(ciclo.gasto_total == 0)
+    }
+
+    @Test func gastoIgualSemLancadoPorEhDuplicata() throws {
+        let ciclo = viagem(dias: [hoje])
+        let diaHoje = try #require(diaDeHoje(ciclo))
+        gasto(valor: Decimal(string: "12.34")!, titulo: "Padaria", em: diaHoje,
+              criadoEm: agora.addingTimeInterval(-10), lancadoPor: nil)
 
         #expect(try registrar() == .duplicado)
         #expect(try gastosNoBanco().count == 1)
