@@ -890,6 +890,10 @@ struct ConfirmarGastoView: View {
                 rascunho.aviso = erro.localizedDescription
             } catch is FalhaComprovante {
                 rascunho.aviso = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."
+            } catch let erro as FotoNaoCodificou {
+                // A foto ficou na tela, mas não virou JPEG: nada foi gravado;
+                // o formulário fica aberto para trocar ou tirar a foto de novo.
+                rascunho.aviso = erro.localizedDescription
             } catch let erro as CotacaoFaltando {
                 rascunho.aviso = erro.localizedDescription
             } catch let erro as ErroDivisaoNaoFecha {

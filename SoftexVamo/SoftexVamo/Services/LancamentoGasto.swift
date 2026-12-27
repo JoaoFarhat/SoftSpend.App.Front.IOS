@@ -285,6 +285,10 @@ typealias LeituraDeComprovante = @MainActor (
     _ aplicar: @MainActor (_ titulo: String?, _ valor: Decimal?, _ categoria: Categoria?) -> Void
 ) async -> String?
 
+/// JPEG da foto do comprovante; `nil` quando a imagem não pode ser codificada.
+/// Costura de teste do `RascunhoGasto` — produção usa `NotaFiscal.codificar`.
+typealias CodificadorDeComprovante = @Sendable (UIImage) -> Data?
+
 // MARK: - Rascunho do gasto
 
 /// Estado e ações do gasto sendo lançado ou editado (tela 10), sem visual.
@@ -338,6 +342,10 @@ final class RascunhoGasto {
     /// Cada troca/remoção do anexo invalida a codificação anterior: ela pode
     /// terminar no filho detached, mas não volta a escrever no rascunho.
     private var geracaoComprovante: UInt64 = 0
+    /// A miniatura é de uma foto anexada agora — não do comprovante que o
+    /// gasto em edição já tinha. Se ela não virar JPEG, o gasto não grava sem a nota.
+    private var imagemNova = false
+    private let codificarComprovante: CodificadorDeComprovante
     private let lerComprovante: LeituraDeComprovante
 
     // MARK: Moeda (gasto em outra moeda)
@@ -466,6 +474,7 @@ final class RascunhoGasto {
     /// `State(initialValue:)` da view.
     init(dia: DiaSoftex?, moeda: String? = nil,
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         codificarComprovante: @escaping CodificadorDeComprovante = NotaFiscal.codificar,
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
          }) {
@@ -473,6 +482,7 @@ final class RascunhoGasto {
         self.moeda = MoedaNaTela.codigoValido(moeda ?? dia?.ciclo?.moeda)
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.codificarComprovante = codificarComprovante
         self.lerComprovante = lerComprovante
         divisao = GrupoDaViagem.participantes(dia?.ciclo).map { EdicaoDivisao(grupo: $0) }
     }
@@ -481,11 +491,13 @@ final class RascunhoGasto {
     /// sem buscar a cotação de novo (regra 4). Sem os três juntos, em reais.
     init(editando gasto: GastosDia, imagemComprovante: UIImage? = nil,
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         codificarComprovante: @escaping CodificadorDeComprovante = NotaFiscal.codificar,
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
          }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.codificarComprovante = codificarComprovante
         self.lerComprovante = lerComprovante
         let guardado: (moeda: String, valor: Decimal, cotacao: Decimal)?
         if let codigo = GastoEmMoeda.moeda(codigo: gasto.moedaOriginal)?.codigo, codigo != MoedaNaTela.real,
@@ -548,11 +560,13 @@ final class RascunhoGasto {
     /// de hoje pode trocá-los, como em qualquer gasto novo.
     init(copiando gasto: GastosDia, dia: DiaSoftex?,
          cotacaoAPI: any CotacaoAPI = NetworkManager.shared, defaults: UserDefaults = .standard,
+         codificarComprovante: @escaping CodificadorDeComprovante = NotaFiscal.codificar,
          lerComprovante: @escaping LeituraDeComprovante = { imagem, aplicar in
              await LeituraComprovante.ler(imagem, aplicar: aplicar)
          }) {
         self.cotacaoAPI = cotacaoAPI
         self.defaults = defaults
+        self.codificarComprovante = codificarComprovante
         self.lerComprovante = lerComprovante
         self.dia = dia
         let original: (moeda: String, valor: Decimal)?
@@ -654,13 +668,15 @@ final class RascunhoGasto {
     func receberImagem(_ nova: UIImage, ler: Bool) {
         let geracao = invalidarCodificacaoComprovante()
         imagem = nova
+        imagemNova = true
         dadosComprovante = nil
         mime = "image/jpeg"
         removerSalvo = false
 
         let imagemParaCodificar = NotaFiscal.ImagemParaProcessamento(imagem: nova)
+        let codificar = self.codificarComprovante
         let tarefa = Task<Data?, Never> { [weak self] in
-            let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar)
+            let dados = await NotaFiscal.codificarEmSegundoPlano(imagemParaCodificar, processar: codificar)
             guard let self, self.geracaoComprovante == geracao else { return dados }
             self.dadosComprovante = dados
             self.tarefaCodificacaoComprovante = nil
@@ -681,6 +697,7 @@ final class RascunhoGasto {
             dadosComprovante = dados
             mime = "application/pdf"
             imagem = nil
+            imagemNova = false
             removerSalvo = false
         case .imagem(let nova):
             receberImagem(nova, ler: ler)
@@ -692,6 +709,7 @@ final class RascunhoGasto {
     func removerComprovante() {
         cancelarLeitura()
         _ = invalidarCodificacaoComprovante()
+        imagemNova = false
         if imagem != nil || dadosComprovante != nil {
             imagem = nil
             dadosComprovante = nil
@@ -792,6 +810,9 @@ final class RascunhoGasto {
         // `CiclosViewModel` também recusa, isto só evita a ida até lá.
         guard divisaoConfere else { throw ErroDivisaoNaoFecha() }
         await aguardarCodificacaoComprovante()
+        if imagemNova, imagem != nil, dadosComprovante == nil {
+            throw FotoNaoCodificou()
+        }
         let dadosDoComprovante = dadosComprovante
         let mimeDoComprovante = mime
         let removerComprovanteSalvo = removerSalvo
@@ -838,6 +859,12 @@ final class RascunhoGasto {
         guard case let .definir(codigo, _, taxa) = moedaDoGasto else { return }
         GastoEmMoeda.gravarUltimaCotacao(taxa, moeda: codigo, em: defaults)
     }
+}
+
+/// A foto anexada apareceu no formulário, mas não virou JPEG: o gasto não
+/// grava sem a nota. Mesma frase do anexo pelo detalhe.
+struct FotoNaoCodificou: LocalizedError {
+    var errorDescription: String? { "Não foi possível ler a imagem do comprovante." }
 }
 
 /// A edição do gasto foi salva, mas anexar ou remover o comprovante falhou.
