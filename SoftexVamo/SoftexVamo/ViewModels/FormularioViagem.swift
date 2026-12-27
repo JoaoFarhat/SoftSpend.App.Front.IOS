@@ -7,7 +7,12 @@ nonisolated func lerValorDigitado(_ texto: String) -> Decimal? {
     var s = texto.replacingOccurrences(of: "R$", with: "").filter { !$0.isWhitespace }
     guard !s.isEmpty else { return nil }
     let pontos = s.filter { $0 == "." }.count
-    if s.contains(",") {
+    if s.contains(","), s.contains("."),
+       let ultimaVirgula = s.lastIndex(of: ","),
+       let ultimoPonto = s.lastIndex(of: "."),
+       ultimoPonto > ultimaVirgula {
+        s = s.replacingOccurrences(of: ",", with: "")
+    } else if s.contains(",") {
         s = s.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
     } else if pontos == 1, let ponto = s.firstIndex(of: "."),
               s.distance(from: ponto, to: s.endIndex) - 1 <= 2 {
