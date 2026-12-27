@@ -16,6 +16,26 @@ private func portaoChegou(_ portao: Portao, tentativas: Int = 200) async -> Bool
     return await portao.jaChegou
 }
 
+/// Registro thread-safe da thread em que a codificação injetada rodou: o
+/// closure `@Sendable` não pode escrever num `var` do teste diretamente.
+nonisolated private final class RegistroDeThreadDaCodificacao: @unchecked Sendable {
+    private let lock = NSLock()
+    private var foraDoMainActor = false
+
+    func marcar() {
+        let fora = !Thread.isMainThread
+        lock.lock()
+        foraDoMainActor = foraDoMainActor || fora
+        lock.unlock()
+    }
+
+    var executouForaDoMainActor: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return foraDoMainActor
+    }
+}
+
 @MainActor
 private final class LeituraFalsa {
     let portao = Portao()
@@ -346,12 +366,16 @@ struct LancamentoGastoTests {
     /// sem canal de croma, o tamanho não depende do subsampling do encoder —
     /// ~0,4 B/px em qualidade baixa, então 6000² (~36 MP) passa do teto.
     private func imagemDeRuido(lado: Int) -> UIImage {
-        var bytes = [UInt8](repeating: 0, count: lado * lado)
+        imagemDeRuido(largura: lado, altura: lado)
+    }
+
+    private func imagemDeRuido(largura: Int, altura: Int) -> UIImage {
+        var bytes = [UInt8](repeating: 0, count: largura * altura)
         arc4random_buf(&bytes, bytes.count)
         let provedor = CGDataProvider(data: Data(bytes) as CFData)!
         let imagem = CGImage(
-            width: lado, height: lado,
-            bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: lado,
+            width: largura, height: altura,
+            bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: largura,
             space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
             provider: provedor,
@@ -377,6 +401,28 @@ struct LancamentoGastoTests {
         let decodificada = try #require(UIImage(data: dados))
         #expect(decodificada.size.width < original.size.width)
         #expect(decodificada.size.height < original.size.height)
+    }
+
+    /// Foto de 48 MP no caminho usado pelo app: a costura registra a thread
+    /// real em que `codificar` rodou. O JPEG final precisa continuar sob o
+    /// teto de 9 MB do upload.
+    @Test func codificarNotaDe48MPRodaForaDoMainActorECabeNoTeto() async throws {
+        let original = imagemDeRuido(largura: 8000, altura: 6000)
+        let registro = RegistroDeThreadDaCodificacao()
+
+        let codificada = await NotaFiscal.codificarEmSegundoPlano(
+            NotaFiscal.ImagemParaProcessamento(imagem: original),
+            processar: { imagem in
+                registro.marcar()
+                return NotaFiscal.codificar(imagem)
+            }
+        )
+        let dados = try #require(codificada)
+
+        #expect(registro.executouForaDoMainActor)
+        #expect(dados.count <= NotaFiscal.tamanhoMaximo)
+        let decodificada = try #require(UIImage(data: dados))
+        #expect(decodificada.size.width < original.size.width)
     }
 
     /// Nota que já cabe: só a conversão para JPEG, sem perda de resolução.
