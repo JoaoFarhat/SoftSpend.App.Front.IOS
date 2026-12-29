@@ -7,12 +7,24 @@
 
 import SwiftUI
 
+nonisolated enum CampoLogin: Hashable, Sendable {
+    case email, senha
+}
+
+nonisolated func proximoCampoLogin(_ campo: CampoLogin) -> CampoLogin? {
+    switch campo {
+    case .email: return .senha
+    case .senha: return nil
+    }
+}
+
 /// Tela 1: entrar. Logo, frase, e-mail, senha, "Entrar" e o caminho para criar conta.
 struct LoginView: View {
 
     @ObservedObject var authService = AuthService.shared
     @State private var email: String = ""
     @State private var senha: String = ""
+    @FocusState private var foco: CampoLogin?
     @State private var showRegister: Bool = false
     @State private var cadastroCobrindo: Bool = false
     @State private var showRedefinir: Bool = false
@@ -50,9 +62,15 @@ struct LoginView: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($foco, equals: .email)
+                        .submitLabel(.next)
+                        .onSubmit { foco = proximoCampoLogin(.email) }
 
                     CampoAcesso(rotulo: "Senha", texto: $senha, seguro: true)
                         .textContentType(.password)
+                        .focused($foco, equals: .senha)
+                        .submitLabel(.go)
+                        .onSubmit { entrar() }
                 }
                 .padding(.top, 48)
 
@@ -75,9 +93,7 @@ struct LoginView: View {
                 }
 
                 BotaoPrincipalCarregando("Entrar", carregando: authService.isLoading) {
-                    Task {
-                        await authService.login(email: email, senha: senha)
-                    }
+                    entrar()
                 }
                 .disabled(bloqueado)
                 .opacity(bloqueado ? 0.5 : 1)
@@ -140,6 +156,13 @@ struct LoginView: View {
             authService.errorMessage = nil
         }) {
             RedefinirSenhaView(email: email)
+        }
+    }
+
+    private func entrar() {
+        guard !bloqueado else { return }
+        Task {
+            await authService.login(email: email, senha: senha)
         }
     }
 

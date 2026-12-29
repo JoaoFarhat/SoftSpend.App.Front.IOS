@@ -33,6 +33,19 @@ nonisolated func usernameDoEmail(_ email: String) -> String {
     return "\(base)_\(sufixo)"
 }
 
+nonisolated enum CampoCadastro: Hashable, Sendable {
+    case nome, email, senha, confirmarSenha
+}
+
+nonisolated func proximoCampoCadastro(_ campo: CampoCadastro) -> CampoCadastro? {
+    switch campo {
+    case .nome: return .email
+    case .email: return .senha
+    case .senha: return .confirmarSenha
+    case .confirmarSenha: return nil
+    }
+}
+
 /// Tela 2: criar conta. Nome, e-mail, senha e confirmação; o `username` sai do e-mail.
 struct RegisterView: View {
 
@@ -43,6 +56,7 @@ struct RegisterView: View {
     @State private var email: String = ""
     @State private var senha: String = ""
     @State private var confirmarSenha: String = ""
+    @FocusState private var foco: CampoCadastro?
 
     /// Volta ao login com o e-mail preenchido (quando o e-mail já tem conta).
     /// Sem ela (demonstração, preview), só fecha a tela.
@@ -72,6 +86,8 @@ struct RegisterView: View {
         senha == confirmarSenha
     }
 
+    private var bloqueado: Bool { authService.isLoading || !isFormValid }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -86,12 +102,18 @@ struct RegisterView: View {
                         CampoAcesso(rotulo: "Nome completo", texto: $nome)
                             .textContentType(.name)
                             .textInputAutocapitalization(.words)
+                            .focused($foco, equals: .nome)
+                            .submitLabel(.next)
+                            .onSubmit { foco = proximoCampoCadastro(.nome) }
 
                         CampoAcesso(rotulo: "E-mail", texto: $email)
                             .textContentType(.emailAddress)
                             .keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .focused($foco, equals: .email)
+                            .submitLabel(.next)
+                            .onSubmit { foco = proximoCampoCadastro(.email) }
                             .onChange(of: email) { _, _ in
                                 // O aviso "já tem conta" era do e-mail anterior.
                                 if authService.emailJaCadastrado { authService.errorMessage = nil }
@@ -99,6 +121,9 @@ struct RegisterView: View {
 
                         CampoAcesso(rotulo: "Senha", texto: $senha, seguro: true)
                             .textContentType(.newPassword)
+                            .focused($foco, equals: .senha)
+                            .submitLabel(.next)
+                            .onSubmit { foco = proximoCampoCadastro(.senha) }
 
                         // Os requisitos aparecem enquanto a senha não atende a todos.
                         if !senha.isEmpty && !senhaValida {
@@ -107,6 +132,9 @@ struct RegisterView: View {
 
                         CampoAcesso(rotulo: "Confirmar senha", texto: $confirmarSenha, seguro: true)
                             .textContentType(.newPassword)
+                            .focused($foco, equals: .confirmarSenha)
+                            .submitLabel(.go)
+                            .onSubmit { criarConta() }
 
                         if !confirmarSenha.isEmpty && senha != confirmarSenha {
                             Text("Senhas não conferem")
@@ -156,16 +184,10 @@ struct RegisterView: View {
                 .scrollDismissesKeyboard(.interactively)
 
                 BotaoPrincipalCarregando("Criar conta", carregando: authService.isLoading) {
-                    Task {
-                        await authService.register(nome: nome, username: usernameDoEmail(email),
-                                                   email: email, senha: senha)
-                        if authService.isAuthenticated {
-                            dismiss()
-                        }
-                    }
+                    criarConta()
                 }
-                .disabled(authService.isLoading || !isFormValid)
-                .opacity(authService.isLoading || !isFormValid ? 0.5 : 1)
+                .disabled(bloqueado)
+                .opacity(bloqueado ? 0.5 : 1)
                 .padding(.horizontal, Espaco.g + 4)
                 .padding(.top, Espaco.p)
                 .larguraLegivel()
@@ -197,6 +219,17 @@ struct RegisterView: View {
                 }
             }
             .tint(Tema.marcaTexto)
+        }
+    }
+
+    private func criarConta() {
+        guard !bloqueado else { return }
+        Task {
+            await authService.register(nome: nome, username: usernameDoEmail(email),
+                                       email: email, senha: senha)
+            if authService.isAuthenticated {
+                dismiss()
+            }
         }
     }
 
