@@ -237,16 +237,26 @@ final class CiclosViewModel: ObservableObject {
         if let motivo = soEmMemoria(), !estaConectado() { throw ErroSemEspaco(motivo: motivo) }
     }
 
+    /// Gravação das leituras do servidor e do apagar viagem: a falha só vai
+    /// ao log e ao alerta da raiz (quem chamou não tem formulário aberto).
     private func salvarLocal() {
-        guard let modelContext else { return }
         do {
-            try modelContext.save()
-            atualizarDepoisDeGravar()
-            depoisDeSalvarLocal()
+            try salvarLocalOuLancar()
         } catch {
-            registrarFalhaLocal("salvar dados locais", error)
             errorManager?.show(message: FrasesDeErroLocal.gravacao)
         }
+    }
+
+    /// Mesmo caminho do `salvarLocal` no sucesso (painel, lembretes e
+    /// `depoisDeSalvarLocal`), mas a falha relança (`FrasesDeErroLocal.gravacao`)
+    /// em vez de ir ao alerta da raiz: criar e editar viagem desfazem o que
+    /// mexeram e a tela avisa no próprio formulário (o alerta não aparece
+    /// sobre o `fullScreenCover`). O log leva só o tipo do erro.
+    private func salvarLocalOuLancar() throws {
+        guard let modelContext else { return }
+        try salvarContexto(modelContext)
+        atualizarDepoisDeGravar()
+        depoisDeSalvarLocal()
     }
 
     /// Caminho comum de fetch do ViewModel: além de centralizar a ausência de
@@ -1767,6 +1777,13 @@ final class CiclosViewModel: ObservableObject {
 
         // Sem título nem valor no log.
         viewModelLogger.info("editCiclo: atualizando cicloLocal id=\(id, privacy: .public) backendId=\(cicloLocal.backendId.map(String.init) ?? "nil", privacy: .public)")
+        // Sem `await` daqui até o save: o que é guardado agora é o que o
+        // desfazer volta se a gravação falhar.
+        let antes = EstadoDaViagemAntes(de: cicloLocal)
+        var diasMarcados: [(dia: DiaSoftex, deletadoEm: Date?, syncStatusRaw: String)] = []
+        var gastosMarcados: [(gasto: GastosDia, deletadoEm: Date?, syncStatusRaw: String)] = []
+        var diasInseridos: [DiaSoftex] = []
+
         cicloLocal.titulo = LimiteTexto.titulo(ciclo.titulo)
         cicloLocal.valor_total = ciclo.valor_total
         cicloLocal.diaria = ciclo.diaria
@@ -1788,9 +1805,11 @@ final class CiclosViewModel: ObservableObject {
                         // Marca mesmo sem backendId: o syncDeletions recupera o id
                         // de um dia cujo POST se perdeu (T7) e não envia nada
                         // para o que nunca subiu.
+                        diasMarcados.append((dia, dia.deletadoEm, dia.syncStatusRaw))
                         dia.deletadoEm = Date()
                         dia.syncStatus = .pending
                         for gasto in dia.gastos where gasto.deletadoEm == nil {
+                            gastosMarcados.append((gasto, gasto.deletadoEm, gasto.syncStatusRaw))
                             gasto.deletadoEm = Date()
                             gasto.syncStatus = .pending
                             cicloLocal.gasto_total -= gasto.valor
@@ -1810,9 +1829,33 @@ final class CiclosViewModel: ObservableObject {
                     )
                     dia.ciclo = cicloLocal
                     modelContext?.insert(dia)
+                    diasInseridos.append(dia)
                     // Não faça append manual em relação inversa: definir dia.ciclo basta.
                 }
             }
+        }
+
+        do {
+            try salvarLocalOuLancar()
+        } catch {
+            // Desfaz só esta edição: um save que falha deixa tudo pendente no
+            // contexto, e o próximo save de qualquer coisa gravaria a viagem
+            // encurtada (dias e gastos apagados, total descontado) que a tela
+            // disse não ter salvo. Nunca `rollback`: apagaria outras telas.
+            for dia in diasInseridos {
+                dia.ciclo = nil
+                if dia.modelContext != nil { modelContext?.delete(dia) }
+            }
+            for marcado in gastosMarcados {
+                marcado.gasto.deletadoEm = marcado.deletadoEm
+                marcado.gasto.syncStatusRaw = marcado.syncStatusRaw
+            }
+            for marcado in diasMarcados {
+                marcado.dia.deletadoEm = marcado.deletadoEm
+                marcado.dia.syncStatusRaw = marcado.syncStatusRaw
+            }
+            antes.restaurar(em: cicloLocal)
+            throw error
         }
 
         if let index = self.allCiclos.firstIndex(where: { $0.id == id }) {
@@ -1822,8 +1865,6 @@ final class CiclosViewModel: ObservableObject {
         if self.atualCiclo.id == id {
             self.atualCiclo = cicloLocal
         }
-
-        salvarLocal()
 
         Task {
             await pedirEnvio()
@@ -1890,7 +1931,11 @@ final class CiclosViewModel: ObservableObject {
         String(format: "%02d/%02d - %02d/%02d", from.dia, from.mes, to.dia, to.mes)
     }
 
-    private func salvarNovoCicloLocal(_ ciclo: CicloSoftex, comDias diasRequests: [DiaLoteRequest]) {
+    /// Insere a viagem e os dias e grava. Se o save falha, tira do contexto
+    /// o que acabou de inserir e relança: sem isso o próximo save de outra
+    /// coisa gravaria a viagem que a tela disse não ter criado (e criar de
+    /// novo deixaria duas). Nunca `rollback`: apagaria outras telas.
+    private func salvarNovoCicloLocal(_ ciclo: CicloSoftex, comDias diasRequests: [DiaLoteRequest]) throws {
         viewModelLogger.info("salvarNovoCicloLocal: inserindo ciclo id=\(ciclo.id, privacy: .public) clientId=\(ciclo.clientId, privacy: .private) userId=\(ciclo.userId, privacy: .private)")
         ciclo.syncStatus = .pending
         modelContext?.insert(ciclo)
@@ -1903,12 +1948,24 @@ final class CiclosViewModel: ObservableObject {
             return dia
         }
         ciclo.dias = dias
-        salvarLocal()
+        do {
+            try salvarLocalOuLancar()
+        } catch {
+            for dia in dias {
+                dia.ciclo = nil
+                if dia.modelContext != nil { modelContext?.delete(dia) }
+            }
+            ciclo.dias = []
+            if ciclo.modelContext != nil { modelContext?.delete(ciclo) }
+            throw error
+        }
         viewModelLogger.info("salvarNovoCicloLocal: save concluido, syncStatus=\(ciclo.syncStatus.rawValue, privacy: .public)")
     }
-    
+
     private func postToNetwork(newCiclo: CicloSoftex, dias: [DiaLoteRequest]) async throws {
-        salvarNovoCicloLocal(newCiclo, comDias: dias)
+        // Falha ao gravar: lança antes de mexer na lista, na viagem aberta e
+        // no envio — a tela avisa no formulário e nada fica pela metade.
+        try salvarNovoCicloLocal(newCiclo, comDias: dias)
 
         self.allCiclos.insert(newCiclo, at: 0)
         // Abre a viagem do início (como no carregamento): criar uma viagem no
@@ -2496,5 +2553,46 @@ private struct EstadoDoGastoAntes {
         if gasto.proximaTentativaEm != proximaTentativaEm { gasto.proximaTentativaEm = proximaTentativaEm }
         // Só a relação; a inversa (`dia.gastos`) o SwiftData acerta sozinho.
         if gasto.dia !== dia { gasto.dia = dia }
+    }
+}
+
+/// Os campos da viagem que o `editCiclo` mexe, guardados antes da mudança
+/// para desfazer só esta edição quando o save falha. Nunca vai para log
+/// (tem título e valores).
+private struct EstadoDaViagemAntes {
+    let titulo: String
+    let valorTotal: Decimal
+    let diaria: Decimal
+    let periodo: String
+    let moeda: String
+    let participantesJSON: String?
+    let syncStatusRaw: String
+    let syncError: String?
+    let gastoTotal: Decimal
+
+    init(de ciclo: CicloSoftex) {
+        titulo = ciclo.titulo
+        valorTotal = ciclo.valor_total
+        diaria = ciclo.diaria
+        periodo = ciclo.periodo
+        moeda = ciclo.moeda
+        participantesJSON = ciclo.participantesJSON
+        syncStatusRaw = ciclo.syncStatusRaw
+        syncError = ciclo.syncError
+        gastoTotal = ciclo.gasto_total
+    }
+
+    /// Volta só o que mudou (escrever o mesmo valor também conta como
+    /// alteração para o SwiftData).
+    func restaurar(em ciclo: CicloSoftex) {
+        if ciclo.titulo != titulo { ciclo.titulo = titulo }
+        if ciclo.valor_total != valorTotal { ciclo.valor_total = valorTotal }
+        if ciclo.diaria != diaria { ciclo.diaria = diaria }
+        if ciclo.periodo != periodo { ciclo.periodo = periodo }
+        if ciclo.moeda != moeda { ciclo.moeda = moeda }
+        if ciclo.participantesJSON != participantesJSON { ciclo.participantesJSON = participantesJSON }
+        if ciclo.syncStatusRaw != syncStatusRaw { ciclo.syncStatusRaw = syncStatusRaw }
+        if ciclo.syncError != syncError { ciclo.syncError = syncError }
+        if ciclo.gasto_total != gastoTotal { ciclo.gasto_total = gastoTotal }
     }
 }
