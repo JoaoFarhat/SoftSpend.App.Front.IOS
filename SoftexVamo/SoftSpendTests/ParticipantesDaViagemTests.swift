@@ -607,22 +607,25 @@ struct ParticipantesDaViagemTests {
         }
     }
 
-    // MARK: "A reembolsar" segue somando todos os gastos da viagem
+    // MARK: "A reembolsar" soma só os gastos lançados por mim
 
-    @Test func aReembolsarSomaOsGastosDeTodos() throws {
+    @Test func aReembolsarSomaSoOsMeus() throws {
         let ciclo = try viagem(papel: .convidado, membros: Self.membrosTres, userId: Self.bia)
         let dia = DiaSoftex(dia: DiaCivil.de("2026-07-01"), saldo: 0)
         ctx.insert(dia)
         dia.ciclo = ciclo
-        let lancados: [(Decimal, String?)] = [(30, Self.dona), (20, Self.bia), (10, nil)]
-        for (valor, quem) in lancados {
+        let lancados: [(Decimal, String?, Int?)] = [(30, Self.dona, 301), (20, Self.bia, 302), (10, nil, nil)]
+        for (valor, quem, backendId) in lancados {
             let gasto = GastosDia(valor: valor, titulo: "Gasto", categoria: .OUTROS, dia: dia)
             gasto.pagoPor = QuemPagou.proprio.rawValue
             gasto.lancadoPor = quem
+            gasto.backendId = backendId
             ctx.insert(gasto)
         }
         try ctx.save()
 
-        #expect(ReembolsoDaViagem.total(de: ciclo) == 60)
+        // Bia (convidada) vê os R$ 20 que lançou mais os R$ 10 ainda não
+        // enviados deste aparelho; os R$ 30 da dona ficam fora.
+        #expect(ReembolsoDaViagem.total(de: ciclo) == 30)
     }
 }
