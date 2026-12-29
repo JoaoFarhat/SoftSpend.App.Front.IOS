@@ -34,7 +34,7 @@ nonisolated enum QuemPagouNaTela {
     }
 
     /// "A reembolsar: R$ 123,45" no topo do detalhe da viagem, só quando algum
-    /// gasto vivo tem marca. Com marca mas sem "Do próprio bolso", R$ 0,00.
+    /// gasto meu, vivo, tem marca. Com marca mas sem "Do próprio bolso", R$ 0,00.
     static func textoReembolso(_ itens: [ReembolsoDaViagem.Item]) -> String? {
         guard ReembolsoDaViagem.temMarca(itens) else { return nil }
         return "A reembolsar: \(formatarBRL(ReembolsoDaViagem.total(itens)))"

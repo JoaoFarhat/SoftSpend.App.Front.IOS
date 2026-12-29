@@ -3,12 +3,68 @@ import Foundation
 import SwiftData
 @testable import SoftSpend
 
-/// "A reembolsar" somado no aparelho (`ReembolsoDaViagem`): só gastos vivos
-/// marcados "do próprio bolso", sempre em reais.
+/// "A reembolsar" somado no aparelho (`ReembolsoDaViagem`): só os gastos
+/// vivos lançados pela pessoa logada e marcados "do próprio bolso", sempre
+/// em reais.
 @MainActor
 struct ReembolsoDaViagemTests {
     func dec(_ texto: String) -> Decimal {
         Decimal(string: texto, locale: Locale(identifier: "en_US_POSIX"))!
+    }
+
+    struct GastoDeTeste {
+        let valor: Decimal
+        let lancadoPor: String?
+        let backendId: Int?
+        let quemPagou: QuemPagou?
+
+        init(_ valor: Decimal, lancadoPor: String?, backendId: Int?, quemPagou: QuemPagou? = .proprio) {
+            self.valor = valor
+            self.lancadoPor = lancadoPor
+            self.backendId = backendId
+            self.quemPagou = quemPagou
+        }
+    }
+
+    struct ViagemMontada {
+        let container: ModelContainer
+        let ctx: ModelContext
+        let ciclo: CicloSoftex
+    }
+
+    /// Uma viagem compartilhada lida por `userId`, com um dia e os gastos já
+    /// configurados. O `backendId` nil representa o gasto que ainda não subiu
+    /// deste aparelho.
+    func viagemCompartilhada(userId: String, papel: PapelNaViagem,
+                             membros: [MembroDaViagem]? = nil,
+                             gastos: [GastoDeTeste]) throws -> ViagemMontada {
+        let container = try ModelContainer(
+            for: CicloSoftex.self, DiaSoftex.self, GastosDia.self,
+            configurations: ModelConfiguration(UUID().uuidString, isStoredInMemoryOnly: true)
+        )
+        let ctx = ModelContext(container)
+        let ciclo = CicloSoftex(userId: userId, valor_total: 300, gasto_total: 0,
+                                periodo: "01/09 - 02/09", diaria: 150, titulo: "Lisboa", dias: [])
+        ciclo.backendId = 77
+        ciclo.papel = papel.rawValue
+        if let membros {
+            ciclo.membrosJSON = String(decoding: try JSONEncoder().encode(membros), as: UTF8.self)
+        }
+        ciclo.syncStatus = .synced
+        ctx.insert(ciclo)
+        let dia = DiaSoftex(data: Calendar.current.startOfDay(for: .now), saldo: 150)
+        ctx.insert(dia)
+        dia.ciclo = ciclo
+        for gastoDeTeste in gastos {
+            let gasto = GastosDia(valor: gastoDeTeste.valor, titulo: "Gasto", categoria: .OUTROS,
+                                  dia: dia, backendId: gastoDeTeste.backendId)
+            gasto.pagoPor = gastoDeTeste.quemPagou?.rawValue
+            gasto.lancadoPor = gastoDeTeste.lancadoPor
+            gasto.syncStatus = gastoDeTeste.backendId == nil ? .pending : .synced
+            ctx.insert(gasto)
+        }
+        try ctx.save()
+        return ViagemMontada(container: container, ctx: ctx, ciclo: ciclo)
     }
 
     // MARK: Conta pura
@@ -40,6 +96,15 @@ struct ReembolsoDaViagemTests {
         ]
         #expect(ReembolsoDaViagem.total(itens) == 0)
         #expect(ReembolsoDaViagem.total([]) == 0)
+    }
+
+    @Test func gastoDeOutraPessoaNaoSomaNemMostraALinha() {
+        let soDoOutro: [ReembolsoDaViagem.Item] = [
+            .init(valor: 20, quemPagou: .proprio, apagado: false, deOutraPessoa: true),
+        ]
+        #expect(ReembolsoDaViagem.total(soDoOutro) == 0)
+        #expect(!ReembolsoDaViagem.temMarca(soDoOutro))
+        #expect(QuemPagouNaTela.textoReembolso(soDoOutro) == nil)
     }
 
     // MARK: Viagem do banco
@@ -109,5 +174,59 @@ struct ReembolsoDaViagemTests {
         }
         try ctx.save()
         #expect(ReembolsoDaViagem.total(de: ciclo) == 0)
+    }
+
+    // MARK: Viagem compartilhada
+
+    /// A mesma viagem nos dois aparelhos: cada pessoa soma só o que ela
+    /// lançou como "Do próprio bolso".
+    @Test func viagemCompartilhadaSomaSoOsMeusGastos() throws {
+        let gastos = [
+            GastoDeTeste(20, lancadoPor: "dono-1", backendId: 201),
+            GastoDeTeste(5, lancadoPor: "conv-1", backendId: 202),
+        ]
+        let lidaPelaDona = try viagemCompartilhada(userId: "dono-1", papel: .dono, gastos: gastos)
+        let lidaPeloConvidado = try viagemCompartilhada(userId: "conv-1", papel: .convidado, gastos: gastos)
+
+        #expect(ReembolsoDaViagem.total(de: lidaPeloConvidado.ciclo) == 5)
+        #expect(ReembolsoDaViagem.total(de: lidaPelaDona.ciclo) == 20)
+    }
+
+    @Test func soGastoDeOutraPessoaMarcadoNaoMostraALinha() throws {
+        let montada = try viagemCompartilhada(
+            userId: "conv-1", papel: .convidado,
+            gastos: [GastoDeTeste(20, lancadoPor: "dono-1", backendId: 201)]
+        )
+        let itens = ReembolsoDaViagem.itens(de: montada.ciclo)
+
+        #expect(ReembolsoDaViagem.total(itens) == 0)
+        #expect(QuemPagouNaTela.textoReembolso(itens) == nil)
+    }
+
+    /// Gasto antigo, de antes do compartilhamento, vem sem `lancadoPor` (ou
+    /// com ele vazio) e com `backendId`: é da dona; no aparelho do convidado
+    /// não entra.
+    @Test func gastoAntigoSemLancadoPorContaSoNaDona() throws {
+        let gastos = [
+            GastoDeTeste(12, lancadoPor: nil, backendId: 203),
+            GastoDeTeste(8, lancadoPor: "", backendId: 204),
+        ]
+        let lidaPeloConvidado = try viagemCompartilhada(userId: "conv-1", papel: .convidado, gastos: gastos)
+        let lidaPelaDona = try viagemCompartilhada(userId: "dono-1", papel: .dono, gastos: gastos)
+
+        #expect(ReembolsoDaViagem.total(de: lidaPeloConvidado.ciclo) == 0)
+        #expect(ReembolsoDaViagem.total(de: lidaPelaDona.ciclo) == 20)
+    }
+
+    /// O convidado já saiu (a viagem da dona ficou só com ela), mas o gasto
+    /// continua com o `lancadoPor` dele — e continua fora da conta da dona.
+    @Test func gastoDeConvidadoQueSaiuNaoContaNaDona() throws {
+        let soADona = [MembroDaViagem(id: "dono-1", username: "ana", papel: "dono")]
+        let montada = try viagemCompartilhada(
+            userId: "dono-1", papel: .dono, membros: soADona,
+            gastos: [GastoDeTeste(20, lancadoPor: "conv-1", backendId: 201)]
+        )
+
+        #expect(ReembolsoDaViagem.total(de: montada.ciclo) == 0)
     }
 }
