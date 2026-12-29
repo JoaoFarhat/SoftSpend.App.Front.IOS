@@ -211,6 +211,10 @@ final class CiclosViewModel: ObservableObject {
         .serverError(message: FrasesDeErroLocal.gravacao, requestId: "-", statusCode: 500)
     }
 
+    private static func erroDeLeituraLocal() -> APIError {
+        .serverError(message: FrasesDeErroLocal.leitura, requestId: "-", statusCode: 500)
+    }
+
     nonisolated private struct ErroLeituraLocal: Error, Sendable {}
 
     private func salvarContexto(_ modelContext: ModelContext) throws {
@@ -2009,34 +2013,52 @@ final class CiclosViewModel: ObservableObject {
         guard let modelContext else {
             throw Self.erroDeGravacaoLocal()
         }
-        guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
+        guard let gasto = try encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
             throw GastoApagado()
         }
+        // Estado de antes, para desfazer se o save falhar. Sem `await` daqui
+        // até o save.
+        let antes = EstadoDoGastoAntes(de: gasto)
         try gasto.gravarComprovante(imageData, crypto: crypto)
         // Gasto parado (P4): a nota nova é conteúdo novo, vale tentar do zero.
         if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.comprovanteMime = mime
         gasto.comprovanteParaRemover = false
         gasto.syncStatus = .pending
-        try salvarContexto(modelContext)
+        do {
+            try salvarContexto(modelContext)
+        } catch {
+            // A tela diz que não anexou: a nota não pode ficar em memória e
+            // subir no próximo save de outra coisa. Só esta operação, nunca
+            // `rollback`.
+            antes.restaurar(em: gasto)
+            throw error
+        }
 
         Task {
             await pedirEnvio()
         }
     }
-    
+
     func removerComprovante(gastoId: UUID) async throws {
         guard let modelContext else {
             throw Self.erroDeGravacaoLocal()
         }
-        guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
+        guard let gasto = try encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
             throw GastoApagado()
         }
+        let antes = EstadoDoGastoAntes(de: gasto)
         if gasto.parouDeEnviar { PoliticaDeReenvio.recomecar(gasto) }
         gasto.removerComprovante()
         gasto.comprovanteParaRemover = true
         gasto.syncStatus = .pending
-        try salvarContexto(modelContext)
+        do {
+            try salvarContexto(modelContext)
+        } catch {
+            // A nota guardada volta, sem pedido de remoção pendurado.
+            antes.restaurar(em: gasto)
+            throw error
+        }
 
         Task {
             await pedirEnvio()
@@ -2050,23 +2072,39 @@ final class CiclosViewModel: ObservableObject {
         guard let modelContext else {
             throw Self.erroDeGravacaoLocal()
         }
-        guard let gasto = encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
+        guard let gasto = try encontrarGasto(id: gastoId), gasto.deletadoEm == nil else {
             throw GastoApagado()
         }
         guard gasto.parouDeEnviar else { return }
+        let antes = EstadoDoGastoAntes(de: gasto)
         PoliticaDeReenvio.recomecar(gasto)
-        try salvarContexto(modelContext)
+        do {
+            try salvarContexto(modelContext)
+        } catch {
+            // Continua parado (mesmo erro, tentativas e prazo): a tela segue
+            // com "Tentar de novo".
+            antes.restaurar(em: gasto)
+            throw error
+        }
 
         Task {
             await pedirEnvio()
         }
     }
 
-    private func encontrarGasto(id: UUID) -> GastosDia? {
+    /// `nil` só quando o gasto não está no aparelho. Erro do banco lança a
+    /// frase de leitura (`FrasesDeErroLocal.leitura`), nunca vira
+    /// "Este gasto foi apagado."
+    private func encontrarGasto(id: UUID) throws -> GastosDia? {
         let descriptor = FetchDescriptor<GastosDia>(
             predicate: #Predicate { $0.id == id }
         )
-        return (try? executarFetch(descriptor))?.first
+        do {
+            return try executarFetch(descriptor).first
+        } catch {
+            registrarFalhaLocal("buscar gasto local", error)
+            throw Self.erroDeLeituraLocal()
+        }
     }
     
     func deleteGasto(gastoID: UUID) async throws {
@@ -2188,6 +2226,18 @@ final class CiclosViewModel: ObservableObject {
         let gastoAntigoValor = gastoLocal.valor
         let diferenca = value - gastoAntigoValor
 
+        // Estado de antes, para desfazer se o save falhar: o gasto (os
+        // `aplicar` e o `recomecar` mexem em vários campos), o total da
+        // viagem e o saldo dos dois dias. Sem `await` daqui até o save: a
+        // viagem e os dias são os mesmos que o desfazer corrige.
+        let ciclo = self.atualCiclo
+        let diaAntigo = dias[oldDiaIndex]
+        let diaNovo = dias[newDiaIndex]
+        let gastoAntes = EstadoDoGastoAntes(de: gastoLocal)
+        let gastoTotalAntes = ciclo.gasto_total
+        let saldoDiaAntigoAntes = diaAntigo.saldo
+        let saldoDiaNovoAntes = diaNovo.saldo
+
         // Editar um gasto pode passar da diária: o saldo do dia fica negativo
         // e a interface mostra quanto passou.
 
@@ -2204,23 +2254,34 @@ final class CiclosViewModel: ObservableObject {
         gastoLocal.syncStatus = .pending
         gastoLocal.syncError = nil
 
-        self.atualCiclo.gasto_total += diferenca
+        ciclo.gasto_total += diferenca
 
-        if oldDiaIndex == newDiaIndex {
-            self.atualCiclo.dias?[oldDiaIndex].saldo -= diferenca
+        if diaAntigo === diaNovo {
+            diaAntigo.saldo -= diferenca
         } else {
-            self.atualCiclo.dias?[oldDiaIndex].saldo += gastoAntigoValor
-            self.atualCiclo.dias?[newDiaIndex].saldo -= value
+            diaAntigo.saldo += gastoAntigoValor
+            diaNovo.saldo -= value
             // Apenas alteramos o relacionamento; não manipulamos o array
             // `gastos` manualmente, para evitar duplicatas no SwiftData.
-            gastoLocal.dia = self.atualCiclo.dias?[newDiaIndex]
+            gastoLocal.dia = diaNovo
         }
 
         if self.index < self.allCiclos.count {
-            self.allCiclos[self.index] = self.atualCiclo
+            self.allCiclos[self.index] = ciclo
         }
 
-        try salvarContexto(modelContext)
+        do {
+            try salvarContexto(modelContext)
+        } catch {
+            // A tela diz "não foi possível salvar": a lista, o total e os
+            // saldos voltam ao de antes, e a edição não grava no próximo save
+            // de outra coisa. Só esta operação, nunca `rollback`.
+            gastoAntes.restaurar(em: gastoLocal)
+            ciclo.gasto_total = gastoTotalAntes
+            diaAntigo.saldo = saldoDiaAntigoAntes
+            diaNovo.saldo = saldoDiaNovoAntes
+            throw error
+        }
         // O gasto pode ter mudado de dia: o lembrete de um volta e o do outro sai.
         atualizarDepoisDeGravar()
 
@@ -2364,4 +2425,76 @@ nonisolated enum ResultadoExportacao: Equatable, Sendable {
     /// N dias/gastos ainda não enviados ficariam fora do relatório — a
     /// tela pergunta antes de gerar (`aceitarPendencias: true`).
     case pendencias(Int)
+}
+
+/// Os campos de um gasto que a edição, a nota e o "Tentar de novo" mexem
+/// (inclusive os `aplicar` de `MoedaDoGasto`, `MudancaNaDivisao` e
+/// `MudancaNoQuemPagou`, e o `PoliticaDeReenvio.recomecar`), guardados
+/// antes da mudança para desfazer só esta operação quando o save falha.
+/// Nunca vai para log (tem título, valor e nota).
+private struct EstadoDoGastoAntes {
+    let titulo: String
+    let valor: Decimal
+    let categoria: Categoria
+    let moedaOriginal: String?
+    let valorOriginal: Decimal?
+    let cotacao: Decimal?
+    let divisaoJSON: String?
+    let pagoPor: String?
+    let pagoPorMexido: Bool
+    let comprovanteDataCriptografado: Data?
+    let comprovanteMime: String
+    let comprovanteParaRemover: Bool
+    let syncStatusRaw: String
+    let syncError: String?
+    let tentativas: Int
+    let proximaTentativaEm: Date?
+    let dia: DiaSoftex?
+
+    init(de gasto: GastosDia) {
+        titulo = gasto.titulo
+        valor = gasto.valor
+        categoria = gasto.categoria
+        moedaOriginal = gasto.moedaOriginal
+        valorOriginal = gasto.valorOriginal
+        cotacao = gasto.cotacao
+        divisaoJSON = gasto.divisaoJSON
+        pagoPor = gasto.pagoPor
+        pagoPorMexido = gasto.pagoPorMexido
+        comprovanteDataCriptografado = gasto.comprovanteDataCriptografado
+        comprovanteMime = gasto.comprovanteMime
+        comprovanteParaRemover = gasto.comprovanteParaRemover
+        syncStatusRaw = gasto.syncStatusRaw
+        syncError = gasto.syncError
+        tentativas = gasto.tentativas
+        proximaTentativaEm = gasto.proximaTentativaEm
+        dia = gasto.dia
+    }
+
+    /// Volta só o que mudou (escrever o mesmo valor também conta como
+    /// alteração para o SwiftData).
+    func restaurar(em gasto: GastosDia) {
+        if gasto.titulo != titulo { gasto.titulo = titulo }
+        if gasto.valor != valor { gasto.valor = valor }
+        if gasto.categoria != categoria { gasto.categoria = categoria }
+        if gasto.moedaOriginal != moedaOriginal { gasto.moedaOriginal = moedaOriginal }
+        if gasto.valorOriginal != valorOriginal { gasto.valorOriginal = valorOriginal }
+        if gasto.cotacao != cotacao { gasto.cotacao = cotacao }
+        if gasto.divisaoJSON != divisaoJSON { gasto.divisaoJSON = divisaoJSON }
+        if gasto.pagoPor != pagoPor { gasto.pagoPor = pagoPor }
+        if gasto.pagoPorMexido != pagoPorMexido { gasto.pagoPorMexido = pagoPorMexido }
+        if gasto.comprovanteDataCriptografado != comprovanteDataCriptografado {
+            gasto.comprovanteDataCriptografado = comprovanteDataCriptografado
+        }
+        if gasto.comprovanteMime != comprovanteMime { gasto.comprovanteMime = comprovanteMime }
+        if gasto.comprovanteParaRemover != comprovanteParaRemover {
+            gasto.comprovanteParaRemover = comprovanteParaRemover
+        }
+        if gasto.syncStatusRaw != syncStatusRaw { gasto.syncStatusRaw = syncStatusRaw }
+        if gasto.syncError != syncError { gasto.syncError = syncError }
+        if gasto.tentativas != tentativas { gasto.tentativas = tentativas }
+        if gasto.proximaTentativaEm != proximaTentativaEm { gasto.proximaTentativaEm = proximaTentativaEm }
+        // Só a relação; a inversa (`dia.gastos`) o SwiftData acerta sozinho.
+        if gasto.dia !== dia { gasto.dia = dia }
+    }
 }
