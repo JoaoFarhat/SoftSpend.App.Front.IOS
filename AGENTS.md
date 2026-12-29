@@ -704,8 +704,16 @@ categoria, moeda, divisão, quem pagou, nota, os quatro de envio e o
 `dia`) e, no `editGasto`, o `gasto_total` e o `saldo` dos dois dias; se o
 save falha, voltam tudo e relançam. O `encontrarGasto` lança o erro do
 fetch como `FrasesDeErroLocal.leitura` (nunca `GastoApagado`). Nunca
-`modelContext.rollback()` (apagaria alterações de outras telas). Viagem
-fica como está. Testes em `SoftSpendTests/FalhaAoGravarGastoTests.swift`.
+`modelContext.rollback()` (apagaria alterações de outras telas). Testes em
+`SoftSpendTests/FalhaAoGravarGastoTests.swift`. Viagem: `createNewCiclo` e
+`editCiclo` gravam por `salvarLocalOuLancar` (o `salvarLocal` no sucesso;
+na falha só loga e relança, sem `errorManager`, e o `NewCicloView` avisa e
+fica aberto). Na falha, o criar tira do contexto a viagem e os dias
+inseridos sem mexer em `allCiclos`/`atualCiclo`/`index`; o editar volta
+os campos da viagem (`EstadoDaViagemAntes`, com `gasto_total`), o
+`deletadoEm`/`syncStatus` de cada dia e gasto marcado e tira os dias
+inseridos; nenhum dos dois pede envio. Apagar viagem e as leituras seguem
+no `salvarLocal`. Testes em `SoftSpendTests/FalhaAoGravarViagemTests.swift`.
 
 **Moeda do gasto e da viagem (envio e leitura)**: `GastoCreateRequest`/
 `GastoUpdateRequest` levam `moeda_original`, `valor_original` e `cotacao`
