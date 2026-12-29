@@ -22,7 +22,7 @@ nonisolated enum ReembolsoDaViagem {
         let apagado: Bool
         /// Lançado por outra conta da viagem compartilhada: não entra na soma
         /// nem faz a linha aparecer.
-        let deOutraPessoa: Bool = false
+        var deOutraPessoa: Bool = false
     }
 
     /// Soma em reais dos meus gastos vivos marcados "do próprio bolso". Sem
