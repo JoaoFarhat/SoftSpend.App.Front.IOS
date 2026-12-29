@@ -921,9 +921,9 @@ da `divisao`.
   local, como o resto.
 - "A reembolsar": `Services/ReembolsoDaViagem.swift` (`nonisolated`, só
   conta, `Decimal`) soma o `valor` em reais (nunca o `valorOriginal`) dos
-  gastos `PROPRIO` vivos de dias vivos. Calculado no aparelho, vale offline
-  e com gasto não enviado; o `a_reembolsar` do servidor não é guardado. Sem
-  log de título, valor ou marca.
+  gastos `PROPRIO` vivos de dias vivos lançados pela conta logada. Calculado
+  no aparelho, vale offline e com gasto não enviado; o `a_reembolsar` do
+  servidor não é guardado. Sem log de título, valor ou marca.
 - Testes em `SoftSpendTests/QuemPagouSyncTests.swift` (o `FakeSyncAPI`
   guarda o `pago_por`: `definirPagoPorNoServidor` põe a marca "de outro
   aparelho", `responderSemPagoPor` responde sem a chave),
@@ -947,9 +947,9 @@ da `divisao`.
 - Detalhe da viagem (`TodosGastosView(mostrarReembolso: true)`, só pelo
   `DetalheViagemView`): "A reembolsar: R$ X" no topo
   (`QuemPagouNaTela.textoReembolso`), só quando `ReembolsoDaViagem.temMarca`
-  (algum gasto vivo de dia vivo com marca); com marca e nenhum "próprio
-  bolso", R$ 0,00. Lê só as relações da viagem aberta, como as seções.
-  Saldo, diária, teto e Início não mudam.
+  (algum gasto meu, vivo e de dia vivo, com marca); com marca e nenhum
+  "próprio bolso" meu, R$ 0,00. Lê só as relações da viagem aberta, como as
+  seções. Saldo, diária, teto e Início não mudam.
 - Testes em `SoftSpendTests/QuemPagouTelaTests.swift`.
 
 **Viagem compartilhada (dados, rede e sync; telas em outra tarefa)**.
@@ -1112,9 +1112,16 @@ carregado) não ganha nenhuma linha nem item de menu.
   muda.
 - Cartão da lista de viagens: "Compartilhada · N pessoas" (dono +
   convidados), pelo `ViagemObservada.pessoas`.
-- "A reembolsar" e "quem pagou" não mudam: somam todos os gastos da viagem
-  que o aparelho tem, de quem quer que tenha lançado.
-- Testes em `SoftSpendTests/ParticipantesDaViagemTests.swift`.
+- "A reembolsar" soma só o que a conta logada lançou como "Do próprio
+  bolso" (decisão de 29/12). `ReembolsoDaViagem.Item.deOutraPessoa` tira o
+  gasto da soma e também impede que ele, sozinho, faça a linha aparecer.
+  Com `lancadoPor` preenchido, o gasto é meu só quando o id é o
+  `CicloSoftex.userId`; sem `lancadoPor` (ou com ele vazio), é meu quando
+  ainda não tem `backendId` (só pode ter sido lançado neste aparelho) ou
+  quando a viagem é da dona (`!ehConvidado`, gasto antigo). "Quem pagou" e
+  o relatório do servidor não mudam.
+- Testes em `SoftSpendTests/ParticipantesDaViagemTests.swift` e
+  `SoftSpendTests/ReembolsoDaViagemTests.swift`.
 
 ### Hora do gasto vinda do servidor
 
